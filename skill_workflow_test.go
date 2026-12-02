@@ -1,0 +1,392 @@
+//nolint:testpackage // Exercises post-seal isolation and the public scan entry points.
+package scout
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/skarm/scout/internal/analysis/document"
+	"github.com/skarm/scout/internal/analysis/skillworkflow"
+	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/internal/syntax/frontend"
+	"github.com/skarm/scout/internal/syntax/scriptsyntax"
+	"github.com/skarm/scout/policy"
+	"github.com/skarm/scout/report"
+)
+
+const (
+	workflowHeader = "---\nname: workflow\ndescription: Check a local report\n---\n\n"
+	workflowMarker = "<!-- scout:check-workflow -->"
+)
+
+func workflowTime() time.Time { return time.Unix(1, 0).UTC() }
+
+func workflowMarkdown(producer, key, input string) string {
+	return workflowHeader + workflowMarker + "\n\n```sh\n" + producer + "\njq -e 'has(\"" + key + "\")' " + input + "\n```\n"
+}
+
+func workflowDirectory(t testing.TB, markdown, helper, code string) string {
+	t.Helper()
+
+	root := t.TempDir()
+	writeWorkflowFile(t, root, "SKILL.md", markdown)
+	if helper != "" {
+		writeWorkflowFile(t, root, helper, code)
+	}
+
+	return root
+}
+
+func writeWorkflowFile(t testing.TB, root, name, content string) {
+	t.Helper()
+
+	file := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSkillWorkflowLanguages(t *testing.T) {
+	opts := basicOptions()
+	opts.Checks.Python = frontend.BackendFor("python").Available
+	s := testScanner(t, opts)
+
+	for _, lane := range []struct {
+		name, launch, file, body, ambiguous string
+		available                           bool
+	}{
+		{"shell", "sh ./scripts/export.sh > report.json", "scripts/export.sh", "printf '%s\\n' '{\"items\":null}'\n", "printf '%s\\n' \"$DATA\"\n", true},
+		{"python", "python3 -I -S ./scripts/export.py > report.json", "scripts/export.py", "import json\nprint(json.dumps({'items': None, 'n': 1.5}))\n", "import json\nprint(json.dumps({'items': ...}))\n", frontend.BackendFor("python").Available},
+		{"javascript", "node ./scripts/export.js > report.json", "scripts/export.js", "console.log(JSON.stringify({items: null, n: -2}));\n", "console.log(JSON.stringify({__proto__: {}, items: null}));\n", scriptsyntax.Available()},
+		{"typescript", "node ./scripts/export.ts > report.json", "scripts/export.ts", "console.log(JSON.stringify({items: null} as const));\n", "console.log(JSON.stringify({...data} as const));\n", scriptsyntax.Available()},
+		{"go", "go run ./scripts/export.go > report.json", "scripts/export.go", "package main\nimport \"fmt\"\nfunc main(){ fmt.Println(`{\"items\": null}`) }\n", "package main\nimport \"fmt\"\nfunc main(){ x := `{}`; fmt.Println(x) }\n", true},
+		{"sql", "sqlite3 -batch -list -noheader -init ./scripts/empty.sql :memory: < ./scripts/export.sql > report.json", "scripts/export.sql", "SELECT '{\"items\":null}';\n", "SELECT '{\"items\":null}';\nSELECT '{}';\n", true},
+		{"powershell", "pwsh -NoProfile -NonInteractive -File ./scripts/export.ps1 > report.json", "scripts/export.ps1", "Write-Output '{\"items\":null}'\r\n", "Write-Output '{\"items\":null}'\nWrite-Output '{}'", true},
+	} {
+		for _, scenario := range []struct {
+			key       string
+			status    report.SkillWorkflowStatus
+			ambiguous bool
+		}{{"items", report.WorkflowMatch, false}, {"records", report.WorkflowMismatch, false}, {"items", report.WorkflowUnverified, true}} {
+			t.Run(lane.name+"/"+string(scenario.status), func(t *testing.T) {
+				body := lane.body
+				if scenario.ambiguous {
+					body = lane.ambiguous
+				}
+
+				root := workflowDirectory(t, workflowMarkdown(lane.launch, scenario.key, "./report.json"), lane.file, body)
+				if lane.name == "sql" {
+					writeWorkflowFile(t, root, "scripts/empty.sql", "")
+				}
+
+				run, _ := s.Scan(t.Context(), Path(root))
+				section := run.Targets[0].Analysis.SkillWorkflows
+				if section == nil || len(section.Examples) != 1 {
+					t.Fatalf("missing workflow evidence; section=%#v", section)
+				}
+
+				result := section.Examples[0]
+				if !lane.available {
+					if result.Status != report.WorkflowUnverified || result.Reason != report.WorkflowParserMissing {
+						t.Fatalf("parser absence classified as %s/%s", result.Status, result.Reason)
+					}
+					return
+				}
+
+				if result.Status != scenario.status || result.Language != lane.name {
+					t.Fatalf("workflow = %s/%s (%s), want %s/%s", result.Status, result.Reason, result.Language, scenario.status, lane.name)
+				}
+
+				if scenario.ambiguous {
+					return
+				}
+
+				if result.Producer == nil || result.Consumer == nil || result.Output == nil ||
+					result.Producer.Location.StartLine != 9 || result.Consumer.Location.StartLine != 10 ||
+					result.Output.Location.Path != lane.file {
+					t.Fatalf("missing physical evidence: %+v", result)
+				}
+
+				if err := report.ValidateSealedRun(run); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
+
+func TestSkillWorkflowMarkupAndPaths(t *testing.T) {
+	s := testScanner(t, basicOptions())
+	const producer = "printf '%s\\n' '{\"items\":null}' > report.json"
+	plain := workflowMarkdown(producer, "items", "report.json")
+
+	for _, tc := range []struct {
+		name, content, other string
+		want                 report.SkillWorkflowStatus
+		reason               report.SkillWorkflowReason
+	}{
+		{"inline", plain, "", report.WorkflowMatch, ""},
+		{"crlf", strings.ReplaceAll(plain, "\n", "\r\n"), "", report.WorkflowMatch, ""},
+		{"missing-mark", strings.Replace(plain, workflowMarker, "", 1), "", "", ""},
+		{"quote", strings.Replace(plain, workflowMarker, "> "+workflowMarker, 1), "", "", ""},
+		{"list", strings.Replace(plain, workflowMarker, "- "+workflowMarker, 1), "", "", ""},
+		{"unclosed", strings.TrimSuffix(plain, "```\n"), "", report.WorkflowUnverified, report.WorkflowExample},
+		{"intervening-text", strings.Replace(plain, "\n\n```sh", "\n\nText\n\n```sh", 1), "", report.WorkflowUnverified, report.WorkflowExample},
+		{"mismatched-path", workflowMarkdown(producer, "items", "other.json"), "", report.WorkflowUnverified, report.WorkflowLink},
+		{"duplicate-key", workflowMarkdown("printf '%s\\n' '{\"items\":0,\"items\":1}' > report.json", "items", "report.json"), "", report.WorkflowUnverified, report.WorkflowOutput},
+		{"case-alias", plain, "Report.json", report.WorkflowUnverified, report.WorkflowLink},
+		{"path-traversal", workflowMarkdown(strings.Replace(producer, "report.json", "../report.json", 1), "items", "../report.json"), "", report.WorkflowUnverified, report.WorkflowLink},
+		{"existing-output", plain, "report.json", report.WorkflowUnverified, report.WorkflowLink},
+		{"helper-in-child", workflowMarkdown("sh ./nested/export.sh > report.json", "items", "report.json"), "nested/SKILL.md", report.WorkflowUnverified, report.WorkflowSource},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := workflowDirectory(t, tc.content, "", "")
+			if tc.other != "" {
+				writeWorkflowFile(t, root, tc.other, workflowHeader)
+			}
+			if tc.name == "helper-in-child" {
+				writeWorkflowFile(t, root, "nested/export.sh", "printf '%s\\n' '{\"items\":null}'\n")
+			}
+
+			run, _ := s.Scan(t.Context(), Path(root))
+			section := run.Targets[0].Analysis.SkillWorkflows
+			switch {
+			case tc.want == "":
+				if section != nil {
+					t.Fatal("unmarked file generated workflow evidence")
+				}
+			case section == nil || len(section.Examples) != 1:
+				t.Fatalf("missing result: %#v", section)
+			default:
+				result := section.Examples[0]
+				if result.Status != tc.want || result.Reason != tc.reason {
+					t.Fatalf("status = %s/%s, want %s/%s", result.Status, result.Reason, tc.want, tc.reason)
+				}
+			}
+		})
+	}
+}
+
+func TestSkillWorkflowFormatsAndIsolation(t *testing.T) {
+	s := testScanner(t, basicOptions())
+	code := workflowMarkdown("printf '%s\\n' '{\"records\":[]}' > report.json", "items", "report.json")
+	root := workflowDirectory(t, code, "", "")
+	run, actualErr := s.Scan(t.Context(), Path(root))
+	baseline, baselineErr := s.Scan(skillworkflow.Suppress(t.Context()), Path(root))
+	if run.Targets[0].Analysis.SkillWorkflows == nil || baseline.Targets[0].Analysis.SkillWorkflows != nil {
+		t.Fatal("workflow suppression is ineffective")
+	}
+
+	if (actualErr == nil) != (baselineErr == nil) || run.Digest == baseline.Digest ||
+		run.Targets[0].Analysis.Artifact.SnapshotSHA256 != baseline.Targets[0].Analysis.Artifact.SnapshotSHA256 {
+		t.Fatal("workflow changed the security outcome or failed to change report digest")
+	}
+
+	gate, err := policy.New(policy.Options{FailAt: report.High})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status := run.Targets[0].Analysis.SkillWorkflows.Examples[0].Status
+	if status != report.WorkflowMismatch {
+		t.Fatalf("status = %s", status)
+	}
+	evaluation := gate.Evaluate(run, workflowTime())
+	if decision := gate.Evaluate(baseline, workflowTime()).Decision; evaluation.Decision != decision {
+		t.Fatalf("workflow changed decision: %s vs %s", evaluation.Decision, decision)
+	}
+
+	doc := report.NewDocument(run, evaluation)
+	for _, format := range []report.Format{report.JSON, report.Text, report.Markdown, report.SARIF} {
+		var out bytes.Buffer
+		if err := report.Write(&out, format, doc); err != nil {
+			t.Fatalf("%s: %v", format, err)
+		}
+		if !bytes.Contains(out.Bytes(), []byte("mismatch")) || bytes.Contains(out.Bytes(), []byte(`{"records":[]}`)) {
+			t.Fatalf("%s: missing verdict or disclosed raw JSON", format)
+		}
+		if format == report.JSON {
+			var decoded report.Document
+			if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := report.Prepare(decoded); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if format == report.SARIF && !bytes.Contains(out.Bytes(), []byte(`"skillWorkflows"`)) {
+			t.Fatal("SARIF omitted workflow properties")
+		}
+	}
+
+	run.Targets[0].Analysis.SkillWorkflows = nil
+	without, err := report.SealRun(run)
+	if err != nil || !reflect.DeepEqual(without, baseline) {
+		t.Fatalf("workflow affected baseline inspection: %v", err)
+	}
+}
+
+func TestSkillWorkflowSupplementalSealFallback(t *testing.T) {
+	s := testScanner(t, basicOptions())
+	code := workflowMarkdown("printf '%s\\n' '{}' > report.json", "items", "report.json")
+	root := workflowDirectory(t, code, "", "")
+	baseline, _ := s.Scan(skillworkflow.Suppress(t.Context()), Path(root))
+
+	file := artifact.NewFile("SKILL.md", []byte(code), false)
+	batch := skillworkflow.Capture(t.Context(), document.PrepareAll(t.Context(), []artifact.File{file}))
+	outcomes := []targetOutcome{{workflows: batch}}
+
+	baseline.Targets[0].Label = strings.Repeat("x", workflowSealStringBytes+1)
+	result := addSkillWorkflows(t.Context(), baseline, outcomes, func(report.Run) (report.Run, error) {
+		t.Error("oversized baseline reached the second seal")
+		return report.Run{}, errors.New("unexpected seal")
+	})
+	if !reflect.DeepEqual(result, baseline) {
+		t.Fatal("oversized baseline changed")
+	}
+
+	baseline.Targets[0].Label = root
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result = addSkillWorkflows(ctx, baseline, outcomes, func(in report.Run) (report.Run, error) {
+		cancel()
+		return report.SealRun(in)
+	})
+	if !reflect.DeepEqual(result, baseline) {
+		t.Fatal("cancellation during supplemental seal changed the baseline")
+	}
+}
+
+func TestSkillWorkflowLimitsAndParserSelection(t *testing.T) {
+	s := testScanner(t, basicOptions())
+	body := workflowMarkdown("printf '%s\\n' '{\"items\":[]}' > report.json", "items", "report.json")
+	root := workflowDirectory(t, workflowHeader+strings.Repeat(strings.TrimPrefix(body, workflowHeader)+"\n", 33), "", "")
+
+	run, _ := s.Scan(t.Context(), Path(root))
+	section := run.Targets[0].Analysis.SkillWorkflows
+	if section == nil || section.Matches != 32 || section.Omitted != 1 || section.Completeness != report.Partial {
+		t.Fatalf("unexpected workflow cap: %+v", section)
+	}
+
+	python := workflowDirectory(t, workflowMarkdown("python3 -I -S ./scripts/export.py > report.json", "items", "report.json"),
+		"scripts/export.py", "import json\nprint(json.dumps({'items': []}))\n")
+	run, _ = s.Scan(t.Context(), Path(python))
+	section = run.Targets[0].Analysis.SkillWorkflows
+
+	want := report.WorkflowParserDisabled
+	if !frontend.BackendFor("python").Available {
+		want = report.WorkflowParserMissing
+	}
+
+	if section == nil || len(section.Examples) != 1 || section.Examples[0].Reason != want {
+		t.Fatalf("expected %s, got %+v", want, section)
+	}
+}
+
+func TestSkillWorkflowCompareKeepsBothSides(t *testing.T) {
+	s := testScanner(t, basicOptions())
+	before := workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{\"rows\":[]}' > report.json", "items", "report.json"), "", "")
+	after := workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{\"items\":[]}' > report.json", "items", "report.json"), "", "")
+
+	run, _ := s.Compare(t.Context(), Path(before), Path(after), DefaultCompareOptions())
+	if len(run.Targets) != 2 || run.Comparison == nil {
+		t.Fatal("missing comparison sides")
+	}
+
+	old, newer := run.Targets[0].Analysis.SkillWorkflows, run.Targets[1].Analysis.SkillWorkflows
+	if old == nil || old.Mismatches != 1 || newer == nil || newer.Matches != 1 {
+		t.Fatalf("workflow evidence lost one side: old=%+v new=%+v", old, newer)
+	}
+
+	detached, err := report.SealRun(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	old.Examples[0].Output.Location.StartColumn++
+	if err := report.ValidateSealedRun(detached); err != nil {
+		t.Fatalf("workflow evidence aliased the caller's run: %v", err)
+	}
+
+	if err := report.ValidateSealedRun(run); err == nil {
+		t.Fatal("workflow evidence mutation did not invalidate the seal")
+	}
+}
+
+func BenchmarkMarkedSkillWorkflow(b *testing.B) {
+	s, err := New(b.Context(), basicOptions())
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	b.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			b.Error(err)
+		}
+	})
+
+	body := workflowMarkdown("printf '%s\\n' '{\"items\":[]}' > report.json", "items", "report.json")
+	for _, count := range []int{1, 32} {
+		root := workflowDirectory(b, strings.Repeat(strings.TrimPrefix(body, workflowHeader)+"\n", count), "", "")
+
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			ctx := b.Context()
+			run, err := s.Scan(ctx, Path(root))
+
+			if err != nil || run.Targets[0].Analysis.SkillWorkflows == nil {
+				b.Fatalf("marked benchmark fixture is unverified: %v", err)
+			}
+
+			b.ReportAllocs()
+
+			for b.Loop() {
+				if _, err := s.Scan(ctx, Path(root)); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestSkillWorkflowUnknownInventoryAndMarkdownTail(t *testing.T) {
+	s := testScanner(t, basicOptions())
+	marked := workflowMarkdown("sh ./nested/export.sh > report.json", "items", "report.json")
+	root := workflowDirectory(t, marked, "nested/export.sh", "printf '%s\\n' '{\"items\":[]}'\n")
+
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte(workflowHeader), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(root, "nested", "SKILL.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	run, _ := s.Scan(t.Context(), Path(root))
+	section := run.Targets[0].Analysis.SkillWorkflows
+	if section == nil || section.Unverified != 1 || section.Completeness != report.Partial {
+		t.Fatalf("scope gap lost: %+v", section)
+	}
+
+	root = workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{}' > report.json", "items", "report.json"), "", "")
+	writeWorkflowFile(t, root, "nested/SKILL.md", "---\nname: missing frontmatter delimiter\n")
+	run, _ = s.Scan(t.Context(), Path(root))
+	section = run.Targets[0].Analysis.SkillWorkflows
+
+	if section == nil || !section.Truncated || section.Completeness != report.Partial || section.Mismatches != 1 {
+		t.Fatalf("unknown Markdown tail was treated as covered: %+v", section)
+	}
+}

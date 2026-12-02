@@ -4,19 +4,39 @@ import (
 	"context"
 	"strings"
 
+	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/internal/syntax/markdown"
+	"github.com/skarm/scout/report"
 )
+
+func (f *filePreparation) physicalSkill() bool {
+	return f.file.BaseName() == artifact.SkillManifest && !strings.HasPrefix(f.file.Metadata().Path, report.ObjectPathPrefix)
+}
 
 func (f *filePreparation) markdownBody(ctx context.Context, text string, at int) {
 	if len(text)-at > MaxScanBytes-f.budget.markdownBytes {
 		f.issue("markdown_scan_budget", "Aggregate Markdown parsing budget exhausted; raw checks remain available.")
+
+		if f.physicalSkill() {
+			f.workflow = &workflowAnnotations{partial: true}
+		}
+
 		return
 	}
 
 	f.budget.markdownBytes += len(text) - at
 
-	result := markdown.Parse(ctx, text, at)
+	var result markdown.Result
+	if f.physicalSkill() {
+		result = markdown.ParseSkill(ctx, text, at)
+		if len(result.Workflows) != 0 || result.Failure != "" {
+			f.workflow = &workflowAnnotations{markers: result.Workflows, partial: result.Failure != ""}
+		}
+	} else {
+		result = markdown.Parse(ctx, text, at)
+	}
+
 	if !f.publishMarkdown(ctx, result) {
 		return
 	}

@@ -57,6 +57,7 @@ func markdown(w io.Writer, r Analysis, evaluation Evaluation) error {
 	writeVulnerabilityExtras(&b, r, mdCode)
 	writeHumanDiagnostics(&b, r.Diagnostics, true)
 	writeValidationSummary(&b, r.Validation, true)
+	writeSkillWorkflows(&b, r.SkillWorkflows, true)
 
 	b.WriteString("### Inspection details\n\n")
 

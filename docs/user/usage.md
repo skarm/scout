@@ -4,6 +4,8 @@
 
 Scan a local skill, save the report and apply reviewed exceptions. For options and limits, see the [CLI reference](../reference/cli.md) or run `scout scan -h`.
 
+See [JSON handoff checks](skill-workflows.md) to verify marked examples in a skill.
+
 ## First scan
 
 Use `scout` from `PATH`, or replace it with the path to your binary. The examples

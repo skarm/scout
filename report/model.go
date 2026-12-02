@@ -428,6 +428,7 @@ type budgetRange struct {
 // Analysis contains passive observations for one target. It does not contain
 // an installation decision.
 type Analysis struct {
+	SkillWorkflows *SkillWorkflows `json:"skill_workflows,omitempty"`
 	// Inspection records the selected plan and backend availability before execution.
 	Inspection InspectionPlan `json:"inspection"`
 	// Knowledge identifies the compiled guidance and instruction assets.

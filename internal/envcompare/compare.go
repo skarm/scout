@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skarm/scout"
+	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/internal/capture/envsnapshot"
 	"github.com/skarm/scout/internal/capture/ingest"
 	"github.com/skarm/scout/policy"
@@ -91,7 +92,7 @@ func sortedUnion[A, B any](a map[string]A, b map[string]B) []string {
 func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, previousInput, candidateInput Input, options Options) (Comparison, error) {
 	before, after := previousInput.Snapshot, candidateInput.Snapshot
 	old, current := previousInput.Paths, candidateInput.Paths
-	ctx = ingest.WithStableInputs(ctx, old, current)
+	ctx = skillworkflow.Suppress(ingest.WithStableInputs(ctx, old, current))
 
 	result := Comparison{Schema: ComparisonSchema, Before: before.Digest, After: after.Digest, Decision: report.Allow, Roots: []environmentRootChange{}}
 

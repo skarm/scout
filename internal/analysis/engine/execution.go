@@ -37,6 +37,8 @@ type execution struct {
 	fileIndex                     map[string]int
 	operationTasks, capturedCount int
 	analysis                      report.Analysis
+
+	collectWorkflows, hasWorkflows bool
 }
 
 func (run *execution) prepare() error {
@@ -99,7 +101,11 @@ func (run *execution) prepare() error {
 	run.results, run.collector, run.operationTasks, run.capturedCount = results, collector, operationTasks, capturedCount
 
 	run.byPath = make(map[string]document.File, len(documents))
-	for _, doc := range documents {
+	for i, doc := range documents {
+		if run.collectWorkflows && i < capturedCount && doc.HasWorkflows() {
+			run.hasWorkflows = true
+		}
+
 		run.byPath[doc.Artifact().Metadata().Path] = doc
 	}
 

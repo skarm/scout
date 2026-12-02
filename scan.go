@@ -11,6 +11,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/engine"
 	"github.com/skarm/scout/internal/analysis/environment"
 	"github.com/skarm/scout/internal/analysis/semantic"
+	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/internal/analysis/update"
 	"github.com/skarm/scout/internal/artifactpath"
 	"github.com/skarm/scout/internal/capture/artifact"
@@ -81,8 +82,9 @@ func (s *Scanner) executeWithin(ctx context.Context, targets []Target, operation
 		}
 	}
 
-	run, targetErrors := s.inspectTargets(call, targets, operation, surfaces)
-	consolidateTargets(&run, targetErrors, s.options.Limits.Retention.MaxFindings)
+	run, outcomes := s.inspectTargets(call, targets, operation, surfaces)
+	consolidateTargets(&run, outcomes, s.options.Limits.Retention.MaxFindings)
+	targetErr := inspectionErrors(outcomes)
 
 	if joint {
 		observations := environment.Build(call, surfaces, run.Targets, s.options.Limits.Retention.MaxFindings, s.options.Limits.Analysis.MaxOperations/8)
@@ -94,15 +96,17 @@ func (s *Scanner) executeWithin(ctx context.Context, targets []Target, operation
 			}
 
 			run.Problems = append(run.Problems, report.Problem{Code: "environment_incomplete", Phase: "environment", Message: "Selected environment relationships were not completely inspected."})
-			targetErrors = append(targetErrors, ErrIncomplete)
+			targetErr = errors.Join(targetErr, ErrIncomplete)
 		}
 	}
 
 	if operation == report.CompareOperation {
-		targetErrors = append(targetErrors, buildComparison(call, &run, comparison, surfaces))
+		targetErr = errors.Join(targetErr, buildComparison(call, &run, comparison, surfaces))
 	}
 
-	return sealExecution(call, run, targetErrors)
+	baseline, err := sealExecution(call, run, targetErr)
+
+	return addSkillWorkflows(call, baseline, outcomes, report.SealRun), err
 }
 
 // Validation is complete before admission or any caller-owned reader is read.
@@ -132,7 +136,27 @@ func (s *Scanner) validateTargets(ctx context.Context, targets []Target) error {
 
 // Workers own disjoint result positions; completion order cannot reorder them.
 // One slot pool bounds analyzer execution across every target in this run.
-func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operation report.Operation, surfaces []environment.Surface) (report.Run, []error) {
+type targetOutcome struct {
+	err       error
+	workflows *skillworkflow.Batch
+}
+
+func inspectionErrors(outcomes []targetOutcome) error {
+	var failures [MaxScanTargets]error
+
+	n := 0
+
+	for _, outcome := range outcomes {
+		if outcome.err != nil {
+			failures[n] = outcome.err
+			n++
+		}
+	}
+
+	return errors.Join(failures[:n]...)
+}
+
+func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operation report.Operation, surfaces []environment.Surface) (report.Run, []targetOutcome) {
 	run := report.Run{
 		Operation: operation,
 		State:     report.RunComplete,
@@ -141,7 +165,7 @@ func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operatio
 		Targets:   make([]report.TargetResult, len(targets)),
 		Problems:  []report.Problem{},
 	}
-	errorsByTarget := make([]error, len(targets))
+	outcomes := make([]targetOutcome, len(targets))
 	slots := make(chan struct{}, s.options.Concurrency.Workers)
 
 	jobs := make(chan int, len(targets))
@@ -163,7 +187,7 @@ func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operatio
 					options.Limits.Analysis.MaxOperations -= (options.Limits.Analysis.MaxOperations + 7) / 8
 				}
 
-				result, err := s.scanTarget(ctx, targets[i], i, options, slots, surface)
+				result, outcome := s.scanTarget(ctx, targets[i], i, options, slots, surface)
 				if operation == report.CompareOperation {
 					if i == 0 {
 						result.Role = "before"
@@ -172,14 +196,14 @@ func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operatio
 					}
 				}
 
-				run.Targets[i], errorsByTarget[i] = result, err
+				run.Targets[i], outcomes[i] = result, outcome
 			}
 		})
 	}
 
 	workers.Wait()
 
-	return run, errorsByTarget
+	return run, outcomes
 }
 
 func (s *Scanner) targetOptions(index, count int, operation report.Operation) targetSettings {
@@ -212,7 +236,7 @@ func (s *Scanner) targetOptions(index, count int, operation report.Operation) ta
 	return settings
 }
 
-func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, options targetSettings, slots chan struct{}, surface *environment.Surface) (report.TargetResult, error) {
+func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, options targetSettings, slots chan struct{}, surface *environment.Surface) (report.TargetResult, targetOutcome) {
 	result := report.TargetResult{
 		ID:    fmt.Sprintf("target-%d", index),
 		Index: index,
@@ -221,11 +245,11 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 	}
 	if err := ctx.Err(); err != nil {
 		result.State = report.RunCancelled
-		return result, err
+		return result, targetOutcome{err: err}
 	}
 
 	if !options.hasAnalysisBudget() {
-		return result, ErrIncomplete
+		return result, targetOutcome{err: ErrIncomplete}
 	}
 
 	snapshot, source, captureErr := capture(ctx, target, options.Options)
@@ -245,7 +269,8 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 
 	engineOptions := s.engineOptions(options, slots)
 	engineOptions.Environment = surface
-	analysis, runErr := s.engine.Run(ctx, snapshot, engineOptions)
+	collectWorkflows := target.kind != remoteTarget && closure == nil && !skillworkflow.Suppressed(ctx)
+	analysis, workflows, runErr := s.engine.RunWithWorkflows(ctx, snapshot, engineOptions, collectWorkflows)
 
 	analysis.External = closure
 	if closure != nil {
@@ -272,7 +297,7 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 	result.Analysis = analysis
 	result.State = targetState(ctx.Err(), captureErr, analysis.Coverage.Completeness)
 
-	return result, errors.Join(captureErr, runErr)
+	return result, targetOutcome{err: errors.Join(captureErr, runErr), workflows: workflows}
 }
 
 func (s *Scanner) engineOptions(options targetSettings, slots chan struct{}) engine.RunOptions {
@@ -324,7 +349,7 @@ func (s *Scanner) describeAnalysis(analysis *report.Analysis, source *fetch.Prov
 
 // Shared retention can make a formerly complete target incomplete. Collect
 // target problems only after that reduction, retaining every sibling result.
-func consolidateTargets(run *report.Run, targetErrors []error, findingsLimit int) {
+func consolidateTargets(run *report.Run, outcomes []targetOutcome, findingsLimit int) {
 	retainRunFindings(run, findingsLimit)
 
 	for i, target := range run.Targets {
@@ -343,8 +368,8 @@ func consolidateTargets(run *report.Run, targetErrors []error, findingsLimit int
 				Message:  "Target inspection did not complete.",
 			})
 
-			if targetErrors[i] == nil {
-				targetErrors[i] = ErrIncomplete
+			if outcomes[i].err == nil {
+				outcomes[i].err = ErrIncomplete
 			}
 		}
 	}
@@ -374,7 +399,7 @@ func buildComparison(ctx context.Context, run *report.Run, options CompareOption
 	return nil
 }
 
-func sealExecution(ctx context.Context, run report.Run, targetErrors []error) (report.Run, error) {
+func sealExecution(ctx context.Context, run report.Run, targetErr error) (report.Run, error) {
 	sealed, err := report.SealRun(run)
 	if err != nil {
 		return run, &Error{Code: "invalid_execution_result", Cause: errors.Join(ErrIncomplete, err)}
@@ -397,7 +422,7 @@ func sealExecution(ctx context.Context, run report.Run, targetErrors []error) (r
 		}
 	}
 
-	combined := errors.Join(errors.Join(targetErrors...), contextErr)
+	combined := errors.Join(targetErr, contextErr)
 	if sealed.State != report.RunComplete {
 		combined = errors.Join(ErrIncomplete, combined)
 	}

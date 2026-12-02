@@ -28,8 +28,9 @@ const (
 )
 
 const (
-	IndentedCode = "indented-code"
-	FencedCode   = "fenced-code"
+	IndentedCode   = "indented-code"
+	FencedCode     = "fenced-code"
+	WorkflowMarker = "<!-- scout:check-workflow -->"
 )
 
 type Block struct {
@@ -39,11 +40,18 @@ type Block struct {
 	Unclosed            bool
 }
 
+// Workflow names a physical marker and its following fence, if present.
+type Workflow struct {
+	Marker, Fence source.Span
+	Ready         bool
+}
+
 type Result struct {
-	Blocks  []Block
-	Opaque  []source.Span
-	HTML    bool
-	Failure string
+	Workflows []Workflow
+	Blocks    []Block
+	Opaque    []source.Span
+	HTML      bool
+	Failure   string
 }
 
 type rawBlock struct {
@@ -106,17 +114,22 @@ func borrowParser(inspectHTML bool) (*parserSession, *sync.Pool) {
 // Parse retains completed code blocks if a later block exhausts a limit. The
 // start offset skips already inspected frontmatter without changing coordinates.
 func Parse(ctx context.Context, original string, start int) Result {
-	return parseRange(ctx, original, source.Span{Start: start, End: len(original)}, true)
+	return parseRange(ctx, original, source.Span{Start: start, End: len(original)}, true, false)
+}
+
+// ParseSkill recognizes workflow annotations in the same security parse.
+func ParseSkill(ctx context.Context, original string, start int) Result {
+	return parseRange(ctx, original, source.Span{Start: start, End: len(original)}, true, true)
 }
 
 // ParseOpaque inspects code containers inside an HTML block as untrusted raw
 // text. HTML visibility never exempts a fence from security analysis. This pass
 // has the same bounds, and cannot recursively create more opaque projections.
 func ParseOpaque(ctx context.Context, original string, span source.Span) Result {
-	return parseRange(ctx, original, span, false)
+	return parseRange(ctx, original, span, false, false)
 }
 
-func parseRange(ctx context.Context, original string, span source.Span, inspectHTML bool) Result {
+func parseRange(ctx context.Context, original string, span source.Span, inspectHTML, skill bool) Result {
 	if ctx == nil || ctx.Err() != nil {
 		return Result{Failure: "preparation_cancelled"}
 	}
@@ -130,7 +143,6 @@ func parseRange(ctx context.Context, original string, span source.Span, inspectH
 
 	result := Result{Failure: p.parse()}
 
-	result.HTML = len(p.opaque) != 0
 	for _, raw := range p.blocks {
 		result.Blocks = append(result.Blocks, project(original, span.Start, p.buffer, raw))
 	}
@@ -138,7 +150,27 @@ func parseRange(ctx context.Context, original string, span source.Span, inspectH
 	for _, raw := range p.opaque {
 		region := blockSpan(raw)
 		region.Start += span.Start
+
 		region.End += span.Start
+		if skill && raw.node.Parent() != nil && raw.node.Parent().Kind() == ast.KindDocument &&
+			strings.TrimRight(original[region.Start:region.End], "\r\n") == WorkflowMarker {
+			marker := source.Span{Start: region.Start, End: region.Start + len(WorkflowMarker)}
+			entry := Workflow{Marker: marker}
+
+			if node, ok := raw.node.NextSibling().(*ast.FencedCodeBlock); ok && p.fences[node] != nil {
+				fence := p.fences[node]
+				bounds := blockSpan(fence)
+				entry.Fence = source.Span{Start: bounds.Start + span.Start, End: bounds.End + span.Start}
+				label := string(node.Language(p.buffer))
+				entry.Ready = fence.closed && result.Failure == "" && (label == "sh" || label == "bash")
+			}
+
+			result.Workflows = append(result.Workflows, entry)
+
+			continue
+		}
+
+		result.HTML = true
 		result.Opaque = append(result.Opaque, region)
 	}
 

@@ -324,6 +324,8 @@ func validateRun(run Run) error {
 
 func validateTargets(targets []TargetResult) error {
 	seen := make(map[string]struct{}, len(targets))
+	workflowCount := 0
+
 	for i, target := range targets {
 		if _, duplicate := seen[target.ID]; target.ID == "" || duplicate || target.Index != i || !knownState(target.State) {
 			return fmt.Errorf("invalid target identity, index or state at %d", i)
@@ -335,6 +337,17 @@ func validateTargets(targets []TargetResult) error {
 		}
 
 		if err := target.Analysis.Vulnerabilities.ValidateMetadata(); err != nil {
+			return fmt.Errorf("target %d: %w", i, err)
+		}
+
+		if workflows := target.Analysis.SkillWorkflows; workflows != nil {
+			workflowCount += len(workflows.Examples)
+			if workflowCount > MaxSkillWorkflowsPerRun {
+				return errors.New("skill workflows exceed the run limit")
+			}
+		}
+
+		if err := validateSkillWorkflows(target.Analysis); err != nil {
 			return fmt.Errorf("target %d: %w", i, err)
 		}
 

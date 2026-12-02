@@ -9,6 +9,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/environment"
 	"github.com/skarm/scout/internal/analysis/semantic"
+	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/signatures"
 	"github.com/skarm/scout/internal/syntax/parse"
@@ -143,19 +144,32 @@ func (e *Engine) WithSignatures(o signatures.Options) (*Engine, error) {
 
 // Run executes one snapshot under the caller's explicit service selection.
 func (e *Engine) Run(ctx context.Context, s artifact.Snapshot, options RunOptions) (report.Analysis, error) {
+	analysis, _, err := e.RunWithWorkflows(ctx, s, options, false)
+	return analysis, err
+}
+
+// RunWithWorkflows optionally retains bounded inputs for post-scan workflow analysis.
+func (e *Engine) RunWithWorkflows(ctx context.Context, s artifact.Snapshot, options RunOptions, workflows bool) (report.Analysis, *skillworkflow.Batch, error) {
 	if err := validateRunOptions(ctx, options); err != nil {
-		return report.Analysis{}, err
+		return report.Analysis{}, nil, err
 	}
 
-	run := execution{engine: e, ctx: ctx, snapshot: s, options: options}
+	run := execution{engine: e, ctx: ctx, snapshot: s, options: options, collectWorkflows: workflows}
 	if err := run.prepare(); err != nil {
-		return report.Analysis{}, err
+		return report.Analysis{}, nil, err
 	}
 
 	run.executeChecks()
 	run.buildAnalysis()
 
-	return run.complete()
+	analysis, err := run.complete()
+
+	var batch *skillworkflow.Batch
+	if run.hasWorkflows {
+		batch = skillworkflow.Capture(ctx, run.documents[:run.capturedCount])
+	}
+
+	return analysis, batch, err
 }
 
 func validateRunOptions(ctx context.Context, options RunOptions) error {

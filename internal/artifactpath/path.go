@@ -60,7 +60,7 @@ func (i *Namespace) Add(name string, directory bool) error {
 	parts := strings.Split(name, "/")
 	for n := range parts {
 		prefix := strings.Join(parts[:n+1], "/")
-		key := foldPath(prefix)
+		key := Fold(prefix)
 		last := n == len(parts)-1
 		dir := !last || directory
 
@@ -155,7 +155,8 @@ func validatePathComponent(part string) error {
 	return nil
 }
 
-func foldPath(s string) string {
+// Fold returns the portable case-folding key used by Namespace.
+func Fold(s string) string {
 	return strings.Map(func(r rune) rune {
 		minimumRune := r
 		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {

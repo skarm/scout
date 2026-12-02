@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/skarm/scout"
+	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/internal/capture/envsnapshot"
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/envcompare"
@@ -444,7 +445,7 @@ func parseSnapshotRoots(r *request, roots []string) (map[string]string, error) {
 }
 
 func (r *request) createEnvironmentSnapshot(ctx context.Context, snapshotPath string, current envsnapshot.Snapshot, currentPaths map[string]string, scanner *scout.Scanner, gate *policy.Gate, outputs []destination, selection *checkpointDiscovery, stdout, stderr io.Writer) int {
-	run, scanErr := scanner.ScanEnvironment(ctx, envcompare.NamedTargets(currentPaths))
+	run, scanErr := scanner.ScanEnvironment(skillworkflow.Suppress(ctx), envcompare.NamedTargets(currentPaths))
 	if scanErr != nil {
 		_, _ = fmt.Fprintln(stderr, "inspection incomplete:", scanErr)
 	}

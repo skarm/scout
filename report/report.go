@@ -148,6 +148,7 @@ func terminal(w io.Writer, r Analysis, evaluation Evaluation) error {
 	writeVulnerabilityExtras(&b, r, strconv.QuoteToASCII)
 	writeHumanDiagnostics(&b, r.Diagnostics, false)
 	writeValidationSummary(&b, r.Validation, false)
+	writeSkillWorkflows(&b, r.SkillWorkflows, false)
 
 	_, _ = fmt.Fprintf(&b, "\nInspection details\nscout %s\nProfile: %s\n", r.EngineVersion, r.Profile)
 	if r.Artifact.SnapshotSHA256 != "" {
@@ -203,7 +204,7 @@ func toSARIF(r Analysis, evaluation Evaluation) sarif {
 
 	notes := sarifDiagnostics(r.Diagnostics, files)
 
-	return sarif{
+	log := sarif{
 		Schema:  sarifSchemaURI,
 		Version: sarifVersion,
 		Runs: []run{{
@@ -243,6 +244,11 @@ func toSARIF(r Analysis, evaluation Evaluation) sarif {
 			},
 		}},
 	}
+	if r.SkillWorkflows != nil {
+		log.Runs[0].Properties["skillWorkflows"] = r.SkillWorkflows
+	}
+
+	return log
 }
 
 func writeInspectionChecks(b *strings.Builder, checks []InspectionCheck, markdown bool) {

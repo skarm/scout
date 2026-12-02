@@ -17,6 +17,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/filetype"
 	"github.com/skarm/scout/internal/syntax/gobind"
 	"github.com/skarm/scout/internal/syntax/language"
+	"github.com/skarm/scout/internal/syntax/markdown"
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/internal/textmatch"
@@ -82,7 +83,13 @@ type ConfigScope struct {
 	Span source.Span
 }
 
+type workflowAnnotations struct {
+	markers []markdown.Workflow
+	partial bool
+}
+
 type File struct {
+	workflow             *workflowAnnotations
 	foldedASCII          string
 	isASCII              bool
 	securityViews        []source.View
@@ -208,7 +215,31 @@ func (f File) HasAdditionalViews() bool { return len(f.units) > 0 || len(f.secur
 func (f File) SecurityViews() []source.View { return append([]source.View(nil), f.securityViews...) }
 func (f File) Index() source.Index          { return f.index }
 func (f File) Regions() []region            { return append([]region(nil), f.regions...) }
-func (f File) Units() []Unit                { return append([]Unit(nil), f.units...) }
+
+// Workflows yields physical annotations found during document preparation.
+func (f File) Workflows() []markdown.Workflow {
+	if f.workflow == nil {
+		return nil
+	}
+
+	return slices.Clone(f.workflow.markers)
+}
+
+func (f File) HasWorkflows() bool    { return f.workflow != nil && len(f.workflow.markers) != 0 }
+func (f File) WorkflowPartial() bool { return f.workflow != nil && f.workflow.partial }
+
+// UnitAt finds a prepared source unit without copying unrelated units.
+func (f File) UnitAt(lang, origin string, span source.Span) (Unit, bool) {
+	for _, unit := range f.units {
+		if unit.Language == lang && unit.Origin == origin && (origin == "file" || unit.Span == span) {
+			return unit, true
+		}
+	}
+
+	return Unit{}, false
+}
+
+func (f File) Units() []Unit { return append([]Unit(nil), f.units...) }
 func (f File) Classification() filetype.Description {
 	d := f.classification
 	d.Languages = append([]language.Hint(nil), d.Languages...)
@@ -508,6 +539,10 @@ func (f *filePreparation) markdown(ctx context.Context) {
 
 	at, proceed := f.markdownFrontmatter(ctx, text, at)
 	if !proceed {
+		if f.physicalSkill() {
+			f.workflow = &workflowAnnotations{partial: true}
+		}
+
 		return
 	}
 
@@ -573,6 +608,10 @@ func (f *filePreparation) markdownFrontmatter(ctx context.Context, text string, 
 
 	if !envelope.closed {
 		f.issue("unterminated_frontmatter", "Frontmatter has no closing delimiter; structure is uncertain.")
+
+		if f.physicalSkill() {
+			f.workflow = &workflowAnnotations{partial: true}
+		}
 	}
 
 	return envelope.span.End, true
