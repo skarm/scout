@@ -35,7 +35,7 @@ func mcpSnapshotCommand(ctx context.Context, args []string, stdout, stderr io.Wr
 		return usageError(stderr, err.Error())
 	}
 
-	if err := writeOperatorJSON(ctx, *output, fs.Args(), snapshot, stdout); err != nil {
+	if err := writeOperatorOutput(ctx, *output, fs.Args(), "json", snapshot, stdout); err != nil {
 		return usageError(stderr, "cannot publish MCP snapshot")
 	}
 

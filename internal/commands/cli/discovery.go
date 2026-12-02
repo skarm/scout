@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -145,7 +144,7 @@ func parseDiscoveryArguments(args []string, stderr io.Writer) (discoveryArgument
 	fs.IntVar(&a.options.MaxDepth, flagMaxDepth, a.options.MaxDepth, "maximum skill/plugin traversal depth")
 	fs.Int64Var(&a.options.MaxBytes, flagMaxBytes, a.options.MaxBytes, "aggregate configuration and manifest byte budget")
 	fs.DurationVar(&a.timeout, flagTimeout, a.timeout, "discovery deadline; maximum 2m")
-	fs.StringVar(&a.format, flagFormat, a.format, "inventory format: text or json")
+	fs.StringVar(&a.format, flagFormat, a.format, "inventory format: text, json or yaml")
 	fs.StringVar(&a.output, flagOutput, "", "inventory destination outside selected configuration locations; default stdout")
 	fs.StringVar(&a.snapshot, flagSnapshot, "", "save discovered environment and inspection; scanner flags follow --")
 	fs.BoolVar(&a.scan, flagScan, false, "scan discovered roots; pass ordinary scan flags after --")
@@ -167,7 +166,7 @@ func parseDiscoveryArguments(args []string, stderr io.Writer) (discoveryArgument
 	})
 
 	a.scanArgs = fs.Args()
-	if a.timeout <= 0 || a.timeout > maxDiscoveryTimeout || a.format != "text" && a.format != "json" ||
+	if a.timeout <= 0 || a.timeout > maxDiscoveryTimeout || a.format != "text" && !structuredFormat(a.format) ||
 		a.noProject && len(a.projects) > 0 || !a.scan && a.snapshot == "" && len(a.scanArgs) > 0 || (a.scan || a.snapshot != "") && a.explicitOutput || a.scan && a.snapshot != "" {
 		return a, errors.New("invalid discovery arguments; scan options belong after --")
 	}
@@ -287,8 +286,8 @@ func discoveryHarness(agent string, targets []string) string {
 }
 
 func writeInventory(w io.Writer, snapshot discovery.Snapshot, format string) error {
-	if format == "json" {
-		return json.NewEncoder(w).Encode(snapshot)
+	if structuredFormat(format) {
+		return writeStructured(w, format, snapshot)
 	}
 
 	if _, err := fmt.Fprintf(w, "Environment: complete=%t, components=%d, scan roots=%d\n", snapshot.Complete, len(snapshot.Components), len(snapshot.Targets)); err != nil {

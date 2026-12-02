@@ -1,14 +1,46 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"strings"
 
 	"github.com/skarm/scout/internal/commands/output"
+	"github.com/skarm/scout/internal/yamlout"
 	"github.com/skarm/scout/report"
 )
+
+const yamlFormat report.Format = "yaml"
+
+func structuredFormat(format string) bool { return format == "json" || format == string(yamlFormat) }
+
+func parseStructuredArgs(name string, args []string, stderr io.Writer) (string, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	format := fs.String(flagFormat, "json", "output format: json or yaml")
+	if err := parseFlags(fs, args); err != nil {
+		return "", err
+	}
+
+	if fs.NArg() != 0 || !structuredFormat(*format) {
+		return "", errors.New(name + " accepts --format json|yaml and no positional arguments")
+	}
+
+	return *format, nil
+}
+
+func writeStructured(w io.Writer, format string, value any) error {
+	if format == string(yamlFormat) {
+		return yamlout.Write(w, value)
+	}
+
+	return json.NewEncoder(w).Encode(value)
+}
 
 type destination struct {
 	format report.Format
@@ -16,6 +48,10 @@ type destination struct {
 }
 
 func cliFormat(value string) (report.Format, error) {
+	if value == string(yamlFormat) {
+		return yamlFormat, nil
+	}
+
 	if value == "terminal" {
 		value = "text"
 	}
@@ -82,7 +118,18 @@ func (r *request) publishOutputs(ctx context.Context, outputs []destination, std
 	var failures []error
 
 	for _, out := range outputs {
-		write := func(w io.Writer) error { return render(w, out.format) }
+		write := func(w io.Writer) error {
+			if out.format != yamlFormat {
+				return render(w, out.format)
+			}
+
+			var data bytes.Buffer
+			if err := render(&data, report.JSON); err != nil {
+				return err
+			}
+
+			return yamlout.WriteJSON(w, data.Bytes())
+		}
 
 		var err error
 		if out.path == "" {

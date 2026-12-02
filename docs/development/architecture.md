@@ -49,7 +49,7 @@ A baseline applies operator approvals without deleting observations or closing g
 Downloads, advisory networking and source uploads use separate permissions.
 Native engines execute in-process with cooperative limits and cancellation.
 
-Marked skill workflows run with a separate budget after inspection. The
+Recognized skill workflows are evaluated with a separate budget after inspection. The
 workflow digest binds the optional sections to the inspection digest. The run
 digest combines those two hashes, so stripping advisory data changes the full
 identity without adding a second pass over the inspection. Policy uses the

@@ -80,6 +80,13 @@ Current aliases are `batch` for `scan`, `selftest` for `doctor`, `rules` for
 `version`. A scan accepts 1 through 32 local paths or explicit HTTP(S) URLs.
 Stdin accepts one named input and cannot be mixed with positional targets.
 
+Use `--format yaml` for scan and comparison reports, snapshot reports and
+summaries, discovery inventory, doctor, configuration plans, policy shadow,
+baseline dry runs, registry comparison, attestation verification, rules
+catalogs and pack identity, profiles, capabilities, knowledge catalogs, and
+integration manifests. Reusable inputs such as configuration, baselines,
+registry snapshots, rulepacks and MCP snapshots use JSON.
+
 ## Environment discovery
 
 `scout discover` inventories Codex, Claude Code, Cursor, GitHub Copilot CLI, OpenCode, Gemini CLI, OpenClaw, Grok CLI, DeepSeek Harness, ZCode, Qwen Code, and Kimi Code. `--scan` passes discovered
@@ -104,7 +111,7 @@ roots to the existing Scanner. See [locations, format and limits](../user/discov
 - `--max-bytes N`: aggregate config/manifest bytes; default 8388608, 1..67108864.
   A single file is limited to 256 KiB.
 - `--timeout DURATION` (`-t`): discovery deadline; default `10s`, greater than 0 and at most `2m`.
-- `--format text|json` (`-f`): inventory format; default `text`.
+- `--format text|json|yaml` (`-f`): inventory format; default `text`.
 - `--output FILE` (`-o`): inventory outside scan inputs; default stdout.
 - `--scan`: scan discovered roots; default `false`. Ordinary scan flags follow `--`.
   Inventory `--format`/`--output` flags are rejected in this mode.
@@ -162,7 +169,8 @@ Copy a [ready-to-use config](../../examples/configs/README.md) for a common work
 
 ### Reports
 
-- `--format text|json|sarif|markdown` (`-f`): primary report format; default `text`.
+- `--format text|json|yaml|sarif|markdown` (`-f`): primary report format; default `text`.
+  YAML uses the same keys and values as the JSON report.
   `terminal` is an alias for `text`.
 - `--output FILE` (`-o`): primary report destination; default stdout. An existing regular
   file is replaced atomically; directories and symlinks are rejected.
@@ -379,7 +387,8 @@ See [update comparison](../user/update-review.md).
 `config validate` uses the scan configuration, policy, static-check, concurrency,
 budget and service flags to construct and validate a scanner, without targets.
 `--config FILE` (`-c`) is optional. Validation starts from defaults when omitted.
-The result is always the prepared inspection plan as JSON on stdout.
+The prepared inspection plan goes to stdout in JSON by default. Use
+`--format yaml` for YAML.
 
 ## MCP server
 
@@ -410,7 +419,7 @@ source identifier and `--output FILE` (`-o`) to write the snapshot to a file.
 
 `doctor` (alias `selftest`) checks the linked native backends.
 
-- `--format text|json` (`-f`): output format; default `terminal`, an alias for `text`.
+- `--format text|json|yaml` (`-f`): output format; default `terminal`, an alias for `text`.
 - `--timeout DURATION` (`-t`): cooperative total self-test deadline; default `90s`,
   positive and at most `2m`.
 
@@ -426,8 +435,8 @@ source identifier and `--output FILE` (`-o`) to write the snapshot to a file.
 - `--expires RFC3339`: required future expiry, for example `2099-01-01T00:00:00Z`.
 - `--fingerprint SHA256`: repeatable exact-entry selector for approve/renew;
   omitted selects all. Unknown, duplicate or malformed selectors fail without writing.
-- `--dry-run` (`-d`): print `scout.baseline-preview/v1` JSON changes to stdout without
-  writing a baseline. `--output` is optional; a supplied destination is validated.
+- `--dry-run` (`-d`): print `scout.baseline-preview/v1` changes to stdout.
+  `--format json|yaml` selects the preview format. `--output` is optional.
 
 `create` writes pending entries. `approve` approves selected entries. `renew` only
 extends approved entries; selecting a pending entry or a non-increasing expiry
@@ -449,7 +458,7 @@ scout policy shadow --report scan.json --current current.json --trial trial.json
   to reproduce its policy settings.
 - `--at RFC3339` sets one evaluation time for both policies and their
   approval expiry checks. The default is the time of invocation.
-- `--format text|json` (`-f`) selects output on stdout. The default is text.
+- `--format text|json|yaml` (`-f`) selects output on stdout. The default is text.
 
 A trial config that raises the blocking threshold and sends lower-severity
 findings to review can be written as:
@@ -463,7 +472,7 @@ evaluation supplies no approvals. The preview shows both decisions and reason
 codes, target-qualified finding changes, and threshold changes for manifest
 signals. A finding can move between `block`, `review`, `below_threshold` and
 `suppressed`. In a saved comparison, finding dispositions apply to the
-candidate side. JSON uses `scout.policy-shadow/v1` and includes policy hashes.
+candidate side. JSON and YAML use `scout.policy-shadow/v1` and include policy hashes.
 
 The command returns 0 when it writes a preview and 2 on error. Each policy has
 its own projected admission exit code in the preview, including 2 for an
@@ -472,24 +481,26 @@ incomplete run.
 ## Rules, profiles and capabilities
 
 - `rules list --all`: include adapted, Python and YARA rule metadata; default
-  `false`. Without `--all`, print the base catalog. Output is JSON.
-- `profiles`: profile-name JSON list; no flags.
-- `capabilities`: compiled parser/signature backend JSON; no flags.
+  `false`. Without `--all`, print the base catalog.
+- `profiles`: list profile names.
+- `capabilities`: list compiled parser and signature backends.
+  These three commands accept `--format json|yaml` and default to JSON.
 - `version` prints the build version. The root flag `--version` (`-v`) does the same.
 
 ## Knowledge and integrations
 
-`knowledge` prints the compiled catalog as JSON by default.
+`knowledge` accepts `--format json|yaml` for the compiled catalog and defaults to JSON.
 
 - `--mode discovery|intent|tool_consistency|assessment|proposal_assessment|quality`:
   print the exact trusted runtime prompt for the selected mode; unset by default.
 
-`integrations list` prints bundle manifests as JSON and takes no flags.
+`integrations list` accepts `--format json|yaml` for bundle manifests and defaults to JSON.
 `integrations export` accepts:
 
 - `--bundle agent-skill|claude-code|codex|pi|opencode|review-materials`: required
   bundle name; unset by default.
 - `--output FILE` (`-o`): required new ZIP path. Existing files are never replaced.
+- `--format json|yaml`: manifest format on stdout. The default is JSON.
 
 See [integration bundles](../user/integrations.md).
 
@@ -510,7 +521,8 @@ See [integration bundles](../user/integrations.md).
 
 `registry compare` takes two snapshot paths, previous then current:
 
-- `--output FILE` (`-o`): comparison JSON destination; default stdout.
+- `--format json|yaml`: comparison format. The default is JSON.
+- `--output FILE` (`-o`): comparison destination. The default is stdout.
 
 See [registry snapshots](external-sources.md#mcp-registry).
 
@@ -522,6 +534,7 @@ See [registry snapshots](external-sources.md#mcp-registry).
 - `--envelope FILE`: DSSE envelope or OMS bundle.
 - `--artifact FILE`: regular artifact file whose exact bytes must match the signature.
 - `--subject NAME`: exact signed subject name.
+- `--format json|yaml`: verification result format. The default is JSON.
 
 See [signature verification](external-sources.md#dssein-toto-verification).
 
@@ -546,7 +559,7 @@ Creation validates metadata and bounds; it does not compile YARA.
 
 `scout rules pack inspect [--sha256 DIGEST] FILE` validates exact schema fields,
 `scout.yara-source/v1` compatibility, the embedded source checksum and an optional
-independent artifact pin. It prints only identity JSON, without the rule source.
+independent artifact pin. Use `--format json|yaml` to select the identity format.
 No installation, compilation or network access occurs. Scanner initialization
 compiles selected rules and rejects invalid YARA, includes and console usage.
 
@@ -564,14 +577,14 @@ scout snapshot compare --snapshot FILE --empty [compare flags]
 scout snapshot compare --snapshot FILE --candidate FILE [compare flags]
 scout snapshot compare --snapshot FILE --save-candidate NEW_FILE [compare flags]
 scout snapshot compare --snapshot FILE [--source-diff] [compare flags]
-scout snapshot inspect --snapshot FILE [--format text|json]
+scout snapshot inspect --snapshot FILE [--format text|json|yaml]
 scout discover --agent AGENT --snapshot FILE [discovery flags] -- [local scan flags]
 ```
 
 `--snapshot FILE` (`-s`) selects a new checkpoint for create or an existing checkpoint for compare.
 Repeat `--root` for the complete current selection. `--empty` explicitly selects no roots.
-`snapshot inspect` accepts `--format text|json` (`-f`).
-`snapshot compare` accepts `--format text|json|markdown|sarif` and `--report FORMAT=PATH`.
+`snapshot inspect` accepts `--format text|json|yaml` (`-f`).
+`snapshot compare` accepts `--format text|json|yaml|markdown|sarif` and `--report FORMAT=PATH`.
 See [saved environments](../user/environment-snapshots.md).
 
 Without `--root`, `--empty` or `--candidate`, snapshot compare repeats saved discovery or rechecks saved source paths.

@@ -58,11 +58,24 @@ func TestEnvironmentCheckpointRoundTripAndChanges(t *testing.T) {
 	if saved.Inspection.Run.Environment == nil {
 		t.Fatal("joint environment inspection missing")
 	}
-	for _, format := range []string{"json", "text", "markdown"} {
+	for _, format := range []string{"json", "text", "markdown", "yaml"} {
 		code, out := runCheckpoint(t, checkpointArgs("compare", snapshot, "--format", format, "--root", "skills="+root))
 		if code != 0 {
 			t.Fatalf("identical %s: %d %s", format, code, out)
 		}
+		if format == "yaml" {
+			comparison := comparisonResult(t, yamlAsJSON(t, out))
+			if len(comparison.Roots) != 1 || comparison.Roots[0].Change != "unchanged" || comparison.Current == nil ||
+				comparison.Current.Validate() != nil {
+				t.Fatalf("invalid comparison YAML: %s", out)
+			}
+		}
+	}
+	code, preview := runCheckpoint(t, []string{"snapshot", "inspect", "--snapshot", snapshot, "--format", "yaml"})
+	previewJSON := yamlAsJSON(t, preview)
+	if code != 0 || !bytes.Contains(previewJSON, []byte(`"schema":"scout.environment-checkpoint-summary/v1"`)) ||
+		bytes.Contains(previewJSON, []byte("Summarize local notes")) {
+		t.Fatalf("invalid YAML checkpoint preview: %d %s", code, previewJSON)
 	}
 	if code, _ := runCheckpoint(t, checkpointArgs("create", snapshot, "--root", "skills="+root)); code != 2 {
 		t.Fatal("replaced checkpoint")

@@ -89,12 +89,14 @@ func inspectRulepack(ctx context.Context, args []string, stdout, stderr io.Write
 	fs.SetOutput(stderr)
 
 	pin := fs.String(flagSHA256, "", "expected lowercase SHA-256 of the entire artifact")
+
+	format := fs.String(flagFormat, "json", "identity format: json or yaml")
 	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if fs.NArg() != 1 {
-		return usageError(stderr, "rules pack inspect requires one artifact path")
+	if fs.NArg() != 1 || !structuredFormat(*format) {
+		return usageError(stderr, "rules pack inspect requires one artifact path and accepts --format json|yaml")
 	}
 
 	data, err := readTrusted(fs.Arg(0), nil, rulepack.MaxBytes)
@@ -111,7 +113,7 @@ func inspectRulepack(ctx context.Context, args []string, stdout, stderr io.Write
 		return 2
 	}
 
-	if err := writeOperatorJSON(ctx, "", nil, selection.Identity, stdout); err != nil || ctx.Err() != nil {
+	if err := writeStructured(stdout, *format, selection.Identity); err != nil || ctx.Err() != nil {
 		return 2
 	}
 

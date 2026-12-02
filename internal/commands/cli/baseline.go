@@ -28,6 +28,7 @@ const (
 
 type baselineArguments struct {
 	operation, from, destination, reason, expiry string
+	format                                       string
 	fingerprints                                 repeated
 	dryRun                                       bool
 }
@@ -51,7 +52,8 @@ func parseBaselineArguments(args []string, stderr io.Writer) (baselineArguments,
 	fs.StringVar(&a.reason, flagReason, "", "operator justification; renew preserves the reason when omitted")
 	fs.StringVar(&a.expiry, flagExpires, "", "future RFC3339 expiry; renew must extend the selected expiry")
 	fs.Var(&a.fingerprints, flagFingerprint, "select an exact finding fingerprint for approve/renew; repeatable; omitted selects all")
-	fs.BoolVar(&a.dryRun, flagDryRun, false, "print a JSON change preview without writing a baseline")
+	fs.BoolVar(&a.dryRun, flagDryRun, false, "print a change preview without writing a baseline")
+	fs.StringVar(&a.format, flagFormat, "json", "dry-run preview format: json or yaml")
 
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return a, err
@@ -59,6 +61,10 @@ func parseBaselineArguments(args []string, stderr io.Writer) (baselineArguments,
 
 	if fs.NArg() != 0 || a.from == "" || a.destination == "" && !a.dryRun {
 		return a, errors.New("baseline requires --from and either --output or --dry-run")
+	}
+
+	if !structuredFormat(a.format) || !a.dryRun && a.format != "json" {
+		return a, errors.New("baseline --format json|yaml applies to --dry-run previews")
 	}
 
 	if a.operation == "create" && len(a.fingerprints) != 0 {
@@ -114,7 +120,7 @@ func baselineCommand(ctx context.Context, args []string, stdout, stderr io.Write
 			}
 		}
 
-		return writeBaselinePreview(stdout, options.operation, changes)
+		return writeBaselinePreview(stdout, options.operation, options.format, changes)
 	}
 
 	err = output.Write(ctx, options.destination, []string{options.from}, func(w io.Writer) error { return writeBaselineBytes(w, data) })
@@ -216,13 +222,13 @@ func createBaseline(raw []byte, options baselineArguments, expires time.Time) (b
 
 const baselinePreviewSchema = "scout.baseline-preview/v1"
 
-func writeBaselinePreview(w io.Writer, operation string, changes []baselineChange) int {
+func writeBaselinePreview(w io.Writer, operation, format string, changes []baselineChange) int {
 	preview := struct {
 		Schema    string           `json:"schema"`
 		Operation string           `json:"operation"`
 		Changes   []baselineChange `json:"changes"`
 	}{Schema: baselinePreviewSchema, Operation: operation, Changes: changes}
-	if json.NewEncoder(w).Encode(preview) != nil {
+	if writeStructured(w, format, preview) != nil {
 		return 2
 	}
 

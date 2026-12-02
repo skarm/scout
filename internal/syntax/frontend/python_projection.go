@@ -220,7 +220,7 @@ func init() {
 			}},
 		},
 		pyKindAssertStatement: {
-			kind: assert,
+			kind: Assert,
 			fields: []pythonProjectedField{{
 				kind:   FieldValue,
 				form:   pythonFirst,

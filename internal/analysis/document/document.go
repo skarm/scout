@@ -17,7 +17,6 @@ import (
 	"github.com/skarm/scout/internal/syntax/filetype"
 	"github.com/skarm/scout/internal/syntax/gobind"
 	"github.com/skarm/scout/internal/syntax/language"
-	"github.com/skarm/scout/internal/syntax/markdown"
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/internal/textmatch"
@@ -84,8 +83,14 @@ type ConfigScope struct {
 }
 
 type workflowAnnotations struct {
-	markers []markdown.Workflow
+	fences  []WorkflowFence
 	partial bool
+}
+
+// WorkflowFence identifies a physical shell example and its opening line.
+type WorkflowFence struct {
+	Span, Opening source.Span
+	Unclosed      bool
 }
 
 type File struct {
@@ -216,16 +221,17 @@ func (f File) SecurityViews() []source.View { return append([]source.View(nil), 
 func (f File) Index() source.Index          { return f.index }
 func (f File) Regions() []region            { return append([]region(nil), f.regions...) }
 
-// Workflows yields physical annotations found during document preparation.
-func (f File) Workflows() []markdown.Workflow {
+// Workflows yields physical shell fences found during document preparation.
+func (f File) Workflows() []WorkflowFence {
 	if f.workflow == nil {
 		return nil
 	}
 
-	return slices.Clone(f.workflow.markers)
+	return slices.Clone(f.workflow.fences)
 }
 
-func (f File) HasWorkflows() bool    { return f.workflow != nil && len(f.workflow.markers) != 0 }
+func (f File) HasWorkflowFences() bool { return f.workflow != nil && len(f.workflow.fences) != 0 }
+
 func (f File) WorkflowPartial() bool { return f.workflow != nil && f.workflow.partial }
 
 // UnitAt finds a prepared source unit without copying unrelated units.

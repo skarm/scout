@@ -35,6 +35,11 @@ func TestBaselineSelectiveApprovalAndPreview(t *testing.T) {
 	if json.Unmarshal(out.Bytes(), &preview) != nil || preview.Schema != "scout.baseline-preview/v1" || len(preview.Changes) != 1 || preview.Changes[0].Index != 0 || preview.Changes[0].Before.Approved || !preview.Changes[0].After.Approved {
 		t.Fatalf("incorrect preview: %s", &out)
 	}
+	var yamlOut bytes.Buffer
+	if code := cli.Run(t.Context(), append(args, "--dry-run", "--format", "yaml"), &yamlOut, &diagnostics); code != 0 {
+		t.Fatalf("YAML preview: %d %s", code, &diagnostics)
+	}
+	requireSameStructuredOutput(t, out.Bytes(), yamlOut.Bytes())
 	if _, err := os.Stat(destination); !os.IsNotExist(err) {
 		t.Fatal("dry run wrote its destination")
 	}

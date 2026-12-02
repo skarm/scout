@@ -205,6 +205,11 @@ func TestRulepackCreateInspectAndSourceProtection(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &identity); err != nil || identity.ID != "team/agent" || identity.Version != "1.2.3" || identity.SHA256 != pin || bytes.Contains(out.Bytes(), []byte("RULEPACK_SENTINEL_001")) {
 		t.Fatal("inspect did not return source-free verified identity", err)
 	}
+	var yamlOut bytes.Buffer
+	if code := cli.Run(t.Context(), []string{"rules", "pack", "inspect", "--format", "yaml", "--sha256", pin, artifact}, &yamlOut, &diagnostics); code != 0 {
+		t.Fatalf("rulepack YAML: %s", &diagnostics)
+	}
+	requireSameStructuredOutput(t, out.Bytes(), yamlOut.Bytes())
 	for _, args := range [][]string{
 		{"rules", "pack"},
 		{"rules", "pack", "unknown"},

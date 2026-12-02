@@ -166,7 +166,7 @@ func (e *Engine) RunWithWorkflows(ctx context.Context, s artifact.Snapshot, opti
 
 	var batch *skillworkflow.Batch
 	if run.hasWorkflows {
-		batch = skillworkflow.Capture(ctx, run.documents[:run.capturedCount], run.byPath, run.snapshot.EmptyDirectories())
+		batch = skillworkflow.Capture(ctx, run.documents[:run.capturedCount], run.byPath, run.snapshot.EmptyDirectories(), e.registry)
 	}
 
 	return analysis, batch, err

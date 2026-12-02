@@ -32,7 +32,7 @@ func (r *request) publishCaptureFailure(ctx context.Context, mode string, output
 	}{snapshotFailureSchema, mode, problem, exitCaptureFailure}
 
 	machineOutputs := slices.DeleteFunc(slices.Clone(outputs), func(out destination) bool {
-		return out.format != report.JSON && out.format != report.SARIF
+		return out.format != report.JSON && out.format != yamlFormat && out.format != report.SARIF
 	})
 
 	publish, cancel := context.WithTimeout(context.WithoutCancel(ctx), reportPublicationTimeout)

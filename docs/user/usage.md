@@ -4,7 +4,7 @@
 
 Scan a local skill, save the report and apply reviewed exceptions. For options and limits, see the [CLI reference](../reference/cli.md) or run `scout scan -h`.
 
-See [JSON handoff checks](skill-workflows.md) to verify marked examples in a skill.
+See [JSON handoff checks](skill-workflows.md) for automatic checks of shell examples in a skill.
 
 ## First scan
 
@@ -57,13 +57,14 @@ scout scan --format json \
   --report sarif=/ci-results/scout.sarif \
   --fail-on high --timeout 2m ./skills ./plugins
 scout scan --format markdown --output /ci-results/scout.md ./my-plugin
+scout scan --format yaml --output /ci-results/scout.yaml ./my-skill
 ```
 
-Formats are `text`, `json`, `sarif` and `markdown`. Without `--output`, the primary
+Formats are `text`, `json`, `yaml`, `sarif` and `markdown`. Without `--output`, the primary
 report goes to stdout. Repeat `--report FORMAT=PATH` for additional representations.
 Diagnostics go to stderr. Create output directories before running the command.
 
-Text and Markdown show the decision, findings, coverage gaps and inspection details. Comparisons list the candidate first and count its findings separately. JSON and SARIF retain stable identifiers and machine-readable evidence.
+Text and Markdown show the decision, findings, coverage gaps and inspection details. Comparisons list the candidate first and count its findings separately. JSON, YAML and SARIF retain stable identifiers and machine-readable evidence.
 
 For UTF-8 files with a byte order mark (BOM), SARIF excludes it from text columns and uses byte offsets for regions that include it. Scout retains the original evidence coordinates and records `utf8_bom: true` in file metadata.
 

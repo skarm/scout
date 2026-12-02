@@ -3,6 +3,7 @@ package skillworkflow
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -91,14 +92,7 @@ func onlyScriptChild(n *scriptsyntax.Node, ignored ...string) *scriptsyntax.Node
 	var found *scriptsyntax.Node
 
 	for _, child := range n.Children {
-		skip := false
-
-		for _, kind := range ignored {
-			if child.Kind == kind {
-				skip = true
-				break
-			}
-		}
+		skip := slices.Contains(ignored, child.Kind)
 
 		if !skip {
 			if found != nil {

@@ -2,13 +2,11 @@
 
 [English](skill-workflows.md) · Русский
 
-Добавь точный комментарий перед закрытым блоком `sh` или `bash` в `SKILL.md`.
-Обычный `scout scan ./skill` проверит этот пример. Между комментарием и блоком
-допустимы пустые строки.
+При обычном `scout scan ./skill` Scout сам находит в `SKILL.md` примеры
+с shell-командами, где JSON передаётся на проверку ключа через локальный
+файл или стандартный вывод. Scout читает захваченные исходники без запуска команд.
 
 ````markdown
-<!-- scout:check-workflow -->
-
 ```sh
 python3 -I -S ./scripts/export.py > report.json
 jq -e 'has("items")' report.json
@@ -28,8 +26,8 @@ jq -e 'has("items")' report.json
 
 ## Поддерживаемые генераторы
 
-Используй одну команду генерации, затем `jq -e 'has("items")' report.json`.
-В обеих командах должен быть один и тот же буквальный путь.
+Генератор пишет JSON в stdout. Shell может перенаправить вывод в локальный
+файл `.json` или передать данные на проверку через `|`.
 
 - **Shell** — `printf '%s\n' '{"items":[]}' > report.json` или
   `sh ./scripts/export.sh > report.json` с единственным таким `printf` без
@@ -54,15 +52,43 @@ jq -e 'has("items")' report.json
 привести к `unverified`. Для Python, JavaScript и TypeScript нужны
 соответствующие парсеры Scout.
 
+## Как можно проверить ключ
+
+- **jq** — `jq -e 'has("items")' report.json`. Поддерживаются полный флаг
+  `--exit-status`, перенаправление ввода и прямой пайп.
+- **Python** — `assert "items" in data` или обращение `data["items"]` после
+  `json.load`. Данные могут поступать из файла с буквальным путём, из файла
+  по `sys.argv[1]` или из `sys.stdin`. Scout читает код из `-c` или
+  захваченного файла `.py`. Флаг `-I` изолирует проверку от локальных модулей.
+- **Node.js** — `Object.hasOwn(data, "items")` со строгим утверждением или
+  вызовом `process.exit(1)` при его нарушении. Scout распознаёт загрузку
+  через `JSON.parse` и `readFileSync` с буквальным путём, аргументом
+  командной строки или stdin (дескриптор `0`). Поддерживаются `node -e`,
+  скрипты `.cjs` и скрипты `.js` с подтверждённым режимом CommonJS.
+
+```sh
+printf '%s\n' '{"items":null}' | python3 -I -c 'import json, sys; assert "items" in json.load(sys.stdin)'
+```
+
+```sh
+printf '%s\n' '{"items":null}' > report.json
+node --input-type=commonjs -e 'const fs = require("node:fs"); const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); if (!Object.hasOwn(data, "items")) process.exit(1)' report.json
+```
+
+При передаче через файл обе команды должны обращаться к одному пути внутри
+захваченного скилла. Если Scout распознал сценарий, но встретил вычисляемый
+ключ, неподдерживаемый код или неоднозначный запуск, он укажет `unverified`.
+Для Python и Node.js нужны соответствующие парсеры Scout. В отчёте
+виден инструмент проверки и, для подтверждённого скрипта, место проверки ключа.
+
 ## Отчёты
 
-Секция `skill_workflows` доступна в JSON, тексте, Markdown и SARIF.
+Секция `skill_workflows` доступна в JSON, YAML, тексте, Markdown и SARIF.
 Результаты проверки не влияют на политику и код возврата. Отсутствие секции
 означает, что данные не опубликованы. Такое возможно и при исчерпании бюджета
 проверки. Когда секция есть, `inspection_digest` идентифицирует входные данные
 политики, а `skill_workflows_digest` привязывает к ним сценарии. Поле `digest`
 учитывает оба хеша.
-Размеченные отчёты предыдущих версий нужно создать заново.
 Старые строгие читатели могут отклонить отчёт с новым полем.
 Проверка работает в обычном скане, скане окружения и прямом сравнении. В MCP,
 при создании checkpoint и в составном `env compare` вычисление пропускается.

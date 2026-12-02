@@ -28,10 +28,11 @@ const (
 )
 
 const (
-	IndentedCode   = "indented-code"
-	FencedCode     = "fenced-code"
-	WorkflowMarker = "<!-- scout:check-workflow -->"
+	IndentedCode = "indented-code"
+	FencedCode   = "fenced-code"
 )
+
+const legacyWorkflowComment = "<!-- scout:check-workflow -->"
 
 type Block struct {
 	Kind, Info, Failure string
@@ -40,18 +41,11 @@ type Block struct {
 	Unclosed            bool
 }
 
-// Workflow names a physical marker and its following fence, if present.
-type Workflow struct {
-	Marker, Fence source.Span
-	Ready         bool
-}
-
 type Result struct {
-	Workflows []Workflow
-	Blocks    []Block
-	Opaque    []source.Span
-	HTML      bool
-	Failure   string
+	Blocks  []Block
+	Opaque  []source.Span
+	HTML    bool
+	Failure string
 }
 
 type rawBlock struct {
@@ -117,7 +111,7 @@ func Parse(ctx context.Context, original string, start int) Result {
 	return parseRange(ctx, original, source.Span{Start: start, End: len(original)}, true, false)
 }
 
-// ParseSkill recognizes workflow annotations in the same security parse.
+// ParseSkill preserves the treatment of the former workflow comment in skills.
 func ParseSkill(ctx context.Context, original string, start int) Result {
 	return parseRange(ctx, original, source.Span{Start: start, End: len(original)}, true, true)
 }
@@ -153,21 +147,7 @@ func parseRange(ctx context.Context, original string, span source.Span, inspectH
 
 		region.End += span.Start
 		if skill && raw.node.Parent() != nil && raw.node.Parent().Kind() == ast.KindDocument &&
-			strings.TrimRight(original[region.Start:region.End], "\r\n") == WorkflowMarker {
-			marker := source.Span{Start: region.Start, End: region.Start + len(WorkflowMarker)}
-			entry := Workflow{Marker: marker}
-
-			if node, ok := raw.node.NextSibling().(*ast.FencedCodeBlock); ok && p.fences[node] != nil {
-				fence := p.fences[node]
-				bounds := blockSpan(fence)
-				entry.Fence = source.Span{Start: bounds.Start + span.Start, End: bounds.End + span.Start}
-				label := string(node.Language(p.buffer))
-				entry.Ready = fence.closed && result.Failure == "" && (label == "sh" || label == "bash") &&
-					strings.Trim(original[marker.End:entry.Fence.Start], " \t\r\n") == ""
-			}
-
-			result.Workflows = append(result.Workflows, entry)
-
+			strings.TrimRight(original[region.Start:region.End], "\r\n") == legacyWorkflowComment {
 			continue
 		}
 

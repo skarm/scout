@@ -92,16 +92,16 @@ func TestSkillWorkflowRuntimeEdgeCases(t *testing.T) {
 	}
 }
 
-func TestSkillWorkflowPhysicalAdjacency(t *testing.T) {
+func TestSkillWorkflowAfterReferenceDefinition(t *testing.T) {
 	s := testScanner(t, basicOptions())
 	code := workflowMarkdown("printf '%s\\n' '{\"items\":[]}' > report.json", "items", "report.json")
-	code = strings.Replace(code, workflowMarker, workflowMarker+"\n\n[reference]: ./notes.md", 1)
+	code = strings.Replace(code, "```sh", "[reference]: ./notes.md\n\n```sh", 1)
 	root := workflowDirectory(t, code, "", "")
 
 	run, _ := s.Scan(t.Context(), Path(root))
 	section := run.Targets[0].Analysis.SkillWorkflows
-	if section == nil || len(section.Examples) != 1 || section.Examples[0].Reason != report.WorkflowExample {
-		t.Fatalf("reference definition was treated as blank space: %+v", section)
+	if section == nil || section.Matches != 1 {
+		t.Fatalf("example after a reference definition was not recognized: %+v", section)
 	}
 }
 

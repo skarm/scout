@@ -3,7 +3,7 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -19,11 +19,11 @@ const usage = `Usage:
   scout compare [flags] <before> <after>
   scout snapshot create|compare|inspect --snapshot FILE [flags]
   scout discover [flags] [--scan -- <scan flags>]
-  scout rules list [--all]
+  scout rules list [--all] [--format json|yaml]
   scout rules pack create|inspect [flags]
-  scout profiles
-  scout capabilities
-  scout doctor [--format json|text]
+  scout profiles [--format json|yaml]
+  scout capabilities [--format json|yaml]
+  scout doctor [--format text|json|yaml]
   scout config validate [flags]
   scout baseline create|approve|renew [flags]
   scout policy shadow --report FILE --current FILE --trial FILE [flags]
@@ -36,7 +36,7 @@ const usage = `Usage:
   scout version | -v | --version
   scout help | -h | --help
 
-Scan flags: --config FILE --profile standard|review|custom --format text|json|sarif|markdown
+Scan flags: --config FILE --profile standard|review|custom --format text|json|yaml|sarif|markdown
   --report FORMAT=PATH (repeatable) --workers N --timeout DURATION --fail-on SEVERITY
   --baseline FILE --allow-download --allow-osv-network --allow-source-upload
 Network and source upload require separate explicit grants. Configuration is never discovered in targets.
@@ -118,11 +118,12 @@ func informationalCommand(args []string, stdout, stderr io.Writer) int {
 
 		return writeText(stdout, scout.Version()+"\n")
 	case "capabilities":
-		if len(args) != 1 {
-			return usageError(stderr, "capabilities takes no arguments")
+		format, err := parseStructuredArgs("capabilities", args[1:], stderr)
+		if err != nil {
+			return requestError(err, stderr)
 		}
 
-		if json.NewEncoder(stdout).Encode(struct {
+		if writeStructured(stdout, format, struct {
 			Version    string                    `json:"version"`
 			Parsers    []report.ParserCapability `json:"parsers"`
 			Signatures signatures.Capability     `json:"signatures"`
@@ -145,11 +146,20 @@ func rulesCommand(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		args = args[1:]
 	}
 
-	if len(args) > 1 || len(args) == 1 && args[0] != "--all" {
-		return usageError(stderr, "rules list accepts --all")
+	fs := flag.NewFlagSet("rules list", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	all := fs.Bool("all", false, "include optional rules")
+
+	format := fs.String(flagFormat, "json", "output format: json or yaml")
+	if err := parseFlags(fs, args); err != nil {
+		return requestError(err, stderr)
 	}
 
-	if json.NewEncoder(stdout).Encode(scout.Rules(len(args) == 1)) != nil {
+	if fs.NArg() != 0 || !structuredFormat(*format) {
+		return usageError(stderr, "rules list accepts --all and --format json|yaml")
+	}
+
+	if writeStructured(stdout, *format, scout.Rules(*all)) != nil {
 		return 2
 	}
 

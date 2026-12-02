@@ -34,12 +34,14 @@ func attestationCommand(ctx context.Context, args []string, stdout, stderr io.Wr
 	artifact := fs.String(flagArtifact, "", "regular artifact file whose exact bytes must match the signed subject")
 
 	subject := fs.String(flagSubject, "", "exact signed subject name")
+
+	format := fs.String(flagFormat, "json", "verification result format: json or yaml")
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if fs.NArg() != 0 || *key == "" || *envelope == "" || *artifact == "" || *subject == "" {
-		return usageError(stderr, "--public-key, --envelope, --artifact and --subject are required")
+	if fs.NArg() != 0 || *key == "" || *envelope == "" || *artifact == "" || *subject == "" || !structuredFormat(*format) {
+		return usageError(stderr, "attestation verify requires --public-key, --envelope, --artifact and --subject and accepts --format json|yaml")
 	}
 
 	trusted, err := readTrusted(*key, []string{*envelope, *artifact}, attestation.MaxTrustedKeyBytes)
@@ -67,7 +69,7 @@ func attestationCommand(ctx context.Context, args []string, stdout, stderr io.Wr
 		return usageError(stderr, err.Error())
 	}
 
-	if err := writeOperatorJSON(ctx, "", nil, result, stdout); err != nil {
+	if err := writeStructured(stdout, *format, result); err != nil {
 		return 2
 	}
 

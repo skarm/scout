@@ -2,13 +2,11 @@
 
 English · [Русский](skill-workflows.ru.md)
 
-Mark a shell example in `SKILL.md` to include it in a regular `scout scan ./skill`.
-Put the exact comment on its own line immediately before a closed `sh` or
-`bash` fence. Blank lines between the comment and fence are fine.
+During a regular `scout scan ./skill`, Scout automatically checks shell
+examples in `SKILL.md` that pass a JSON object to a key check through a local
+file or stdout. It reads the captured sources without executing commands.
 
 ````markdown
-<!-- scout:check-workflow -->
-
 ```sh
 python3 -I -S ./scripts/export.py > report.json
 jq -e 'has("items")' report.json
@@ -24,7 +22,7 @@ print(json.dumps({"records": []}))
 ```
 
 A key with the value `null` counts as present. A result of `unverified` gives
-the reason that Scout could not establish the output or link. The check models
+the reason Scout could not establish the output, key check, or link. The check models
 a successful launch with standard runtime behavior and the working directory
 at the skill root. Scout reads the captured inputs without running commands.
 It accounts for empty directories and captured launch configuration. Invalid
@@ -34,8 +32,8 @@ Configurations outside the captured target are outside the check.
 
 ## Accepted generators
 
-Use one producer followed by `jq -e 'has("items")' report.json`. Both commands
-must use the same literal path. These are the supported producer forms.
+The producer writes JSON to stdout. The shell can redirect it to a local
+`.json` file or pass it directly to the consumer with `|`.
 
 - **Shell:** `printf '%s\n' '{"items":[]}' > report.json`. For a script, use
   `sh ./scripts/export.sh > report.json` with that single `printf` and no
@@ -60,15 +58,45 @@ expansion, extra commands, duplicate JSON keys and dynamic values can make a
 scenario unverified. Python, JavaScript and TypeScript require their respective
 Scout parsers. SQLite and PowerShell use the narrow forms above.
 
+## Accepted consumers
+
+- **jq** — `jq -e 'has("items")' report.json`. The long flag `--exit-status`,
+  input redirection and a direct pipe also work.
+- **Python** — a literal key in `assert "items" in data` or `data["items"]`
+  after `json.load`. Supported inputs are a literal filename, `sys.argv[1]`,
+  and `sys.stdin`. The code can be inline with `-c` or in a captured `.py`
+  file. Use `-I` to isolate the check from local Python modules.
+- **Node.js** — `Object.hasOwn(data, "items")` with a strict assertion or a
+  failed check that calls `process.exit(1)`. The data comes from `JSON.parse`
+  and `readFileSync`, using a literal filename, a command-line argument, or
+  stdin (file descriptor `0`). Supported forms include `node -e`, CommonJS
+  `.cjs` scripts, and `.js` scripts with a verified CommonJS context.
+
+```sh
+printf '%s\n' '{"items":null}' | python3 -I -c 'import json, sys; assert "items" in json.load(sys.stdin)'
+```
+
+```sh
+printf '%s\n' '{"items":null}' > report.json
+node --input-type=commonjs -e 'const fs = require("node:fs"); const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); if (!Object.hasOwn(data, "items")) process.exit(1)' report.json
+```
+
+Both sides of a file handoff must resolve to the same captured-root path.
+Recognized checks with computed keys, unsupported code or ambiguous runtime
+settings are reported as `unverified`. Python and Node.js consumers require
+their respective Scout parsers. Reports include the consumer tool and, for
+a proven script, the source location of its key check.
+
 ## Reports
 
-The advisory section is named `skill_workflows` in JSON and appears in text,
-Markdown and SARIF as well. A mismatch does not change policy or the exit code.
+The advisory section is named `skill_workflows` in JSON and YAML and appears
+in text, Markdown and SARIF as well. A mismatch does not change policy or the
+exit code.
 A missing section means no workflow data was published. It can also be absent
 when the advisory budget is exhausted. With the section present,
 `inspection_digest` identifies the policy input and `skill_workflows_digest`
 binds the workflow data to it. The run's `digest` covers both.
-Recreate marked reports from earlier releases. Older strict readers may reject
-reports containing the new section. The ordinary scan, environment scan and
+Older strict readers may reject reports containing the new section.
+The ordinary scan, environment scan and
 direct comparison support the check. It is skipped in MCP, saved environment
 checkpoints and composed `env compare`.

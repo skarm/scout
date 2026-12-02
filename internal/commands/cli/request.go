@@ -156,7 +156,9 @@ func requestFlagSet(command string, stderr io.Writer, extra func(*flag.FlagSet))
 		bindDownloads(fs, &patch.values)
 	}
 
-	if command != "mcp" && command != "config validate" {
+	if command == "config validate" {
+		fs.StringVar(&patch.values.format, flagFormat, "json", "inspection plan format: json or yaml")
+	} else if command != "mcp" {
 		bindReports(fs, &patch.values)
 	}
 
@@ -361,7 +363,7 @@ func bindCommon(fs *flag.FlagSet, r *request) {
 }
 
 func bindReports(fs *flag.FlagSet, r *request) {
-	fs.StringVar(&r.format, flagFormat, "text", "report `FORMAT`: text, json, sarif or markdown")
+	fs.StringVar(&r.format, flagFormat, "text", "report `FORMAT`: text, json, yaml, sarif or markdown")
 	fs.StringVar(&r.output, flagOutput, "", "report `FILE` (atomic replacement; default stdout)")
 	fs.Var(&r.reports, flagReport, "additional `FORMAT=PATH`; repeatable")
 }

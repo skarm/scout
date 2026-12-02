@@ -29,9 +29,9 @@ snapshot create / snapshot compare / snapshot inspect:
   Both environments are rescanned; relationship differences retain evidence and coverage.
   --source-diff             Include bounded source excerpts in comparison; may disclose secrets.
   inspect displays saved discovery arguments, paths and historical status without source bytes.
-  --format, -f text|json     Output format for inspect (default: text).
-  Capture failures include location and limit details; JSON uses %s.
-  Snapshot comparison formats: text, markdown, json, sarif; JSON uses %s.
+  --format, -f text|json|yaml  Output format for inspect (default: text).
+  Capture failures include location and limit details; JSON and YAML use %s.
+  Snapshot comparison formats: text, markdown, json, yaml, sarif. JSON and YAML use %s.
   Snapshots may contain secrets. Store outside inputs; checksum is not approval or a signature.
 
 discover:
@@ -44,7 +44,7 @@ discover:
   --max-depth N              Skill/plugin directory depth (default: %d).
   --max-bytes N              Aggregate config/manifest bytes (default: %d).
   --timeout, -t DURATION     Discovery deadline (default: 10s; maximum: 2m).
-  --format, -f text|json     Inventory format (default: text).
+  --format, -f text|json|yaml  Inventory format (default: text).
   --output, -o FILE          Inventory destination (default: stdout).
   --scan                     Scan discovered roots; ordinary scan flags follow --.
   --snapshot, -s FILE        Save discovered environment; requires one --agent; scan flags follow --.
@@ -55,13 +55,13 @@ discover:
   --scan requires complete discovery and 1..%d roots; stdout is a scan report.
 
 doctor (alias: selftest):
-  --format, -f text|json     Output format (default: terminal; alias for text).
+  --format, -f text|json|yaml  Output format (default: terminal; alias for text).
   --timeout, -t DURATION     Total self-test deadline (default: 90s; maximum: 2m).
 
 config validate:
   Uses scan configuration, policy, checks, service and budget flags.
   --config, -c FILE          Explicit operator configuration; omitted uses defaults.
-  Prints the prepared inspection plan as JSON. No targets or report outputs.
+  --format, -f json|yaml     Inspection plan format (default: json).
 
 baseline create / baseline approve / baseline renew:
   --from FILE                Required report JSON for create; baseline JSON for approve.
@@ -69,7 +69,8 @@ baseline create / baseline approve / baseline renew:
   --reason TEXT              Required for create/approve; renew preserves it when omitted.
   --expires RFC3339          Future expiry; renew must extend the previous expiry.
   --fingerprint SHA256       Select exact entries for approve/renew; repeatable.
-  --dry-run, -d              Print a JSON change preview without writing a baseline.
+  --dry-run, -d              Print a change preview without writing a baseline.
+  --format, -f json|yaml     Dry-run preview format (default: json).
   create writes pending entries; approve selects all entries if no fingerprint is given.
   renew extends already approved entries and never approves pending entries.
 
@@ -78,12 +79,13 @@ policy shadow:
   --current FILE             Required current scout.config/v1 policy.
   --trial FILE               Required trial scout.config/v1 policy.
   --at RFC3339               Evaluate both policies' approvals at this instant (default: now).
-  --format, -f text|json     Output format (default: text).
+  --format, -f text|json|yaml  Output format (default: text).
   Replays saved observations. Reports both decisions and changed finding dispositions.
   Exit 0 means the preview was written; projected admission exit codes are reported separately.
 
 rules list (also: rules):
   --all                      Include adapted, Python and YARA rules (default: false).
+  --format, -f json|yaml     Output format (default: json).
 
 rules pack create:
   --id ID                    Required package identifier.
@@ -94,25 +96,27 @@ rules pack create:
 
 rules pack inspect:
   --sha256 DIGEST            Optional independent pin for exact artifact bytes.
-  Takes one artifact path; validates schema, ABI and hashes; prints identity JSON.
+  --format, -f json|yaml     Validated identity format (default: json).
+  Takes one artifact path and validates schema, ABI and hashes.
   Does not compile, install, fetch or execute rules.
 
-profiles / capabilities / version:
-  No command flags. Print profile names, compiled backends or the build version.
-  --version and -v are also accepted at the root.
+profiles / capabilities:
+  --format, -f json|yaml     Output format (default: json).
 
 knowledge:
+  --format, -f json|yaml     Catalog format (default: json).
   --mode MODE                Print a trusted runtime prompt instead of catalog JSON.
                              discovery, intent, tool_consistency, assessment,
                              proposal_assessment or quality (default: unset).
 
 integrations list (also: integrations):
-  No flags. List compiled reviewer bundles.
+  --format, -f json|yaml     Bundle manifest format (default: json).
 
 integrations export:
   --bundle NAME              Required: agent-skill, claude-code, codex, pi,
                              opencode or review-materials.
   --output, -o FILE          Required new ZIP destination; never replaces a file.
+  --format, -f json|yaml     Manifest format on stdout (default: json).
 
 registry fetch:
   --endpoint URL             Registry endpoint (default:
@@ -127,13 +131,15 @@ registry fetch:
 
 registry compare:
   Takes two positional snapshot paths: <previous> <current>.
-  --output, -o FILE          Comparison JSON destination (default: stdout).
+  --format, -f json|yaml     Comparison format (default: json).
+  --output, -o FILE          Comparison destination (default: stdout).
 
 attestation verify:
   --public-key FILE          Required trusted PKIX public key PEM outside inputs.
   --envelope FILE            Required DSSE envelope or OMS bundle.
   --artifact FILE            Required artifact whose exact bytes are verified.
   --subject NAME             Required exact signed subject name.
+  --format, -f json|yaml     Verification result format (default: json).
 
 Syntax and defaults:
   Put flags before positional inputs; -- ends flag parsing.

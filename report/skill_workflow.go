@@ -34,6 +34,7 @@ const (
 	WorkflowParserDisabled SkillWorkflowReason = "parser_disabled"
 	WorkflowParserMissing  SkillWorkflowReason = "parser_unavailable"
 	WorkflowOutput         SkillWorkflowReason = "output_unproven"
+	WorkflowConsumer       SkillWorkflowReason = "consumer_contract_unproven"
 	WorkflowRuntime        SkillWorkflowReason = "runtime_context_unverified"
 	WorkflowLimit          SkillWorkflowReason = "work_limit"
 )
@@ -43,7 +44,7 @@ const (
 	MaxSkillWorkflowsPerRun    = 128
 )
 
-// SkillWorkflows records the independent coverage of marked skill examples.
+// SkillWorkflows records the independent coverage of recognized skill examples.
 type SkillWorkflows struct {
 	Schema       string          `json:"schema"`
 	Completeness Completeness    `json:"completeness"`
@@ -56,13 +57,16 @@ type SkillWorkflows struct {
 }
 
 type SkillWorkflow struct {
-	Status   SkillWorkflowStatus `json:"status"`
-	Reason   SkillWorkflowReason `json:"reason,omitempty"`
-	Language string              `json:"language,omitempty"`
-	Marker   WorkflowLocation    `json:"marker"`
-	Producer *WorkflowLocation   `json:"producer,omitempty"`
-	Consumer *WorkflowLocation   `json:"consumer,omitempty"`
-	Output   *WorkflowLocation   `json:"output,omitempty"`
+	Status       SkillWorkflowStatus `json:"status"`
+	Reason       SkillWorkflowReason `json:"reason,omitempty"`
+	Language     string              `json:"language,omitempty"`
+	ConsumerTool string              `json:"consumer_tool,omitempty"`
+	// Marker identifies the example's opening fence, or the comment in older reports.
+	Marker         WorkflowLocation  `json:"marker"`
+	Producer       *WorkflowLocation `json:"producer,omitempty"`
+	Consumer       *WorkflowLocation `json:"consumer,omitempty"`
+	ConsumerSource *WorkflowLocation `json:"consumer_source,omitempty"`
+	Output         *WorkflowLocation `json:"output,omitempty"`
 }
 
 type WorkflowLocation struct {
@@ -179,7 +183,7 @@ func validateSkillWorkflows(ctx context.Context, analysis Analysis) error {
 		marker := example.Marker.Location
 		if !validWorkflowLocation(example.Marker, files) || path.Base(marker.Path) != "SKILL.md" ||
 			marker.Path < previous.Path || marker.Path == previous.Path && marker.ByteStart <= previous.ByteStart {
-			return errors.New("invalid or unordered skill workflow marker")
+			return errors.New("invalid or unordered skill workflow location")
 		}
 
 		previous = marker
@@ -220,7 +224,7 @@ func workflowEvidenceFiles(ctx context.Context, inventory []File, examples []Ski
 	for _, example := range examples {
 		files[example.Marker.Location.Path] = File{}
 
-		for _, point := range []*WorkflowLocation{example.Producer, example.Consumer, example.Output} {
+		for _, point := range []*WorkflowLocation{example.Producer, example.Consumer, example.ConsumerSource, example.Output} {
 			if point != nil {
 				files[point.Location.Path] = File{}
 			}
@@ -245,7 +249,17 @@ func validateWorkflowExample(example SkillWorkflow, files map[string]File) error
 		return errors.New("invalid skill workflow language")
 	}
 
-	for _, point := range []*WorkflowLocation{example.Producer, example.Consumer, example.Output} {
+	switch example.ConsumerTool {
+	case "", "jq", "python", "javascript":
+	default:
+		return errors.New("invalid skill workflow consumer tool")
+	}
+
+	if example.ConsumerSource != nil && (example.Consumer == nil || example.ConsumerTool != "python" && example.ConsumerTool != "javascript") {
+		return errors.New("skill workflow consumer source requires a script command")
+	}
+
+	for _, point := range []*WorkflowLocation{example.Producer, example.Consumer, example.ConsumerSource, example.Output} {
 		if point != nil && !validWorkflowLocation(*point, files) {
 			return errors.New("invalid skill workflow evidence")
 		}
@@ -254,7 +268,7 @@ func validateWorkflowExample(example SkillWorkflow, files map[string]File) error
 	marker := example.Marker.Location
 	if example.Producer != nil && example.Producer.Location.Path != marker.Path ||
 		example.Consumer != nil && example.Consumer.Location.Path != marker.Path {
-		return errors.New("skill workflow commands must belong to the marked document")
+		return errors.New("skill workflow commands must belong to the same skill document")
 	}
 
 	if example.Status == WorkflowUnverified {
@@ -285,7 +299,7 @@ func validWorkflowLanguage(lang string) bool {
 func validWorkflowReason(reason SkillWorkflowReason) bool {
 	switch reason {
 	case WorkflowExample, WorkflowSyntax, WorkflowLink, WorkflowSource, WorkflowLanguage,
-		WorkflowParserDisabled, WorkflowParserMissing, WorkflowOutput, WorkflowRuntime, WorkflowLimit:
+		WorkflowParserDisabled, WorkflowParserMissing, WorkflowOutput, WorkflowConsumer, WorkflowRuntime, WorkflowLimit:
 		return true
 	default:
 		return false
@@ -321,7 +335,7 @@ func writeSkillWorkflows(out *strings.Builder, section *SkillWorkflows, markdown
 	_, _ = fmt.Fprintf(out, "Coverage %s. %d matched, %d mismatched, %d unverified, %d omitted.\n",
 		section.Completeness, section.Matches, section.Mismatches, section.Unverified, section.Omitted)
 	if section.Truncated {
-		out.WriteString("Some marked examples could not be enumerated.\n")
+		out.WriteString("Some examples could not be enumerated.\n")
 	}
 
 	if markdown {
@@ -330,6 +344,9 @@ func writeSkillWorkflows(out *strings.Builder, section *SkillWorkflows, markdown
 
 	for _, example := range section.Examples {
 		_, _ = fmt.Fprintf(out, "- %s at %s", example.Status, workflowPosition(example.Marker, quote))
+		if example.ConsumerTool != "" {
+			_, _ = fmt.Fprintf(out, ", consumer tool %s", example.ConsumerTool)
+		}
 		if example.Reason != "" {
 			_, _ = fmt.Fprintf(out, " (%s)", example.Reason)
 		}
@@ -337,7 +354,7 @@ func writeSkillWorkflows(out *strings.Builder, section *SkillWorkflows, markdown
 		for _, point := range []struct {
 			name string
 			at   *WorkflowLocation
-		}{{"producer", example.Producer}, {"consumer", example.Consumer}, {"JSON output", example.Output}} {
+		}{{"producer", example.Producer}, {"consumer", example.Consumer}, {"consumer source", example.ConsumerSource}, {"JSON output", example.Output}} {
 			if point.at != nil {
 				_, _ = fmt.Fprintf(out, ", %s %s", point.name, workflowPosition(*point.at, quote))
 			}

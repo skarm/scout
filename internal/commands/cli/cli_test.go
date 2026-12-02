@@ -538,6 +538,10 @@ func TestRegistryCompareCLIReadsSnapshotsAndProtectsInputs(t *testing.T) {
 	if len(change.Identity) != 64 || len(change.Before) != 64 || len(change.After) != 64 || change.Before == change.After {
 		t.Fatalf("comparison did not bind both record versions: %+v", change)
 	}
+	if code := cli.Run(t.Context(), []string{"registry", "compare", "--format", "yaml", before, after}, &out, &diagnostics); code != 0 {
+		t.Fatalf("registry YAML: %s", &diagnostics)
+	}
+	requireSameStructuredOutput(t, data, out.Bytes())
 	for _, invalid := range []string{
 		next + `{}`,
 		strings.Replace(next, `"complete":true`, `"complete":false`, 1),
@@ -603,6 +607,11 @@ func TestAttestationCLIUsesExplicitKeyAndExactArtifactBytes(t *testing.T) {
 	if json.Unmarshal(out.Bytes(), &result) != nil || !result.Verified || bytes.Contains(out.Bytes(), artifact) {
 		t.Fatalf("CLI lost verification or exposed artifact bytes: %s", &out)
 	}
+	var yamlOut bytes.Buffer
+	if code := cli.Run(t.Context(), append(args, "--format", "yaml"), &yamlOut, &diagnostics); code != 0 {
+		t.Fatalf("attestation YAML: %s", &diagnostics)
+	}
+	requireSameStructuredOutput(t, out.Bytes(), yamlOut.Bytes())
 	if code := cli.Run(t.Context(), args, failWriter{}, &diagnostics); code != 2 {
 		t.Fatal("attestation output failure reported success")
 	}

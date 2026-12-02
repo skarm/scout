@@ -83,6 +83,13 @@ func TestPolicyShadowUsesOnlyTheSavedRunAndExplicitPolicies(t *testing.T) {
 	}
 	write(trial, trialConfig)
 	args := []string{"policy", "shadow", "--report", saved, "--current", current, "--trial", trial}
+	formatTime := now.Format(time.RFC3339)
+	jsonStatus, jsonResult := runCommand(append(args, "--format", "json", "--at", formatTime)...)
+	yamlStatus, yamlResult := runCommand(append(args, "--format", "yaml", "--at", formatTime)...)
+	if yamlStatus != 0 || jsonStatus != 0 {
+		t.Fatal("policy shadow format failed")
+	}
+	requireSameStructuredOutput(t, jsonResult, yamlResult)
 
 	compare := func(at time.Time) policy.ShadowResult {
 		t.Helper()

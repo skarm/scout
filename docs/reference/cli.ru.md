@@ -80,6 +80,14 @@ scout version
 `version`. Сканирование принимает от 1 до 32 локальных путей или явных HTTP(S) URL.
 Через stdin можно передать один именованный вход без позиционных целей.
 
+`--format yaml` поддерживают сканирование и сравнение, отчёты и сводки
+снимков, инвентарь окружения, `doctor`, валидация конфигурации,
+`policy shadow`, предпросмотр baseline, сравнение реестра, проверка
+аттестаций, каталоги и метаданные пакетов правил, профили, сведения о
+движках, каталог базы знаний и манифесты интеграций. Для повторного
+использования конфигураций, baseline, снимков реестра и MCP, а также
+пакетов правил используется JSON.
+
 ## Обнаружение окружения
 
 `scout discover` выводит инвентарь Codex, Claude Code, Cursor, GitHub Copilot CLI, OpenCode, Gemini CLI, OpenClaw, Grok CLI, DeepSeek Harness, ZCode, Qwen Code и Kimi Code. Флаг `--scan` передаёт найденные
@@ -104,7 +112,7 @@ scout version
 - `--max-bytes N`: суммарные байты конфигураций/манифестов; по умолчанию 8388608,
   1..67108864. Один файл ограничен 256 КиБ.
 - `--timeout DURATION` (`-t`): срок обнаружения; по умолчанию `10s`, больше 0 и не более `2m`.
-- `--format text|json` (`-f`): формат инвентаря; по умолчанию `text`.
+- `--format text|json|yaml` (`-f`): формат инвентаря. По умолчанию `text`.
 - `--output FILE` (`-o`): инвентарь вне проверяемых входов; по умолчанию stdout.
 - `--scan`: проверка найденных корней; по умолчанию `false`. Обычные флаги scan
   задаются после `--`. Флаги инвентаря `--format`/`--output` в этом режиме отвергаются.
@@ -166,7 +174,8 @@ scout version
 
 ### Отчёты
 
-- `--format text|json|sarif|markdown` (`-f`): формат основного отчёта; по умолчанию `text`.
+- `--format text|json|yaml|sarif|markdown` (`-f`): формат основного отчёта. По умолчанию `text`.
+  YAML использует те же поля и значения, что и JSON-отчёт.
   `terminal` — alias для `text`.
 - `--output FILE` (`-o`): назначение основного отчёта; по умолчанию stdout. Существующий
   обычный файл заменяется атомарно; каталоги и символические ссылки отвергаются.
@@ -402,7 +411,8 @@ scout version
 параллелизма, лимитов и сервисов из `scan`, чтобы создать и проверить Scanner
 без входов. `--config FILE` (`-c`) необязателен. При его отсутствии проверяются
 настройки по умолчанию.
-Результат — подготовленный план проверки, всегда в JSON в stdout.
+Подготовленный план проверки выводится в stdout. По умолчанию используется
+JSON, а `--format yaml` выбирает YAML.
 
 ## Сервер MCP
 
@@ -438,7 +448,7 @@ scout version
 
 `doctor` (alias `selftest`) проверяет подключённые нативные движки.
 
-- `--format text|json` (`-f`): формат; по умолчанию `terminal`, alias для `text`.
+- `--format text|json|yaml` (`-f`): формат. По умолчанию `terminal`, псевдоним `text`.
 - `--timeout DURATION` (`-t`): кооперативный срок всей самопроверки; по умолчанию `90s`,
   положительный и не больше `2m`.
 
@@ -455,8 +465,9 @@ scout version
 - `--fingerprint SHA256`: повторяемый выбор точных записей для approve/renew;
   без параметра выбираются все. Неизвестные, повторные и некорректные значения
   отклоняются до записи.
-- `--dry-run` (`-d`): JSON-предпросмотр изменений `scout.baseline-preview/v1` в stdout
-  без записи baseline. `--output` необязателен; указанный путь проверяется.
+- `--dry-run` (`-d`): предпросмотр изменений `scout.baseline-preview/v1` в stdout.
+  Формат выбирает `--format json|yaml`. Команда проверяет путь `--output`,
+  если он указан.
 
 `create` пишет неодобренные записи. `approve` одобряет выбранные записи. `renew`
 только продлевает одобренные записи; выбор неодобренной записи или срока не позднее
@@ -478,7 +489,7 @@ scout policy shadow --report scan.json --current current.json --trial trial.json
   переопределены флагами, внесите эти значения в текущую конфигурацию.
 - `--at RFC3339` задаёт общий момент оценки двух политик и проверки сроков
   исключений. По умолчанию используется время запуска команды.
-- `--format text|json` (`-f`) выбирает формат вывода в stdout. По умолчанию
+- `--format text|json|yaml` (`-f`) выбирает формат вывода в stdout. По умолчанию
   используется текст.
 
 Пример пробной политики с блокировкой для критических находок и ручной
@@ -493,7 +504,7 @@ scout policy shadow --report scan.json --current current.json --trial trial.json
 видны оба решения, их причины и изменения статуса отдельных находок
 (`block`, `review`, `below_threshold`, `suppressed`), а также изменения
 для сигналов манифеста. Для сохранённого сравнения статусы находок относятся
-к проверяемой версии. JSON использует схему `scout.policy-shadow/v1`
+к проверяемой версии. JSON и YAML используют схему `scout.policy-shadow/v1`
 и включает хеши обеих политик.
 
 Код команды 0 означает, что результат сформирован, а 2 указывает на ошибку.
@@ -503,25 +514,29 @@ scout policy shadow --report scan.json --current current.json --trial trial.json
 ## Правила, профили и возможности
 
 - `rules list --all`: включить метаданные адаптированных, Python- и YARA-правил;
-  по умолчанию `false`. Без `--all` выводится базовый каталог. Формат — JSON.
-- `profiles`: JSON-список имён профилей; без флагов.
-- `capabilities`: JSON о подключённых движках парсеров и сигнатур; без флагов.
+  по умолчанию `false`. Без `--all` выводится базовый каталог.
+- `profiles`: список имён профилей.
+- `capabilities`: список подключённых движков парсеров и сигнатур.
+  У всех трёх команд есть `--format json|yaml`. По умолчанию используется JSON.
 - `version` выводит версию сборки. Корневой флаг `--version` (`-v`) делает то же самое.
 
 ## База знаний и интеграции
 
-`knowledge` по умолчанию печатает встроенный каталог в JSON.
+`knowledge` принимает `--format json|yaml` для встроенного каталога.
+По умолчанию используется JSON.
 
 - `--mode discovery|intent|tool_consistency|assessment|proposal_assessment|quality`:
   вывести точную доверенную инструкцию выбранного режима, используемую при работе;
   по умолчанию режим не задан.
 
-`integrations list` выводит манифесты пакетов в JSON без флагов.
+`integrations list` принимает `--format json|yaml` для манифестов пакетов.
+По умолчанию используется JSON.
 `integrations export` принимает:
 
 - `--bundle agent-skill|claude-code|codex|pi|opencode|review-materials`: обязательное
   имя пакета; по умолчанию не задано.
 - `--output FILE` (`-o`): обязательный новый ZIP-путь. Существующие файлы не заменяются.
+- `--format json|yaml`: формат манифеста в stdout. По умолчанию используется JSON.
 
 См. [интеграционные пакеты](../user/integrations.ru.md).
 
@@ -544,7 +559,8 @@ scout policy shadow --report scan.json --current current.json --trial trial.json
 
 `registry compare` принимает два пути снимков: предыдущий и текущий.
 
-- `--output FILE` (`-o`): назначение JSON-сравнения; по умолчанию stdout.
+- `--format json|yaml`: формат сравнения. По умолчанию используется JSON.
+- `--output FILE` (`-o`): назначение отчёта. По умолчанию используется stdout.
 
 См. [снимки реестра](external-sources.ru.md#mcp-registry).
 
@@ -556,6 +572,7 @@ scout policy shadow --report scan.json --current current.json --trial trial.json
 - `--envelope FILE`: DSSE envelope или OMS bundle.
 - `--artifact FILE`: обычный файл артефакта, чьи точные байты должны соответствовать подписи.
 - `--subject NAME`: точное имя подписанного subject.
+- `--format json|yaml`: формат результата проверки. По умолчанию используется JSON.
 
 См. [проверку подписей](external-sources.ru.md#проверка-dssein-toto).
 
@@ -582,7 +599,7 @@ scout policy shadow --report scan.json --current current.json --trial trial.json
 
 `scout rules pack inspect [--sha256 DIGEST] FILE` проверяет точные поля схемы,
 совместимость `scout.yara-source/v1`, хеш исходника и необязательный независимо
-полученный хеш всего пакета. Выводит только JSON идентичности без текста правил.
+полученный хеш всего пакета. Формат метаданных выбирает `--format json|yaml`.
 Установки, компиляции и сетевых обращений нет. При инициализации сканера выбранные
 правила компилируются; невалидный YARA, includes и console отклоняются.
 
@@ -600,14 +617,14 @@ scout snapshot compare --snapshot FILE --empty [compare flags]
 scout snapshot compare --snapshot FILE --candidate FILE [compare flags]
 scout snapshot compare --snapshot FILE --save-candidate NEW_FILE [compare flags]
 scout snapshot compare --snapshot FILE [--source-diff] [compare flags]
-scout snapshot inspect --snapshot FILE [--format text|json]
+scout snapshot inspect --snapshot FILE [--format text|json|yaml]
 scout discover --agent AGENT --snapshot FILE [discovery flags] -- [local scan flags]
 ```
 
 `--snapshot FILE` (`-s`) задаёт новый снимок для create или сохранённый для compare.
 Повторяйте `--root` для полного текущего набора. `--empty` явно выбирает пустой набор.
-`snapshot inspect` принимает `--format text|json` (`-f`).
-`snapshot compare` принимает `--format text|json|markdown|sarif` и `--report FORMAT=PATH`.
+`snapshot inspect` принимает `--format text|json|yaml` (`-f`).
+`snapshot compare` принимает `--format text|json|yaml|markdown|sarif` и `--report FORMAT=PATH`.
 См. [снимки окружения](../user/environment-snapshots.ru.md).
 
 Без `--root`, `--empty` и `--candidate` сравнение повторяет сохранённый discovery или проверяет сохранённые пути.

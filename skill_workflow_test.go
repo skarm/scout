@@ -17,20 +17,18 @@ import (
 	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/frontend"
+	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/scriptsyntax"
 	"github.com/skarm/scout/policy"
 	"github.com/skarm/scout/report"
 )
 
-const (
-	workflowHeader = "---\nname: workflow\ndescription: Check a local report\n---\n\n"
-	workflowMarker = "<!-- scout:check-workflow -->"
-)
+const workflowHeader = "---\nname: workflow\ndescription: Check a local report\n---\n\n"
 
 func workflowTime() time.Time { return time.Unix(1, 0).UTC() }
 
 func workflowMarkdown(producer, key, input string) string {
-	return workflowHeader + workflowMarker + "\n\n```sh\n" + producer + "\njq -e 'has(\"" + key + "\")' " + input + "\n```\n"
+	return workflowHeader + "```sh\n" + producer + "\njq -e 'has(\"" + key + "\")' " + input + "\n```\n"
 }
 
 func workflowDirectory(t testing.TB, markdown, helper, code string) string {
@@ -114,7 +112,7 @@ func TestSkillWorkflowLanguages(t *testing.T) {
 				}
 
 				if result.Producer == nil || result.Consumer == nil || result.Output == nil ||
-					result.Producer.Location.StartLine != 9 || result.Consumer.Location.StartLine != 10 ||
+					result.Marker.Location.StartLine != 6 || result.Producer.Location.StartLine != 7 || result.Consumer.Location.StartLine != 8 ||
 					result.Output.Location.Path != lane.file {
 					t.Fatalf("missing physical evidence: %+v", result)
 				}
@@ -131,6 +129,7 @@ func TestSkillWorkflowMarkupAndPaths(t *testing.T) {
 	s := testScanner(t, basicOptions())
 	const producer = "printf '%s\\n' '{\"items\":null}' > report.json"
 	plain := workflowMarkdown(producer, "items", "report.json")
+	fence := strings.TrimSpace(strings.TrimPrefix(plain, workflowHeader))
 
 	for _, tc := range []struct {
 		name, content, other string
@@ -139,11 +138,16 @@ func TestSkillWorkflowMarkupAndPaths(t *testing.T) {
 	}{
 		{"inline", plain, "", report.WorkflowMatch, ""},
 		{"crlf", strings.ReplaceAll(plain, "\n", "\r\n"), "", report.WorkflowMatch, ""},
-		{"missing-mark", strings.Replace(plain, workflowMarker, "", 1), "", "", ""},
-		{"quote", strings.Replace(plain, workflowMarker, "> "+workflowMarker, 1), "", "", ""},
-		{"list", strings.Replace(plain, workflowMarker, "- "+workflowMarker, 1), "", "", ""},
+		{"legacy-comment", workflowHeader + "<!-- scout:check-workflow -->\n\n" + fence + "\n", "", report.WorkflowMatch, ""},
+		{"quote", workflowHeader + "> " + strings.ReplaceAll(fence, "\n", "\n> ") + "\n", "", report.WorkflowMatch, ""},
+		{"list", workflowHeader + "- " + strings.ReplaceAll(fence, "\n", "\n  ") + "\n", "", report.WorkflowMatch, ""},
+		{"shell-alias", strings.Replace(plain, "```sh", "```shell", 1), "", report.WorkflowMatch, ""},
+		{"unrelated", workflowHeader + "```sh\necho hello\nprintf '%s' jq\n```\n", "", "", ""},
+		{"jq-only", strings.Replace(plain, producer+"\n", "", 1), "", "", ""},
+		{"html", workflowHeader + "<!--\n" + fence + "\n-->\n", "", "", ""},
+		{"extra-command", strings.Replace(plain, producer, "cd tmp\n"+producer, 1), "", report.WorkflowUnverified, report.WorkflowSyntax},
 		{"unclosed", strings.TrimSuffix(plain, "```\n"), "", report.WorkflowUnverified, report.WorkflowExample},
-		{"intervening-text", strings.Replace(plain, "\n\n```sh", "\n\nText\n\n```sh", 1), "", report.WorkflowUnverified, report.WorkflowExample},
+		{"preceding-text", workflowHeader + "Example:\n\n" + fence + "\n", "", report.WorkflowMatch, ""},
 		{"mismatched-path", workflowMarkdown(producer, "items", "other.json"), "", report.WorkflowUnverified, report.WorkflowLink},
 		{"duplicate-key", workflowMarkdown("printf '%s\\n' '{\"items\":0,\"items\":1}' > report.json", "items", "report.json"), "", report.WorkflowUnverified, report.WorkflowOutput},
 		{"case-alias", plain, "Report.json", report.WorkflowUnverified, report.WorkflowLink},
@@ -165,7 +169,7 @@ func TestSkillWorkflowMarkupAndPaths(t *testing.T) {
 			switch {
 			case tc.want == "":
 				if section != nil {
-					t.Fatal("unmarked file generated workflow evidence")
+					t.Fatal("an unrelated example generated workflow evidence")
 				}
 			case section == nil || len(section.Examples) != 1:
 				t.Fatalf("missing result: %#v", section)
@@ -331,7 +335,7 @@ func TestSkillWorkflowSupplementalSealFallback(t *testing.T) {
 	baseline, _ := s.Scan(WithoutSkillWorkflows(t.Context()), Path(root))
 
 	file := artifact.NewFile("SKILL.md", []byte(code), false)
-	batch := skillworkflow.Capture(t.Context(), document.PrepareAll(t.Context(), []artifact.File{file}), nil, nil)
+	batch := skillworkflow.Capture(t.Context(), document.PrepareAll(t.Context(), []artifact.File{file}), nil, nil, parse.Defaults())
 	outcomes := []targetOutcome{{workflows: batch}}
 
 	// Display labels do not belong to the advisory work budget or the core digest.

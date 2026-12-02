@@ -162,7 +162,7 @@ var nodeSchemas = [...]nodeSchema{
 		name:   "Raise",
 		fields: []fieldSpec{childField(FieldValue), listField(Targets), childField(exc), childField(cause)},
 	},
-	assert:    {name: "Assert", fields: []fieldSpec{childField(FieldValue), listField(Targets)}},
+	Assert:    {name: "Assert", fields: []fieldSpec{childField(FieldValue), listField(Targets)}},
 	Delete:    {name: "Delete", fields: []fieldSpec{childField(FieldValue), listField(Targets)}},
 	Pass:      {name: "Pass"},
 	breakNode: {name: "Break"},
@@ -252,7 +252,7 @@ const (
 	WithItem
 	Return
 	raise
-	assert
+	Assert
 	Delete
 	Pass
 	breakNode

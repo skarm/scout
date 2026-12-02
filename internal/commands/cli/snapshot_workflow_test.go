@@ -697,12 +697,13 @@ func TestSnapshotCaptureFailureReportsLocationAndLimit(t *testing.T) {
 	}
 	dir := t.TempDir()
 	checkpoint, failureReport := filepath.Join(dir, "saved.json"), filepath.Join(dir, "failure.json")
+	yamlReport := filepath.Join(dir, "failure.yaml")
 	var stdout, stderr bytes.Buffer
-	args := checkpointArgs("create", checkpoint, "--root", "notes="+root, "--report", "json="+failureReport)
+	args := checkpointArgs("create", checkpoint, "--root", "notes="+root, "--report", "json="+failureReport, "--report", "yaml="+yamlReport)
 	if code := cli.Run(t.Context(), args, &stdout, &stderr); code != 2 {
 		t.Fatal(code)
 	}
-	var failure struct {
+	type captureFailure struct {
 		Schema, Operation string
 		Code              int `json:"exit_code"`
 		Problem           struct {
@@ -710,6 +711,7 @@ func TestSnapshotCaptureFailureReportsLocationAndLimit(t *testing.T) {
 			Limit, Actual          int
 		}
 	}
+	var failure captureFailure
 	if err := json.Unmarshal(stdout.Bytes(), &failure); err != nil {
 		t.Fatal(err)
 	}
@@ -725,6 +727,14 @@ func TestSnapshotCaptureFailureReportsLocationAndLimit(t *testing.T) {
 	data, err := os.ReadFile(failureReport)
 	if err != nil || !bytes.Equal(data, stdout.Bytes()) {
 		t.Fatal("JSON report destination did not receive the failure", err)
+	}
+	yamlData, err := os.ReadFile(yamlReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded captureFailure
+	if err := json.Unmarshal(yamlAsJSON(t, yamlData), &decoded); err != nil || decoded != failure {
+		t.Fatalf("YAML report did not preserve the failure: %v", err)
 	}
 	if _, err := os.Stat(checkpoint); !os.IsNotExist(err) {
 		t.Fatal("created a checkpoint for a failed capture", err)

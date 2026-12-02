@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -36,13 +35,13 @@ func inspectEnvironmentSnapshot(ctx context.Context, args []string, stdout, stde
 	fs.SetOutput(stderr)
 	path := fs.String(flagSnapshot, "", "required operator-selected checkpoint")
 
-	format := fs.String(flagFormat, "text", "output format: text or json; no source bytes")
+	format := fs.String(flagFormat, "text", "output format: text, json or yaml; no source bytes")
 	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if *path == "" || fs.NArg() != 0 || *format != "text" && *format != "json" {
-		return usageError(stderr, "snapshot inspect requires --snapshot FILE and --format text|json")
+	if *path == "" || fs.NArg() != 0 || *format != "text" && !structuredFormat(*format) {
+		return usageError(stderr, "snapshot inspect requires --snapshot FILE and --format text|json|yaml")
 	}
 
 	saved, err := readEnvironmentCheckpoint(*path, nil)
@@ -72,8 +71,8 @@ func inspectEnvironmentSnapshot(ctx context.Context, args []string, stdout, stde
 		return 2
 	}
 
-	if *format == "json" {
-		if json.NewEncoder(stdout).Encode(summary) != nil {
+	if structuredFormat(*format) {
+		if writeStructured(stdout, *format, summary) != nil {
 			return 2
 		}
 

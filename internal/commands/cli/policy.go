@@ -34,15 +34,15 @@ func policyCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 	source := fs.String(flagReport, "", "required saved scout.report/v1 JSON")
 	currentPath := fs.String(flagCurrent, "", "required current scout.config/v1 JSON")
 	trialPath := fs.String(flagTrial, "", "required trial scout.config/v1 JSON")
-	format := fs.String(flagFormat, "text", "output format: text or json")
+	format := fs.String(flagFormat, "text", "output format: text, json or yaml")
 	at := fs.String(flagAt, "", "approval evaluation time as RFC3339 (default: now)")
 
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if fs.NArg() != 0 || *source == "" || *currentPath == "" || *trialPath == "" || *format != "text" && *format != "json" {
-		return usageError(stderr, "policy shadow requires --report FILE --current FILE --trial FILE and --format text|json")
+	if fs.NArg() != 0 || *source == "" || *currentPath == "" || *trialPath == "" || *format != "text" && !structuredFormat(*format) {
+		return usageError(stderr, "policy shadow requires --report FILE --current FILE --trial FILE and --format text|json|yaml")
 	}
 
 	now := time.Now().UTC()
@@ -138,8 +138,8 @@ func readShadowGate(path, source string) (*policy.Gate, error) {
 }
 
 func writePolicyShadow(w io.Writer, format string, result policy.ShadowResult) error {
-	if format == "json" {
-		return json.NewEncoder(w).Encode(result)
+	if structuredFormat(format) {
+		return writeStructured(w, format, result)
 	}
 
 	var out strings.Builder

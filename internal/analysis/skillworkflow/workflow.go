@@ -10,6 +10,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/internal/syntax/markdown"
+	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/scriptsyntax"
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/report"
@@ -33,7 +34,7 @@ type input struct {
 
 type candidate struct {
 	input
-	marker     markdown.Workflow
+	fence      document.WorkflowFence
 	steps      preparedSteps
 	incomplete bool
 }
@@ -44,11 +45,12 @@ type Batch struct {
 	emptyDirectories []string
 	omitted          int
 	truncated        bool
+	parsers          parse.Registry
 }
 
 // Capture retains only bounded physical inputs from the existing preparation pass.
-func Capture(ctx context.Context, docs []document.File, byPath map[string]document.File, emptyDirectories []string) *Batch {
-	batch := &Batch{emptyDirectories: emptyDirectories}
+func Capture(ctx context.Context, docs []document.File, byPath map[string]document.File, emptyDirectories []string, parsers parse.Registry) *Batch {
+	batch := &Batch{emptyDirectories: emptyDirectories, parsers: parsers}
 	retained := 0
 
 	for _, doc := range docs {
@@ -57,35 +59,49 @@ func Capture(ctx context.Context, docs []document.File, byPath map[string]docume
 		}
 
 		batch.truncated = batch.truncated || doc.WorkflowPartial()
-
-		if !doc.HasWorkflows() {
+		if !doc.HasWorkflowFences() {
 			continue
 		}
 
-		bytes := len(doc.Artifact().Content())
+		size := len(doc.Artifact().Content())
+		keep := size <= maxRetainedBytes-retained
+		first := len(batch.candidates)
+		root := path.Dir(doc.Artifact().Metadata().Path)
+		helperCode := func(lang, name string) bool {
+			helper, found := byPath[path.Join(root, name)]
+			if !found || helper.Artifact().Metadata().Kind != report.FileKindText {
+				return false
+			}
 
-		keep := bytes <= maxRetainedBytes-retained && len(batch.candidates) < report.MaxSkillWorkflowsPerTarget
-		if keep {
-			retained += bytes
+			code := helper.Artifact().Content()
+
+			return len(code) <= maxHelperBytes && consumerCodeHint(lang, code)
 		}
 
-		for _, marker := range doc.Workflows() {
+		for _, fence := range doc.Workflows() {
+			unit, ok := doc.UnitAt(language.Shell, markdown.FencedCode, fence.Span)
+			if !ok {
+				continue
+			}
+
+			steps, recognized := prepareSteps(ctx, unit, helperCode)
+			if !recognized {
+				continue
+			}
+
 			if !keep || len(batch.candidates) >= report.MaxSkillWorkflowsPerTarget {
 				batch.omitted++
 				continue
 			}
 
-			unit, _ := doc.UnitAt(language.Shell, markdown.FencedCode, marker.Fence)
+			batch.candidates = append(batch.candidates, candidate{
+				input: input{file: doc.Artifact(), unit: unit, index: doc.Index()},
+				fence: fence, steps: steps, incomplete: doc.WorkflowPartial(),
+			})
+		}
 
-			next := candidate{
-				input:  input{file: doc.Artifact(), unit: unit, index: doc.Index()},
-				marker: marker, incomplete: doc.WorkflowPartial(),
-			}
-			if marker.Ready && len(unit.View.Text()) <= maxExampleBytes {
-				next.steps = prepareSteps(unit)
-			}
-
-			batch.candidates = append(batch.candidates, next)
+		if len(batch.candidates) > first {
+			retained += size
 		}
 	}
 
@@ -93,34 +109,60 @@ func Capture(ctx context.Context, docs []document.File, byPath map[string]docume
 		return nil
 	}
 
-	retained = 0
-
-	for _, c := range batch.candidates {
-		if ctx.Err() != nil {
-			return nil
-		}
-
-		model := c.steps.launch
-
-		root := path.Dir(c.file.Metadata().Path)
-		if model.helper != "" {
-			batch.retain(byPath, path.Join(root, model.helper), model.language, &retained)
-		}
-
-		if model.init != "" {
-			batch.retain(byPath, path.Join(root, model.init), "", &retained)
-		}
-
-		if search, ok := runtimeConfig(root, model); ok {
-			batch.retainRuntimeConfig(byPath, search, &retained)
-		}
+	if !batch.retainEvidence(ctx, byPath) {
+		return nil
 	}
 
 	return batch
 }
 
+func (b *Batch) retainEvidence(ctx context.Context, byPath map[string]document.File) bool {
+	retained := 0
+
+	for _, c := range b.candidates {
+		if ctx.Err() != nil {
+			return false
+		}
+
+		if c.incomplete || c.fence.Unclosed || len(c.unit.View.Text()) > maxExampleBytes || c.steps.reason != "" {
+			continue
+		}
+
+		root := path.Dir(c.file.Metadata().Path)
+
+		model, reader := c.steps.launch, c.steps.reader
+		if model.helper != "" {
+			b.retain(byPath, path.Join(root, model.helper), model.language, &retained)
+		}
+
+		if model.init != "" {
+			b.retain(byPath, path.Join(root, model.init), "", &retained)
+		}
+
+		if search, ok := runtimeConfig(root, model); ok {
+			b.retainRuntimeConfig(byPath, search, &retained)
+		}
+
+		if reader.helper != "" {
+			b.retain(byPath, path.Join(root, reader.helper), "", &retained)
+		}
+
+		if model, ok := reader.nodeRuntime(); ok {
+			search, _ := runtimeConfig(root, model)
+			b.retainRuntimeConfig(byPath, search, &retained)
+		}
+	}
+
+	return true
+}
+
 func (b *Batch) retain(docs map[string]document.File, name, lang string, bytes *int) {
-	if _, retained := b.helpers[name]; retained {
+	if previous, retained := b.helpers[name]; retained {
+		if lang != "" && previous.unit.Language == "" && !previous.limited {
+			previous.unit, _ = docs[name].UnitAt(lang, "file", source.Span{})
+			b.helpers[name] = previous
+		}
+
 		return
 	}
 

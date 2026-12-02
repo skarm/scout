@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"flag"
 	"io"
 
@@ -80,12 +79,14 @@ func compareRegistry(ctx context.Context, args []string, stdout, stderr io.Write
 	fs.SetOutput(stderr)
 
 	path := fs.String(flagOutput, "", "comparison output file; default stdout")
+
+	format := fs.String(flagFormat, "json", "comparison format: json or yaml")
 	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if fs.NArg() != 2 {
-		return usageError(stderr, "registry compare requires previous and current snapshots")
+	if fs.NArg() != 2 || !structuredFormat(*format) {
+		return usageError(stderr, "registry compare requires previous and current snapshots and accepts --format json|yaml")
 	}
 
 	a, err := readRegistrySnapshot(fs.Arg(0))
@@ -103,7 +104,7 @@ func compareRegistry(ctx context.Context, args []string, stdout, stderr io.Write
 		return usageError(stderr, err.Error())
 	}
 
-	if err := writeOperatorJSON(ctx, *path, fs.Args(), diff, stdout); err != nil {
+	if err := writeOperatorOutput(ctx, *path, fs.Args(), *format, diff, stdout); err != nil {
 		return usageError(stderr, "cannot publish registry comparison")
 	}
 
@@ -132,8 +133,8 @@ func writeRegistrySnapshot(ctx context.Context, path string, data []byte, stdout
 	return output.Write(ctx, path, nil, write)
 }
 
-func writeOperatorJSON(ctx context.Context, path string, inputs []string, value any, stdout io.Writer) error {
-	write := func(w io.Writer) error { return json.NewEncoder(w).Encode(value) }
+func writeOperatorOutput(ctx context.Context, path string, inputs []string, format string, value any, stdout io.Writer) error {
+	write := func(w io.Writer) error { return writeStructured(w, format, value) }
 	if path == "" {
 		return write(stdout)
 	}

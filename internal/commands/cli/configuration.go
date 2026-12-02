@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 
@@ -31,7 +30,7 @@ func configCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 	// Scanner.Close currently releases owned resources without returning errors.
 	defer func() { _ = s.Close() }()
 
-	if json.NewEncoder(stdout).Encode(s.InspectionPlan()) != nil {
+	if writeStructured(stdout, r.format, s.InspectionPlan()) != nil {
 		return 2
 	}
 
@@ -41,6 +40,10 @@ func configCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 func (r *request) validateConfigCommand(ctx context.Context) error {
 	if len(r.targets) != 0 {
 		return errors.New("config validate has no targets")
+	}
+
+	if !structuredFormat(r.format) {
+		return errors.New("config validate requires --format json|yaml")
 	}
 
 	if err := r.loadTrusted(ctx); err != nil {

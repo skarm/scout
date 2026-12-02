@@ -17,6 +17,7 @@ import (
 
 type launch struct {
 	language, helper, init string
+	commonJS               bool
 }
 
 type outputShape struct {
@@ -25,7 +26,7 @@ type outputShape struct {
 }
 
 func (b *Batch) check(ctx context.Context, inventory report.Artifact, spellings *pathSpellings, c candidate) (report.SkillWorkflow, bool) {
-	marker := location(c.input, c.marker.Marker)
+	marker := location(c.input, c.fence.Opening)
 	if marker == nil {
 		return report.SkillWorkflow{}, false
 	}
@@ -36,7 +37,7 @@ func (b *Batch) check(ctx context.Context, inventory report.Artifact, spellings 
 		return result, true
 	}
 
-	if !c.marker.Ready {
+	if c.fence.Unclosed {
 		return result, true
 	}
 
@@ -46,17 +47,40 @@ func (b *Batch) check(ctx context.Context, inventory report.Artifact, spellings 
 		return result, true
 	}
 
-	plan, reason := parseScenario(ctx, c, &result)
+	result.ConsumerTool = c.steps.reader.tool
+
+	plan, reason := parseScenario(c, &result)
 	if reason != "" {
 		result.Reason = reason
 		return result, true
 	}
 
 	root := path.Dir(c.file.Metadata().Path)
+	if c.steps.piped && spellings.names == nil && !spellings.limited {
+		spellings.build(ctx, inventory.Files)
+	}
 
-	physicalOutput := path.Join(root, plan.path)
-	if reason := spellings.checkOutput(ctx, inventory, root, physicalOutput); reason != "" {
+	if spellings.limited {
+		result.Reason = report.WorkflowLimit
+		return result, true
+	}
+
+	if !c.steps.piped {
+		physicalOutput := path.Join(root, plan.path)
+		if reason := spellings.checkOutput(ctx, inventory, root, physicalOutput); reason != "" {
+			result.Reason = reason
+			return result, true
+		}
+	}
+
+	reader, reason := b.checkConsumer(ctx, inventory, spellings, root, c.steps.reader, c.steps.piped, &result)
+	if reason != "" {
 		result.Reason = reason
+		return result, true
+	}
+
+	if reader.path != plan.path {
+		result.Reason = report.WorkflowLink
 		return result, true
 	}
 
@@ -107,7 +131,7 @@ func (b *Batch) check(ctx context.Context, inventory report.Artifact, spellings 
 	result.Reason = ""
 
 	result.Status = report.WorkflowMismatch
-	if _, present := shape.keys[plan.key]; present {
+	if _, present := shape.keys[reader.key]; present {
 		result.Status = report.WorkflowMatch
 	}
 
@@ -115,99 +139,127 @@ func (b *Batch) check(ctx context.Context, inventory report.Artifact, spellings 
 }
 
 type scenario struct {
-	launch    launch
-	producer  *shellsyntax.Command
-	key, path string
+	launch   launch
+	producer *shellsyntax.Command
+	path     string
 }
 
-func parseScenario(ctx context.Context, c candidate, result *report.SkillWorkflow) (scenario, report.SkillWorkflowReason) {
-	producer, consumer := c.steps.producer, c.steps.consumer
-	if producer == nil || consumer == nil {
-		return scenario{}, report.WorkflowSyntax
-	}
-
-	result.Producer = c.unitLocation(producer.Span)
-	result.Consumer = c.unitLocation(consumer.Span)
+func parseScenario(c candidate, result *report.SkillWorkflow) (scenario, report.SkillWorkflowReason) {
+	steps := c.steps
+	result.Producer = c.unitLocation(steps.producer.Span)
+	result.Consumer = c.unitLocation(steps.consumer.Span)
 
 	if result.Producer == nil || result.Consumer == nil {
 		return scenario{}, report.WorkflowSyntax
 	}
 
+	if steps.reason != "" {
+		return scenario{}, steps.reason
+	}
+
 	text := c.unit.View.Text()
-	argv, ok := arguments(consumer, text)
-
-	if !ok || len(consumer.Redirects) != 0 || len(argv) != 4 || argv[0] != "jq" || argv[1] != "-e" {
-		return scenario{}, report.WorkflowSyntax
-	}
-
-	key, ok := jqKey(ctx, argv[2])
-	if !ok {
-		return scenario{}, report.WorkflowSyntax
-	}
-
-	if c.steps.reason != "" {
-		return scenario{}, c.steps.reason
-	}
-
-	model := c.steps.launch
+	model := steps.launch
 	result.Language = model.language
-	produced, ok := redirectedPath(producer.Redirects, shellsyntax.RedirectOutput, shellsyntax.StdoutFD, text)
-	requested, valid := localPath(argv[3])
+	if steps.piped {
+		return scenario{launch: model, producer: steps.producer}, ""
+	}
 
-	if !ok || !valid || produced != requested || path.Ext(produced) != ".json" {
+	produced, ok := redirectedPath(steps.producer.Redirects, shellsyntax.RedirectOutput, shellsyntax.StdoutFD, text)
+	if !ok || path.Ext(produced) != ".json" {
 		return scenario{}, report.WorkflowLink
 	}
 
-	return scenario{launch: model, producer: producer, key: key, path: produced}, ""
+	return scenario{launch: model, producer: steps.producer, path: produced}, ""
 }
 
 type preparedSteps struct {
 	producer, consumer *shellsyntax.Command
+	reader             consumerSpec
 	launch             launch
 	reason             report.SkillWorkflowReason
+	piped              bool
 }
 
-// prepareSteps retains only the two simple commands and their potential
-// launcher. Predicate evaluation and verdicts are deferred until after sealing.
-func prepareSteps(unit document.Unit) preparedSteps {
+// prepareSteps recognizes a file handoff or a two-command stdout pipeline.
+func prepareSteps(ctx context.Context, unit document.Unit, helperCode func(string, string) bool) (preparedSteps, bool) {
 	tree, ok := unit.Tree.(parse.ShellTree)
-	if !ok || unit.Status != report.UnitParsedLimited || tree.ExecutionError != nil ||
-		tree.Tree == nil || tree.Tree.OmittedExecution || len(tree.Tree.Statements) != 2 {
-		return preparedSteps{}
+	if !ok || tree.Tree == nil {
+		return preparedSteps{}, false
 	}
 
-	statements := tree.Tree.Statements
-
-	producer, consumer := simpleCommand(statements[0]), simpleCommand(statements[1])
-	if producer == nil || consumer == nil || statements[0].Next != "newline" ||
-		(statements[1].Next != "" && statements[1].Next != "newline") {
-		return preparedSteps{}
-	}
-
-	steps := preparedSteps{producer: producer, consumer: consumer}
 	text := unit.View.Text()
+	statements := tree.Tree.Statements
+	for i, stmt := range statements {
+		if ctx.Err() != nil {
+			break
+		}
 
-	args, ok := arguments(producer, text)
-	if !ok || len(args) == 0 {
-		steps.reason = report.WorkflowSyntax
-		return steps
+		steps, recognized := workflowPair(ctx, statements, i, text, helperCode)
+		if recognized {
+			if unit.Status != report.UnitParsedLimited || tree.ExecutionError != nil || tree.Tree.OmittedExecution ||
+				stmt.Next != "" && stmt.Next != "newline" && stmt.Next != ";" {
+				steps.reason = report.WorkflowSyntax
+			}
+
+			return steps, true
+		}
 	}
 
-	steps.launch, ok = launcher(args, producer.Redirects, text)
-	if !ok {
+	return preparedSteps{}, false
+}
+
+func workflowPair(ctx context.Context, statements []*shellsyntax.Statement, i int, text string, helperCode func(string, string) bool) (preparedSteps, bool) {
+	stmt := statements[i]
+	producer, consumer, piped := (*shellsyntax.Command)(nil), (*shellsyntax.Command)(nil), false
+	standalone := false
+
+	switch {
+	case !stmt.Negated && !stmt.Background && len(stmt.Commands) == 2 && slices.Equal(stmt.Pipes, []string{"|"}):
+		producer, consumer, piped = checkedCommand(stmt.Commands[0]), checkedCommand(stmt.Commands[1]), true
+		standalone = len(statements) == 1
+	case i != 0:
+		prior := statements[i-1]
+		producer, consumer = simpleCommand(prior), simpleCommand(stmt)
+		standalone = len(statements) == 2 && (prior.Next == "newline" || prior.Next == ";" || prior.Next == "&&")
+	}
+
+	if producer == nil || consumer == nil || !piped && !slices.ContainsFunc(producer.Redirects, stdoutRedirect) {
+		return preparedSteps{}, false
+	}
+
+	reader, recognized := parseConsumerCommand(ctx, consumer, text, piped)
+	if !recognized || reader.helper != "" && reader.argument == "" && !reader.stdin && !helperCode(reader.tool, reader.helper) {
+		return preparedSteps{}, false
+	}
+
+	steps := preparedSteps{producer: producer, consumer: consumer, reader: reader, piped: piped}
+
+	args, literal := arguments(producer, text)
+	if !standalone || !literal {
+		steps.reason = report.WorkflowSyntax
+	} else if model, ok := launcher(args, producer.Redirects, text, piped); ok {
+		steps.launch = model
+	} else {
 		steps.reason = report.WorkflowLanguage
 	}
 
-	return steps
+	return steps, true
+}
+
+func stdoutRedirect(redirect *shellsyntax.Redirect) bool {
+	return redirect.Op == shellsyntax.RedirectOutput && (redirect.FD == "" || redirect.FD == shellsyntax.StdoutFD)
 }
 
 func jqKey(ctx context.Context, text string) (string, bool) {
+	text = strings.TrimSpace(text)
 	token, ok := strings.CutPrefix(text, "has(")
 	if !ok {
 		return "", false
 	}
 
 	token, ok = strings.CutSuffix(token, ")")
+
+	token = strings.TrimSpace(token)
 	if !ok || len(token) < 2 || token[0] != '"' || token[len(token)-1] != '"' {
 		return "", false
 	}
@@ -225,7 +277,10 @@ func simpleCommand(statement *shellsyntax.Statement) *shellsyntax.Command {
 		return nil
 	}
 
-	command := statement.Commands[0]
+	return checkedCommand(statement.Commands[0])
+}
+
+func checkedCommand(command *shellsyntax.Command) *shellsyntax.Command {
 	if len(command.Words) == 0 || len(command.Assignments) != 0 || command.Subshell != nil || command.Group != nil ||
 		command.Prelude != nil || len(command.Alternatives) != 0 || command.FunctionBody != nil ||
 		command.Declaration != "" || command.ReadOnlyTest || len(command.Invalidates) != 0 {
@@ -282,12 +337,17 @@ func redirectedPath(redirects []*shellsyntax.Redirect, op, fd, markdownText stri
 	return "", false
 }
 
-func launcher(args []string, redirects []*shellsyntax.Redirect, markdownText string) (launch, bool) {
-	if args[0] == "sqlite3" {
-		return sqliteLauncher(args, redirects, markdownText)
+func launcher(args []string, redirects []*shellsyntax.Redirect, markdownText string, piped bool) (launch, bool) {
+	redirectCount := 1
+	if piped {
+		redirectCount = 0
 	}
 
-	if len(redirects) != 1 {
+	if args[0] == "sqlite3" {
+		return sqliteLauncher(args, redirects, markdownText, redirectCount+1)
+	}
+
+	if len(redirects) != redirectCount {
 		return launch{}, false
 	}
 
@@ -321,9 +381,9 @@ func launcher(args []string, redirects []*shellsyntax.Redirect, markdownText str
 	return launch{language: lang, helper: name}, true
 }
 
-func sqliteLauncher(args []string, redirects []*shellsyntax.Redirect, markdownText string) (launch, bool) {
+func sqliteLauncher(args []string, redirects []*shellsyntax.Redirect, markdownText string, redirectCount int) (launch, bool) {
 	if len(args) != 7 || !slices.Equal(args[:5], []string{"sqlite3", "-batch", "-list", "-noheader", "-init"}) ||
-		args[6] != ":memory:" || len(redirects) != 2 {
+		args[6] != ":memory:" || len(redirects) != redirectCount {
 		return launch{}, false
 	}
 

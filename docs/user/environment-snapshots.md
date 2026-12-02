@@ -91,7 +91,7 @@ Scout compares the top-level YAML `description` values from captured `SKILL.md`
 files, including skills under the same root. It reports pairs with Jaccard
 similarity above 0.5 after case folding, Unicode word splitting and removal of
 common English stop words. Reports include the score and both source spans.
-JSON and SARIF store the score as `similarity_basis_points` (10,000 means 100%).
+JSON, YAML and SARIF store the score as `similarity_basis_points` (10,000 means 100%).
 This is a review signal for potentially competing skills.
 
 An overlap is identified by both stable root IDs and relative manifest paths.

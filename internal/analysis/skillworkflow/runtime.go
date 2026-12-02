@@ -19,7 +19,12 @@ type configSearch struct {
 func runtimeConfig(root string, model launch) (configSearch, bool) {
 	switch model.language {
 	case language.JavaScript, language.TypeScript:
-		return configSearch{dir: path.Dir(path.Join(root, model.helper)), file: "package.json", lang: language.JSON}, true
+		dir := root
+		if model.helper != "" {
+			dir = path.Dir(path.Join(root, model.helper))
+		}
+
+		return configSearch{dir: dir, file: "package.json", lang: language.JSON}, true
 	case language.Go:
 		// The Go command finds module and workspace files relative to the
 		// working directory, independently of the explicit source argument.
@@ -77,7 +82,7 @@ func (b *Batch) checkRuntime(files []report.File, spellings *pathSpellings, root
 				return report.WorkflowLimit
 			}
 
-			if meta.Status != report.CaptureCaptured || !validRuntimeConfig(config.unit, search.lang) ||
+			if meta.Status != report.CaptureCaptured || !validRuntimeConfig(config.unit, search.lang, model.commonJS) ||
 				model.language == language.Go && spellings.has(path.Join(path.Dir(name), "vendor")) {
 				return report.WorkflowRuntime
 			}
@@ -93,7 +98,54 @@ func (b *Batch) checkRuntime(files []report.File, spellings *pathSpellings, root
 	return ""
 }
 
-func validRuntimeConfig(unit document.Unit, lang string) bool {
+func (s consumerSpec) nodeRuntime() (launch, bool) {
+	if s.tool != language.JavaScript || s.isolated {
+		return launch{}, false
+	}
+
+	return launch{language: s.tool, helper: s.helper, commonJS: path.Ext(s.helper) != ".cjs"}, true
+}
+
+func (b *Batch) consumerRuntime(inventory report.Artifact, spellings *pathSpellings, root string, spec consumerSpec) report.SkillWorkflowReason {
+	if model, ok := spec.nodeRuntime(); ok {
+		if !inventory.InventoryComplete {
+			return report.WorkflowRuntime
+		}
+
+		return b.checkRuntime(inventory.Files, spellings, root, model)
+	}
+
+	if spec.tool == language.Python && !spec.isolated {
+		// Isolated mode removes the script directory from Python's import path.
+		// A shorter eval can be verified if no captured local modules can shadow
+		// the standard library, including indirect imports made by json.
+		if spec.helper != "" || !inventory.InventoryComplete || pythonLocalModules(inventory.Files, root) {
+			return report.WorkflowRuntime
+		}
+	}
+
+	return ""
+}
+
+func pythonLocalModules(files []report.File, root string) bool {
+	for _, file := range files {
+		name := file.Path
+
+		ext := strings.ToLower(path.Ext(name))
+		if ext != ".py" && ext != ".pyc" && ext != ".so" && ext != ".pyd" {
+			continue
+		}
+
+		dir := path.Dir(name)
+		if dir == root || path.Dir(dir) == root && strings.HasPrefix(strings.ToLower(path.Base(name)), "__init__.") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func validRuntimeConfig(unit document.Unit, lang string, commonJS bool) bool {
 	if unit.Status != report.UnitParsedLimited {
 		return false
 	}
@@ -110,7 +162,7 @@ func validRuntimeConfig(unit document.Unit, lang string) bool {
 
 		kind := pkg.Root.Get("type")
 
-		return kind == nil || kind.Kind == jsonconfig.KindString && (kind.String == "module" || kind.String == "commonjs")
+		return kind == nil || kind.Kind == jsonconfig.KindString && (kind.String == "commonjs" || kind.String == "module" && !commonJS)
 	default:
 		return false
 	}

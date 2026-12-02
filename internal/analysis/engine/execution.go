@@ -102,7 +102,7 @@ func (run *execution) prepare() error {
 
 	run.byPath = make(map[string]document.File, len(documents))
 	for i, doc := range documents {
-		if run.collectWorkflows && i < capturedCount && doc.HasWorkflows() {
+		if run.collectWorkflows && i < capturedCount && doc.HasWorkflowFences() {
 			run.hasWorkflows = true
 		}
 
