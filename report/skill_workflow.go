@@ -1,9 +1,14 @@
 package report
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -65,7 +70,93 @@ type WorkflowLocation struct {
 	Evidence Evidence `json:"evidence"`
 }
 
-func validateSkillWorkflows(analysis Analysis) error {
+// WithSkillWorkflows replaces advisory observations on an already sealed run.
+// The inspection data remains shared with the receiver and is not hashed again.
+// The supplied sections are detached. ValidateSealedRun verifies the digests
+// before an external run can be used or rendered.
+func (r Run) WithSkillWorkflows(ctx context.Context, sections []*SkillWorkflows) (Run, error) {
+	if ctx == nil || r.Digest == "" || len(sections) != len(r.Targets) {
+		return Run{}, errors.New("skill workflows require an existing run and one section slot per target")
+	}
+
+	if err := ctx.Err(); err != nil {
+		return Run{}, err
+	}
+
+	r.Targets = slices.Clone(r.Targets)
+
+	for i, section := range sections {
+		r.Targets[i].Analysis.SkillWorkflows = section
+	}
+
+	inspection := r.InspectionHash()
+
+	digest, err := skillWorkflowsDigest(ctx, r, inspection)
+	if err != nil {
+		return Run{}, err
+	}
+
+	for i, section := range sections {
+		if section != nil {
+			r.Targets[i].Analysis.SkillWorkflows = copyReport(section)
+		}
+	}
+
+	r.setDigests(inspection, digest)
+
+	return r, ctx.Err()
+}
+
+type targetSkillWorkflows struct {
+	TargetID string          `json:"target_id"`
+	Section  *SkillWorkflows `json:"section"`
+}
+
+func skillWorkflowsDigest(ctx context.Context, run Run, inspection string) (string, error) {
+	var sections []targetSkillWorkflows
+
+	examples := 0
+
+	for i, target := range run.Targets {
+		section := target.Analysis.SkillWorkflows
+		if section == nil {
+			continue
+		}
+
+		examples += len(section.Examples)
+		if examples > MaxSkillWorkflowsPerRun {
+			return "", errors.New("skill workflows exceed the run limit")
+		}
+
+		if err := validateSkillWorkflows(ctx, target.Analysis); err != nil {
+			return "", fmt.Errorf("target %d: %w", i, err)
+		}
+
+		sections = append(sections, targetSkillWorkflows{TargetID: target.ID, Section: section})
+	}
+
+	if len(sections) == 0 {
+		return "", nil
+	}
+
+	// Bind the supplement to the inspection, without pulling the inspection
+	// back into the advisory stage's work or deadline.
+	input := struct {
+		InspectionDigest string                 `json:"inspection_digest"`
+		Targets          []targetSkillWorkflows `json:"targets"`
+	}{InspectionDigest: inspection, Targets: sections}
+
+	data, err := canonicalValue(nil, reflect.ValueOf(input), "", nil)
+	if err != nil {
+		return "", err
+	}
+
+	sum := sha256.Sum256(data)
+
+	return SHA256DigestPrefix + hex.EncodeToString(sum[:]), ctx.Err()
+}
+
+func validateSkillWorkflows(ctx context.Context, analysis Analysis) error {
 	section := analysis.SkillWorkflows
 	if section == nil {
 		return nil
@@ -76,9 +167,9 @@ func validateSkillWorkflows(analysis Analysis) error {
 		return errors.New("invalid skill workflow section")
 	}
 
-	files := make(map[string]File, len(analysis.Artifact.Files))
-	for _, file := range analysis.Artifact.Files {
-		files[file.Path] = file
+	files, err := workflowEvidenceFiles(ctx, analysis.Artifact.Files, section.Examples)
+	if err != nil {
+		return err
 	}
 
 	matches, mismatches, unverified := 0, 0, 0
@@ -122,6 +213,31 @@ func validateSkillWorkflows(analysis Analysis) error {
 	}
 
 	return nil
+}
+
+func workflowEvidenceFiles(ctx context.Context, inventory []File, examples []SkillWorkflow) (map[string]File, error) {
+	files := make(map[string]File)
+	for _, example := range examples {
+		files[example.Marker.Location.Path] = File{}
+
+		for _, point := range []*WorkflowLocation{example.Producer, example.Consumer, example.Output} {
+			if point != nil {
+				files[point.Location.Path] = File{}
+			}
+		}
+	}
+
+	for i, file := range inventory {
+		if i%64 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
+		if _, needed := files[file.Path]; needed {
+			files[file.Path] = file
+		}
+	}
+
+	return files, nil
 }
 
 func validateWorkflowExample(example SkillWorkflow, files map[string]File) error {

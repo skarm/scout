@@ -122,7 +122,7 @@ func (g *Gate) Evaluate(run report.Run, now time.Time) report.Evaluation {
 
 func (g *Gate) evaluate(run report.Run, now time.Time, valid bool) report.Evaluation {
 	result := gateEvaluation{evaluation: report.Evaluation{
-		Decision: report.Allow, RunDigest: run.Digest,
+		Decision: report.Allow, RunDigest: run.InspectionHash(),
 		Reasons: []string{}, Suppressed: []report.Suppression{},
 	}, reasons: make(map[string]struct{})}
 	if g == nil || !validPolicyDigest(g.digest) {

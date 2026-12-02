@@ -49,6 +49,16 @@ A baseline applies operator approvals without deleting observations or closing g
 Downloads, advisory networking and source uploads use separate permissions.
 Native engines execute in-process with cooperative limits and cancellation.
 
+Marked skill workflows run with a separate budget after inspection. The
+workflow digest binds the optional sections to the inspection digest. The run
+digest combines those two hashes, so stripping advisory data changes the full
+identity without adding a second pass over the inspection. Policy uses the
+inspection digest. Transports select the supplement through the scanner API.
+
+Environment comparison validates both snapshots before scanning. Each per-root
+and joint inspection is bound to the corresponding file inventory before
+publication. Checkpoint loading uses the same inventory check.
+
 Measurement receipts inventory local native sources and headers alongside Go files
 and embedded assets, including inactive build variants. These hashes describe the
 measured revision. Ordinary acceptance verifies the recorded evidence independently

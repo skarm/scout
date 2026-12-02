@@ -54,6 +54,8 @@ func TestSkillWorkflowRuntimeEdgeCases(t *testing.T) {
 		{"typescript/line-break-before-as", nodeTS, "out.ts", "console.log(JSON.stringify({items:null}\nas const));\n", "items", nil, report.WorkflowUnverified, report.WorkflowOutput, node},
 		{"typescript/line-break-after-as", nodeTS, "out.ts", "console.log(JSON.stringify({items:null} as\nconst));\n", "items", nil, report.WorkflowMatch, "", node},
 		{"go/invalid-module", goLaunch, "out.go", goBody, "items", map[string]string{"go.mod": "??? none\n"}, report.WorkflowUnverified, report.WorkflowRuntime, true},
+		{"go/empty-module-path", goLaunch, "out.go", goBody, "items", map[string]string{"go.mod": "module \"\"\ngo 1.24\n"}, report.WorkflowUnverified, report.WorkflowRuntime, true},
+		{"go/malformed-module-path", goLaunch, "out.go", goBody, "absent", map[string]string{"go.mod": "module \"example.com/bad path\"\ngo 1.24\n"}, report.WorkflowUnverified, report.WorkflowRuntime, true},
 		{"go/valid-module", goLaunch, "out.go", goBody, "items", map[string]string{"go.mod": "module example.com/fixture\n\ngo 1.24\n"}, report.WorkflowMatch, "", true},
 		{"go/workspace", goLaunch, "out.go", goBody, "absent", map[string]string{"go.work": "go 1.24\nuse ./missing\n"}, report.WorkflowUnverified, report.WorkflowRuntime, true},
 		{"go/vendor-context", goLaunch, "out.go", goBody, "items", map[string]string{"go.mod": "module example.com/fixture\n\ngo 1.24\nrequire example.com/fixturedep v1.0.0\n", "vendor/modules.txt": ""}, report.WorkflowUnverified, report.WorkflowRuntime, true},

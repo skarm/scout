@@ -229,6 +229,21 @@ func TestGeneralAnalyzerDelegatesLanguageSyntax(t *testing.T) {
 	}
 }
 
+// Adapters choose scan options through Scout. They do not own workflow analysis.
+func TestWorkflowImplementationIsNotImportedByAdapters(t *testing.T) {
+	visitProductionSource(t, filepath.Join("..", ".."), func(path string, file *ast.File, _ *token.FileSet) {
+		if !withinPackage(path, "internal/commands") && !withinPackage(path, "internal/envcompare") && !withinPackage(path, "mcp") {
+			return
+		}
+
+		for _, spec := range file.Imports {
+			if spec.Path.Value == `"github.com/skarm/scout/internal/analysis/skillworkflow"` {
+				t.Errorf("%s imports the skill workflow implementation instead of the scanner API", path)
+			}
+		}
+	})
+}
+
 // Parse every production file, including inactive build variants. This guards
 // package boundaries without loading native engines or invoking the Go toolchain.
 func localDependencies(t *testing.T, name string, seen map[string]bool) map[string]bool {

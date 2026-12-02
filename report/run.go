@@ -1,6 +1,7 @@
 package report
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -53,9 +54,13 @@ type EngineIdentity struct {
 type Run struct {
 	// State records execution status independently of policy and finding severity.
 	State State `json:"state"`
-	// Digest binds the stable observations in the sealed run without attesting
-	// their authenticity.
+	// Digest binds the inspection and any advisory observations in the run.
 	Digest string `json:"digest"`
+	// InspectionDigest records the policy input when the run also contains
+	// advisory observations. Otherwise Digest already identifies that input.
+	InspectionDigest string `json:"inspection_digest,omitempty"`
+	// SkillWorkflowsDigest binds the advisory observations to the inspection.
+	SkillWorkflowsDigest string `json:"skill_workflows_digest,omitempty"`
 	// Engine records the build and selected rulepack identity.
 	Engine EngineIdentity `json:"engine"`
 	// Plan describes the work selected before execution.
@@ -116,7 +121,7 @@ type Problem struct {
 type Evaluation struct {
 	// Decision records the trusted policy outcome.
 	Decision Decision `json:"decision"`
-	// RunDigest binds the evaluation to the sealed run it evaluated.
+	// RunDigest binds the evaluation to the inspection it evaluated.
 	RunDigest string `json:"run_digest"`
 	// PolicyDigest identifies the trusted policy configuration used for
 	// evaluation.
@@ -157,12 +162,17 @@ func SealRun(run Run) (Run, error) {
 
 	snapshot := copyReport(run)
 
-	digest, err := runDigest(snapshot)
+	inspection, err := inspectionDigest(snapshot)
 	if err != nil {
 		return Run{}, err
 	}
 
-	snapshot.Digest = digest
+	advisory, err := skillWorkflowsDigest(context.Background(), snapshot, inspection)
+	if err != nil {
+		return Run{}, err
+	}
+
+	snapshot.setDigests(inspection, advisory)
 
 	return snapshot, nil
 }
@@ -174,13 +184,31 @@ func ValidateSealedRun(run Run) error {
 		return err
 	}
 
-	digest, err := runDigest(run)
+	inspection, err := inspectionDigest(run)
 	if err != nil {
 		return err
 	}
 
-	if run.Digest == "" || digest != run.Digest {
+	advisory, err := skillWorkflowsDigest(context.Background(), run, inspection)
+	if err != nil {
+		return err
+	}
+
+	if advisory != run.SkillWorkflowsDigest {
+		return errors.New("skill workflow digest does not match run")
+	}
+
+	if run.Digest != combinedRunDigest(inspection, advisory) {
 		return errors.New("report digest does not match run")
+	}
+
+	expected := inspection
+	if advisory == "" {
+		expected = ""
+	}
+
+	if run.InspectionDigest != expected {
+		return errors.New("inspection digest does not match run")
 	}
 
 	return nil
@@ -212,7 +240,7 @@ func (d Document) validated() (Document, error) {
 		return Document{}, err
 	}
 
-	if d.Evaluation.RunDigest != run.Digest {
+	if d.Evaluation.RunDigest != run.InspectionHash() {
 		return Document{}, errors.New("report or evaluation digest does not match run")
 	}
 
@@ -324,7 +352,6 @@ func validateRun(run Run) error {
 
 func validateTargets(targets []TargetResult) error {
 	seen := make(map[string]struct{}, len(targets))
-	workflowCount := 0
 
 	for i, target := range targets {
 		if _, duplicate := seen[target.ID]; target.ID == "" || duplicate || target.Index != i || !knownState(target.State) {
@@ -337,17 +364,6 @@ func validateTargets(targets []TargetResult) error {
 		}
 
 		if err := target.Analysis.Vulnerabilities.ValidateMetadata(); err != nil {
-			return fmt.Errorf("target %d: %w", i, err)
-		}
-
-		if workflows := target.Analysis.SkillWorkflows; workflows != nil {
-			workflowCount += len(workflows.Examples)
-			if workflowCount > MaxSkillWorkflowsPerRun {
-				return errors.New("skill workflows exceed the run limit")
-			}
-		}
-
-		if err := validateSkillWorkflows(target.Analysis); err != nil {
 			return fmt.Errorf("target %d: %w", i, err)
 		}
 
@@ -615,13 +631,47 @@ func validateSemanticOutcomes(planned map[string]bool, outcomes []SemanticOutcom
 	return validateNoPendingTasks(planned, "complete semantic review")
 }
 
-func runDigest(run Run) (string, error) {
+// InspectionHash returns the digest to which a policy evaluation is bound.
+func (r Run) InspectionHash() string {
+	if r.InspectionDigest != "" {
+		return r.InspectionDigest
+	}
+
+	return r.Digest
+}
+
+func (r *Run) setDigests(inspection, advisory string) {
+	r.InspectionDigest = ""
+	r.SkillWorkflowsDigest = advisory
+	r.Digest = combinedRunDigest(inspection, advisory)
+
+	if advisory != "" {
+		r.InspectionDigest = inspection
+	}
+}
+
+func combinedRunDigest(inspection, advisory string) string {
+	if advisory == "" {
+		return inspection
+	}
+
+	// Compose the hashes directly so attaching advisory observations does not
+	// require copying or hashing the inspection again.
+	sum := sha256.Sum256([]byte("scout.run-with-workflows/v1\n" + inspection + "\n" + advisory))
+
+	return SHA256DigestPrefix + hex.EncodeToString(sum[:])
+}
+
+func inspectionDigest(run Run) (string, error) {
 	run.Digest = ""
+	run.InspectionDigest = ""
+	run.SkillWorkflowsDigest = ""
 
 	run.Targets = append([]TargetResult(nil), run.Targets...)
 	for i := range run.Targets {
 		run.Targets[i].Label = ""
 		run.Targets[i].Analysis.Source = nil
+		run.Targets[i].Analysis.SkillWorkflows = nil
 		// Classified caches bind their freshness assertion to the digest. Legacy
 		// query times retain their historical acquisition-metadata semantics.
 		if !run.Targets[i].Analysis.Vulnerabilities.ClassifiedCache {

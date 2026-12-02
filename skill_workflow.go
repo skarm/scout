@@ -2,20 +2,23 @@ package scout
 
 import (
 	"context"
-	"reflect"
 	"slices"
 	"time"
 
 	"github.com/skarm/scout/report"
 )
 
-const (
-	workflowTimeout         = 25 * time.Millisecond
-	workflowSealNodes       = 65536
-	workflowSealStringBytes = 2 << 20
-)
+const workflowTimeout = 25 * time.Millisecond
 
-func addSkillWorkflows(ctx context.Context, baseline report.Run, outcomes []targetOutcome, seal func(report.Run) (report.Run, error)) report.Run {
+type withoutSkillWorkflowsKey struct{}
+
+// WithoutSkillWorkflows omits advisory workflow observations from scans using
+// this context. It is intended for composed operations and bounded transports.
+func WithoutSkillWorkflows(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutSkillWorkflowsKey{}, true)
+}
+
+func addSkillWorkflows(ctx context.Context, baseline report.Run, outcomes []targetOutcome) report.Run {
 	if baseline.Digest == "" || ctx.Err() != nil ||
 		!slices.ContainsFunc(outcomes, func(result targetOutcome) bool { return result.workflows != nil }) {
 		return baseline
@@ -24,8 +27,7 @@ func addSkillWorkflows(ctx context.Context, baseline report.Run, outcomes []targ
 	ctx, cancel := context.WithTimeout(ctx, workflowTimeout)
 	defer cancel()
 
-	extra := baseline
-	extra.Targets = slices.Clone(baseline.Targets)
+	sections := make([]*report.SkillWorkflows, len(outcomes))
 	remaining := report.MaxSkillWorkflowsPerRun
 
 	for i, outcome := range outcomes {
@@ -33,85 +35,15 @@ func addSkillWorkflows(ctx context.Context, baseline report.Run, outcomes []targ
 			continue
 		}
 
-		analysis := &extra.Targets[i].Analysis
-		section := outcome.workflows.Evaluate(ctx, analysis.Artifact, remaining)
+		section := outcome.workflows.Evaluate(ctx, baseline.Targets[i].Analysis.Artifact, remaining)
 		remaining -= len(section.Examples)
-		analysis.SkillWorkflows = section
+		sections[i] = section
 	}
 
-	if ctx.Err() != nil || !admitWorkflowSeal(ctx, extra) {
-		return baseline
-	}
-
-	updated, err := seal(extra)
-	if err != nil || ctx.Err() != nil {
+	updated, err := baseline.WithSkillWorkflows(ctx, sections)
+	if err != nil {
 		return baseline
 	}
 
 	return updated
-}
-
-type workflowSealBudget struct {
-	ctx          context.Context
-	nodes, bytes int
-}
-
-func admitWorkflowSeal(ctx context.Context, run report.Run) bool {
-	budget := workflowSealBudget{ctx: ctx, nodes: workflowSealNodes, bytes: workflowSealStringBytes}
-
-	return ctx.Err() == nil && budget.visit(reflect.ValueOf(run)) && ctx.Err() == nil
-}
-
-// visit preflights all data copied by SealRun, including fields omitted from
-// the canonical digest. It does not serialize or traverse the bytes of strings.
-func (b *workflowSealBudget) visit(v reflect.Value) bool {
-	b.nodes--
-	if b.nodes < 0 || b.nodes%64 == 0 && b.ctx.Err() != nil {
-		return false
-	}
-
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Interface:
-		return v.IsNil() || b.visit(v.Elem())
-	case reflect.String:
-		b.bytes -= v.Len()
-		return b.bytes >= 0
-	case reflect.Struct:
-		if v.NumField() > b.nodes {
-			return false
-		}
-
-		for i := range v.NumField() {
-			if !b.visit(v.Field(i)) {
-				return false
-			}
-		}
-	case reflect.Array, reflect.Slice:
-		if v.Len() > b.nodes {
-			return false
-		}
-
-		for i := range v.Len() {
-			if !b.visit(v.Index(i)) {
-				return false
-			}
-		}
-	case reflect.Map:
-		if v.Len() > b.nodes/2 {
-			return false
-		}
-
-		entries := v.MapRange()
-		for entries.Next() {
-			if !b.visit(entries.Key()) || !b.visit(entries.Value()) {
-				return false
-			}
-		}
-	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
-	default:
-		return false
-	}
-
-	return true
 }

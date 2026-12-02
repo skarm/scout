@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -185,12 +184,12 @@ func TestSkillWorkflowFormatsAndIsolation(t *testing.T) {
 	code := workflowMarkdown("printf '%s\\n' '{\"records\":[]}' > report.json", "items", "report.json")
 	root := workflowDirectory(t, code, "", "")
 	run, actualErr := s.Scan(t.Context(), Path(root))
-	baseline, baselineErr := s.Scan(skillworkflow.Suppress(t.Context()), Path(root))
+	baseline, baselineErr := s.Scan(WithoutSkillWorkflows(t.Context()), Path(root))
 	if run.Targets[0].Analysis.SkillWorkflows == nil || baseline.Targets[0].Analysis.SkillWorkflows != nil {
 		t.Fatal("workflow suppression is ineffective")
 	}
 
-	if (actualErr == nil) != (baselineErr == nil) || run.Digest == baseline.Digest ||
+	if (actualErr == nil) != (baselineErr == nil) || run.Digest == baseline.Digest || run.InspectionHash() != baseline.Digest || run.SkillWorkflowsDigest == "" ||
 		run.Targets[0].Analysis.Artifact.SnapshotSHA256 != baseline.Targets[0].Analysis.Artifact.SnapshotSHA256 {
 		t.Fatal("workflow changed the security outcome or failed to change report digest")
 	}
@@ -227,8 +226,24 @@ func TestSkillWorkflowFormatsAndIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if format == report.SARIF && !bytes.Contains(out.Bytes(), []byte(`"skillWorkflows"`)) {
-			t.Fatal("SARIF omitted workflow properties")
+		if format == report.SARIF {
+			var sarif struct {
+				Properties struct {
+					RunDigest            string `json:"runDigest"`
+					InspectionDigest     string `json:"inspectionDigest"`
+					SkillWorkflowsDigest string `json:"skillWorkflowsDigest"`
+				} `json:"properties"`
+			}
+
+			if err := json.Unmarshal(out.Bytes(), &sarif); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(out.Bytes(), []byte(`"skillWorkflows"`)) ||
+				sarif.Properties.RunDigest != run.Digest ||
+				sarif.Properties.InspectionDigest != run.InspectionDigest ||
+				sarif.Properties.SkillWorkflowsDigest != run.SkillWorkflowsDigest {
+				t.Fatal("SARIF did not retain the workflows and all digest bindings")
+			}
 		}
 	}
 
@@ -239,34 +254,103 @@ func TestSkillWorkflowFormatsAndIsolation(t *testing.T) {
 	}
 }
 
+func TestSkillWorkflowDigestCannotBeMovedBetweenInspections(t *testing.T) {
+	s := testScanner(t, basicOptions())
+	root := workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{}' > report.json", "items", "report.json"), "", "")
+	with, _ := s.Scan(t.Context(), Path(root))
+
+	if with.SkillWorkflowsDigest == "" {
+		t.Fatal("fixture has no sealed advisory observations")
+	}
+
+	altered := with
+	altered.Engine.Version += "-other"
+	newer, err := report.SealRun(altered)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if newer.Digest == with.Digest || newer.SkillWorkflowsDigest == with.SkillWorkflowsDigest {
+		t.Fatal("the advisory digest was not bound to the inspection")
+	}
+
+	newer.SkillWorkflowsDigest = with.SkillWorkflowsDigest
+	if err := report.ValidateSealedRun(newer); err == nil {
+		t.Fatal("accepted the digest from an unrelated inspection")
+	}
+}
+
+func TestSkillWorkflowDigestDetectsSectionRemoval(t *testing.T) {
+	s := testScanner(t, basicOptions())
+	root := workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{}' > report.json", "items", "report.json"), "", "")
+	run, _ := s.Scan(t.Context(), Path(root))
+
+	if run.SkillWorkflowsDigest == "" || run.InspectionDigest == "" {
+		t.Fatal("fixture has no sealed advisory observations")
+	}
+
+	gate, err := policy.New(policy.Options{FailAt: report.High})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	evaluation := gate.Evaluate(run, workflowTime())
+	if evaluation.RunDigest != run.InspectionDigest || evaluation.RunDigest == run.Digest {
+		t.Fatal("policy was not bound to the independent inspection digest")
+	}
+
+	doc := report.NewDocument(run, evaluation)
+	if err := doc.Validate(); err != nil {
+		t.Fatalf("marked report failed validation: %v", err)
+	}
+
+	without, err := run.WithSkillWorkflows(t.Context(), []*report.SkillWorkflows{nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if without.Digest != run.InspectionDigest || without.InspectionDigest != "" || without.SkillWorkflowsDigest != "" {
+		t.Fatal("replacing optional observations did not restore the unmarked identity")
+	}
+
+	unmarked := report.NewDocument(without, evaluation)
+	if err := unmarked.Validate(); err != nil {
+		t.Fatalf("policy did not survive an authorized change of advisory observations: %v", err)
+	}
+
+	unmarked.Run.Digest = run.Digest
+	if err := unmarked.Validate(); err == nil {
+		t.Fatal("removing the advisory observations and both optional digests preserved the full report identity")
+	}
+}
+
 func TestSkillWorkflowSupplementalSealFallback(t *testing.T) {
 	s := testScanner(t, basicOptions())
 	code := workflowMarkdown("printf '%s\\n' '{}' > report.json", "items", "report.json")
 	root := workflowDirectory(t, code, "", "")
-	baseline, _ := s.Scan(skillworkflow.Suppress(t.Context()), Path(root))
+	baseline, _ := s.Scan(WithoutSkillWorkflows(t.Context()), Path(root))
 
 	file := artifact.NewFile("SKILL.md", []byte(code), false)
 	batch := skillworkflow.Capture(t.Context(), document.PrepareAll(t.Context(), []artifact.File{file}), nil, nil)
 	outcomes := []targetOutcome{{workflows: batch}}
 
-	baseline.Targets[0].Label = strings.Repeat("x", workflowSealStringBytes+1)
-	result := addSkillWorkflows(t.Context(), baseline, outcomes, func(report.Run) (report.Run, error) {
-		t.Error("oversized baseline reached the second seal")
-		return report.Run{}, errors.New("unexpected seal")
-	})
-	if !reflect.DeepEqual(result, baseline) {
-		t.Fatal("oversized baseline changed")
+	// Display labels do not belong to the advisory work budget or the core digest.
+	baseline.Targets[0].Label = strings.Repeat("x", 3<<20)
+	result := addSkillWorkflows(t.Context(), baseline, outcomes)
+	if result.Targets[0].Analysis.SkillWorkflows == nil || result.Digest == baseline.Digest || result.InspectionHash() != baseline.Digest {
+		t.Fatal("large display metadata prevented independent advisory sealing")
 	}
 
-	baseline.Targets[0].Label = root
+	if err := report.ValidateSealedRun(result); err != nil {
+		t.Fatal(err)
+	}
+
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	result = addSkillWorkflows(ctx, baseline, outcomes, func(in report.Run) (report.Run, error) {
-		cancel()
-		return report.SealRun(in)
-	})
+	cancel()
+
+	result = addSkillWorkflows(ctx, baseline, outcomes)
 	if !reflect.DeepEqual(result, baseline) {
-		t.Fatal("cancellation during supplemental seal changed the baseline")
+		t.Fatal("cancelled advisory stage changed the baseline")
 	}
 }
 

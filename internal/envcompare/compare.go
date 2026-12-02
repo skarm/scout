@@ -4,12 +4,12 @@ package envcompare
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
 
 	"github.com/skarm/scout"
-	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/internal/capture/envsnapshot"
 	"github.com/skarm/scout/internal/capture/ingest"
 	"github.com/skarm/scout/policy"
@@ -20,6 +20,36 @@ import (
 type Input struct {
 	Snapshot envsnapshot.Snapshot
 	Paths    map[string]string
+}
+
+func (i Input) hasRootPaths() bool {
+	if len(i.Paths) != len(i.Snapshot.Roots) {
+		return false
+	}
+
+	for _, root := range i.Snapshot.Roots {
+		if i.Paths[root.ID] == "" {
+			return false
+		}
+	}
+
+	return true
+}
+
+func validateInputs(previous, candidate Input) error {
+	if !previous.hasRootPaths() || !candidate.hasRootPaths() {
+		return errors.New("environment paths do not match snapshot root IDs")
+	}
+
+	if err := previous.Snapshot.Validate(); err != nil {
+		return fmt.Errorf("invalid previous environment snapshot: %w", err)
+	}
+
+	if err := candidate.Snapshot.Validate(); err != nil {
+		return fmt.Errorf("invalid candidate environment snapshot: %w", err)
+	}
+
+	return nil
 }
 
 type Options struct {
@@ -90,9 +120,13 @@ func sortedUnion[A, B any](a map[string]A, b map[string]B) []string {
 // Compare rescans both snapshots with the current scanner and policy, and
 // computes their root, relationship and content changes.
 func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, previousInput, candidateInput Input, options Options) (Comparison, error) {
+	if err := validateInputs(previousInput, candidateInput); err != nil {
+		return Comparison{}, err
+	}
+
 	before, after := previousInput.Snapshot, candidateInput.Snapshot
 	old, current := previousInput.Paths, candidateInput.Paths
-	ctx = skillworkflow.Suppress(ingest.WithStableInputs(ctx, old, current))
+	ctx = scout.WithoutSkillWorkflows(ingest.WithStableInputs(ctx, old, current))
 
 	result := Comparison{Schema: ComparisonSchema, Before: before.Digest, After: after.Digest, Decision: report.Allow, Roots: []environmentRootChange{}}
 
@@ -113,12 +147,16 @@ func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, pre
 			run, _ = scanner.Compare(ctx, scout.Path(previous), scout.Path(candidate), options.Scan)
 		}
 
+		priorRoot, nextRoot := before.Root(id), after.Root(id)
+		if err := checkRootRun(run, priorRoot, nextRoot); err != nil {
+			return Comparison{}, err
+		}
+
 		prepared, err := report.Prepare(report.NewDocument(run, gate.Evaluate(run, time.Now().UTC())))
 		if err != nil {
 			return result, errors.New("environment comparison did not produce a valid report")
 		}
 
-		priorRoot, nextRoot := before.Root(id), after.Root(id)
 		if change == report.SnapshotChangeUnchanged && !priorRoot.SameContent(nextRoot) {
 			change = report.SnapshotChangeModified
 		}
@@ -146,12 +184,12 @@ func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, pre
 		result.Roots = append(result.Roots, root)
 	}
 
-	previous, err := scanSnapshotEnvironment(ctx, scanner, gate, old)
+	previous, err := scanSnapshotEnvironment(ctx, scanner, gate, previousInput)
 	if err != nil {
 		return result, err
 	}
 
-	next, err := scanSnapshotEnvironment(ctx, scanner, gate, current)
+	next, err := scanSnapshotEnvironment(ctx, scanner, gate, candidateInput)
 	if err != nil {
 		return result, err
 	}
@@ -222,14 +260,19 @@ func directoryChanges(before, after envsnapshot.Root) []environmentDirectoryChan
 	return changes
 }
 
-func scanSnapshotEnvironment(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, paths map[string]string) (report.PreparedDocument, error) {
-	if len(paths) == 0 {
+func scanSnapshotEnvironment(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, input Input) (report.PreparedDocument, error) {
+	if len(input.Paths) == 0 {
 		return report.PreparedDocument{}, nil
 	}
 
-	run, _ := scanner.ScanEnvironment(ctx, NamedTargets(paths))
+	run, _ := scanner.ScanEnvironment(ctx, NamedTargets(input.Paths))
+	doc := report.NewDocument(run, gate.Evaluate(run, time.Now().UTC()))
 
-	prepared, err := report.Prepare(report.NewDocument(run, gate.Evaluate(run, time.Now().UTC())))
+	if err := CheckInspection(input.Snapshot, doc); err != nil {
+		return report.PreparedDocument{}, err
+	}
+
+	prepared, err := report.Prepare(doc)
 	if err != nil {
 		return report.PreparedDocument{}, errors.New("environment analysis did not produce a valid report")
 	}

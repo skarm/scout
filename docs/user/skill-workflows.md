@@ -65,7 +65,10 @@ Scout parsers. SQLite and PowerShell use the narrow forms above.
 The advisory section is named `skill_workflows` in JSON and appears in text,
 Markdown and SARIF as well. A mismatch does not change policy or the exit code.
 A missing section means no workflow data was published. It can also be absent
-when the advisory budget is exhausted. Older strict readers may reject
+when the advisory budget is exhausted. With the section present,
+`inspection_digest` identifies the policy input and `skill_workflows_digest`
+binds the workflow data to it. The run's `digest` covers both.
+Recreate marked reports from earlier releases. Older strict readers may reject
 reports containing the new section. The ordinary scan, environment scan and
 direct comparison support the check. It is skipped in MCP, saved environment
 checkpoints and composed `env compare`.

@@ -133,6 +133,30 @@ await test('v1 document validates scan identities, state and digest bindings wit
   assert.equal(sum(d,1).decision,'block');assert.equal(sum(d,1).scan_schema,'scout.report/v1');
 });
 
+await test('advisory workflow digest leaves the evaluation bound to the inspection', () => {
+  const legacy = report('block', 'complete');
+  analysis(legacy).skill_workflows = { examples: [] };
+  assert.equal(sum(legacy, 1).decision, 'block');
+
+  const marked = structuredClone(legacy);
+  marked.run.inspection_digest = `sha256:${'d'.repeat(64)}`;
+  marked.run.skill_workflows_digest = `sha256:${'e'.repeat(64)}`;
+  marked.evaluation.run_digest = marked.run.inspection_digest;
+  assert.equal(sum(marked, 1).decision, 'block');
+
+  for (const mutate of [
+    d => { d.evaluation.run_digest = d.run.digest; },
+    d => { delete d.run.inspection_digest; },
+    d => { delete d.run.skill_workflows_digest; },
+    d => { d.run.skill_workflows_digest = 'invalid'; },
+    d => { delete analysis(d).skill_workflows; },
+  ]) {
+    const invalid = structuredClone(marked);
+    mutate(invalid);
+    assert.throws(() => sum(invalid, 1), /evaluation binding/);
+  }
+});
+
 await test('finding, trace and semantic source references require bounded structural evidence', () => {
   const cases = [
     f => { f.severity='invented'; }, f => { f.rule_id=''; }, f => { f.id=''; },

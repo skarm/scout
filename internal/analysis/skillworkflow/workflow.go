@@ -24,17 +24,6 @@ const (
 	maxJSONDepth     = 16
 )
 
-type suppressKey struct{}
-
-// Suppress skips advisory work in operations with their own transport or aggregate deadline.
-func Suppress(ctx context.Context) context.Context {
-	return context.WithValue(ctx, suppressKey{}, true)
-}
-
-func Suppressed(ctx context.Context) bool {
-	return ctx.Value(suppressKey{}) != nil
-}
-
 type input struct {
 	file    artifact.File
 	unit    document.Unit

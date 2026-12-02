@@ -34,14 +34,16 @@ type documentSARIF struct {
 }
 
 type sarifDocumentProperties struct {
-	Schema      string             `json:"schema"`
-	Operation   Operation          `json:"operation"`
-	RunState    State              `json:"runState"`
-	RunDigest   string             `json:"runDigest,omitempty"`
-	Evaluation  *Evaluation        `json:"evaluation"`
-	Problems    []Problem          `json:"problems,omitempty"`
-	Comparison  *UpdateDelta       `json:"comparison,omitempty"`
-	Environment *EnvironmentReport `json:"environment,omitempty"`
+	Schema               string             `json:"schema"`
+	Operation            Operation          `json:"operation"`
+	RunState             State              `json:"runState"`
+	RunDigest            string             `json:"runDigest,omitempty"`
+	InspectionDigest     string             `json:"inspectionDigest,omitempty"`
+	SkillWorkflowsDigest string             `json:"skillWorkflowsDigest,omitempty"`
+	Evaluation           *Evaluation        `json:"evaluation"`
+	Problems             []Problem          `json:"problems,omitempty"`
+	Comparison           *UpdateDelta       `json:"comparison,omitempty"`
+	Environment          *EnvironmentReport `json:"environment,omitempty"`
 }
 
 type failureDocument struct {
@@ -160,14 +162,16 @@ func writeEncodedDocument(w io.Writer, value any) error {
 
 func documentToSARIF(document Document) documentSARIF {
 	res := documentSARIF{sarif: toSARIF(Analysis{}, document.Evaluation), Properties: sarifDocumentProperties{
-		Schema:      DocumentSchema,
-		Operation:   document.Operation,
-		RunState:    document.Run.State,
-		RunDigest:   document.Run.Digest,
-		Evaluation:  &document.Evaluation,
-		Problems:    document.Run.Problems,
-		Comparison:  document.Run.Comparison,
-		Environment: document.Run.Environment,
+		Schema:               DocumentSchema,
+		Operation:            document.Operation,
+		RunState:             document.Run.State,
+		RunDigest:            document.Run.Digest,
+		InspectionDigest:     document.Run.InspectionDigest,
+		SkillWorkflowsDigest: document.Run.SkillWorkflowsDigest,
+		Evaluation:           &document.Evaluation,
+		Problems:             document.Run.Problems,
+		Comparison:           document.Run.Comparison,
+		Environment:          document.Run.Environment,
 	}}
 
 	res.Runs = make([]run, 0, len(document.Run.Targets))
@@ -276,6 +280,10 @@ func documentText(out *bytes.Buffer, document Document, md bool) error {
 	}
 
 	_, _ = fmt.Fprintf(out, "Run digest: %s.\n", quote(document.Run.Digest))
+	if document.Run.SkillWorkflowsDigest != "" {
+		_, _ = fmt.Fprintf(out, "Inspection digest: %s.\n", quote(document.Run.InspectionDigest))
+		_, _ = fmt.Fprintf(out, "Skill workflow digest: %s.\n", quote(document.Run.SkillWorkflowsDigest))
+	}
 
 	return nil
 }

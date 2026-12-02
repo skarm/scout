@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/skarm/scout"
-	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/internal/capture/envsnapshot"
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/envcompare"
@@ -233,53 +232,11 @@ func decodeCheckpoint(data []byte, dst *environmentCheckpoint) error {
 		return errors.New("invalid saved inspection report")
 	}
 
-	if dst.Inspection.Operation != report.ScanOperation || dst.Inspection.Run.Environment == nil || len(dst.Inspection.Run.Targets) != len(dst.Snapshot.Roots) {
-		return errors.New("saved inspection does not describe an environment scan")
-	}
-
-	for i, target := range dst.Inspection.Run.Targets {
-		root := dst.Snapshot.Roots[i]
-		if !inspectionMatchesRoot(target.Analysis.Artifact, root) {
-			return fmt.Errorf("saved inspection does not match captured files for root %q", root.ID)
-		}
+	if err := envcompare.CheckInspection(dst.Snapshot, dst.Inspection); err != nil {
+		return fmt.Errorf("saved %w", err)
 	}
 
 	return nil
-}
-
-// A partial inspection may lack files, but every file it says it captured
-// must correspond to the stored bytes in its target's root.
-func inspectionMatchesRoot(inventory report.Artifact, root envsnapshot.Root) bool {
-	kind := "file"
-	if root.Directory {
-		kind = "directory"
-	}
-
-	if inventory.SourceKind != "" && inventory.SourceKind != kind {
-		return false
-	}
-
-	files := make(map[string]envsnapshot.Entry, len(root.Entries))
-	for _, entry := range root.Entries {
-		if !entry.Directory {
-			files[entry.Path] = entry
-		}
-	}
-
-	for _, file := range inventory.Files {
-		if file.Status != report.CaptureCaptured {
-			continue
-		}
-
-		entry, ok := files[file.Path]
-		if !ok || file.SHA256 != entry.SHA256 || file.Size != int64(len(entry.Data)) || file.Executable != (entry.Executable != 0) {
-			return false
-		}
-
-		delete(files, file.Path)
-	}
-
-	return !inventory.InventoryComplete || len(files) == 0
 }
 
 func parseSnapshotRequest(mode string, args []string, stderr io.Writer, snapshotPath string, discovered map[string]string) (request, string, map[string]string, error) {
@@ -373,7 +330,7 @@ func parseSnapshotRoots(r *request, roots []string) (map[string]string, error) {
 }
 
 func (r *request) createEnvironmentSnapshot(ctx context.Context, snapshotPath string, current envsnapshot.Snapshot, currentPaths map[string]string, scanner *scout.Scanner, gate *policy.Gate, outputs []destination, selection *checkpointDiscovery, stdout, stderr io.Writer) int {
-	run, scanErr := scanner.ScanEnvironment(skillworkflow.Suppress(ctx), envcompare.NamedTargets(currentPaths))
+	run, scanErr := scanner.ScanEnvironment(scout.WithoutSkillWorkflows(ctx), envcompare.NamedTargets(currentPaths))
 	if scanErr != nil {
 		_, _ = fmt.Fprintln(stderr, "inspection incomplete:", scanErr)
 	}

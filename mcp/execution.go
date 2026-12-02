@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/skarm/scout"
-	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/report"
 )
 
@@ -34,7 +33,7 @@ func (s *Server) compare(ctx context.Context, raw json.RawMessage) (report.Prepa
 		return report.PreparedDocument{}, errors.New("unauthorized target")
 	}
 
-	return s.evaluated(s.scanner.Compare(skillworkflow.Suppress(ctx), scout.Path(p), scout.Path(z), scout.DefaultCompareOptions()))
+	return s.evaluated(s.scanner.Compare(scout.WithoutSkillWorkflows(ctx), scout.Path(p), scout.Path(z), scout.DefaultCompareOptions()))
 }
 
 func (s *Server) scan(ctx context.Context, raw json.RawMessage) (report.PreparedDocument, error) {
@@ -49,7 +48,7 @@ func (s *Server) scan(ctx context.Context, raw json.RawMessage) (report.Prepared
 		return report.PreparedDocument{}, err
 	}
 
-	run, err := s.scanner.Scan(skillworkflow.Suppress(ctx), target)
+	run, err := s.scanner.Scan(scout.WithoutSkillWorkflows(ctx), target)
 
 	return s.evaluated(run, err)
 }

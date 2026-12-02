@@ -106,7 +106,7 @@ func (s *Scanner) executeWithin(ctx context.Context, targets []Target, operation
 
 	baseline, err := sealExecution(call, run, targetErr)
 
-	return addSkillWorkflows(call, baseline, outcomes, report.SealRun), err
+	return addSkillWorkflows(call, baseline, outcomes), err
 }
 
 // Validation is complete before admission or any caller-owned reader is read.
@@ -269,7 +269,7 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 
 	engineOptions := s.engineOptions(options, slots)
 	engineOptions.Environment = surface
-	collectWorkflows := target.kind != remoteTarget && closure == nil && !skillworkflow.Suppressed(ctx)
+	collectWorkflows := target.kind != remoteTarget && closure == nil && ctx.Value(withoutSkillWorkflowsKey{}) == nil
 	analysis, workflows, runErr := s.engine.RunWithWorkflows(ctx, snapshot, engineOptions, collectWorkflows)
 
 	analysis.External = closure

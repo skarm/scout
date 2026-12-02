@@ -291,12 +291,12 @@ function validateModelResults(semantic) {
 
 // The executable is selected and authorized by the operator. This boundary checks
 // the v1 envelope and evidence structure; only Go computes its canonical digest.
-// Equality here binds the evaluation to the trusted binary's supplied run digest.
+// The trusted binary supplies the inspection digest used by the policy.
 function scanDocument(document, code, plan) {
   if (!record(document) || document.schema !== REPORT_SCHEMA || document.operation !== OPERATION_SCAN) fail('Unsupported or malformed scanner report; no admission decision');
   const run = document.run, evaluation = document.evaluation;
   validateRun(run, plan);
-  validateEvaluation(evaluation, run, code);
+  validateEvaluation(evaluation, run);
   const target = run.targets[0], complete = run.state === STATE_COMPLETE;
   validateTarget(target);
   const analysis = target.analysis;
@@ -322,6 +322,10 @@ function validateRun(run, plan) {
   validateRunEngine(run.engine);
   validateRunPlan(run.plan, plan);
   if (!Array.isArray(run.targets) || run.targets.length !== 1 || run.comparison != null) fail('Malformed scan run or evaluation binding');
+  if (Object.hasOwn(run, 'inspection_digest') || Object.hasOwn(run, 'skill_workflows_digest')) {
+    if (!digestValue(run.inspection_digest) || !digestValue(run.skill_workflows_digest) ||
+        !record(run.targets[0]?.analysis?.skill_workflows)) fail('Malformed scan run or evaluation binding');
+  }
 }
 function validateRunEngine(engine) {
   if (!record(engine) || !clean(engine.version, MAX_ENGINE_VERSION_LENGTH) || !digestValue(engine.rulepack_digest)) fail('Malformed scan run or evaluation binding');
@@ -329,8 +333,9 @@ function validateRunEngine(engine) {
 function validateRunPlan(value, plan) {
   if (!record(value) || value.name !== plan.profile || !Array.isArray(value.checks)) fail('Malformed scan run or evaluation binding');
 }
-function validateEvaluation(evaluation, run, code) {
-  if (!record(evaluation) || ![DECISION_ALLOW, DECISION_REVIEW, DECISION_BLOCK].includes(evaluation.decision) || !digestValue(evaluation.policy_digest) || evaluation.run_digest !== run.digest) fail('Malformed scan run or evaluation binding');
+function validateEvaluation(evaluation, run) {
+  const inspectionDigest = run.inspection_digest ?? run.digest;
+  if (!record(evaluation) || ![DECISION_ALLOW, DECISION_REVIEW, DECISION_BLOCK].includes(evaluation.decision) || !digestValue(evaluation.policy_digest) || evaluation.run_digest !== inspectionDigest) fail('Malformed scan run or evaluation binding');
 }
 function validateExitCode(evaluation, run, code) {
   const complete = run.state === STATE_COMPLETE;
