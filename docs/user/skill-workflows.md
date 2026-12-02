@@ -27,6 +27,10 @@ A key with the value `null` counts as present. A result of `unverified` gives
 the reason that Scout could not establish the output or link. The check models
 a successful launch with standard runtime behavior and the working directory
 at the skill root. Scout reads the captured inputs without running commands.
+It accounts for empty directories and captured launch configuration. Invalid
+Node package or Go module files, Go workspaces and vendor directories, and
+TypeScript under a captured `node_modules` path produce `unverified`.
+Configurations outside the captured target are outside the check.
 
 ## Accepted generators
 

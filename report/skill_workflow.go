@@ -29,6 +29,7 @@ const (
 	WorkflowParserDisabled SkillWorkflowReason = "parser_disabled"
 	WorkflowParserMissing  SkillWorkflowReason = "parser_unavailable"
 	WorkflowOutput         SkillWorkflowReason = "output_unproven"
+	WorkflowRuntime        SkillWorkflowReason = "runtime_context_unverified"
 	WorkflowLimit          SkillWorkflowReason = "work_limit"
 )
 
@@ -168,7 +169,7 @@ func validWorkflowLanguage(lang string) bool {
 func validWorkflowReason(reason SkillWorkflowReason) bool {
 	switch reason {
 	case WorkflowExample, WorkflowSyntax, WorkflowLink, WorkflowSource, WorkflowLanguage,
-		WorkflowParserDisabled, WorkflowParserMissing, WorkflowOutput, WorkflowLimit:
+		WorkflowParserDisabled, WorkflowParserMissing, WorkflowOutput, WorkflowRuntime, WorkflowLimit:
 		return true
 	default:
 		return false

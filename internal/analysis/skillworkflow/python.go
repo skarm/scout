@@ -14,7 +14,7 @@ func pythonOutput(in input) (outputShape, bool) {
 	text := in.unit.View.Text()
 	// The capture is UTF-8. An explicit source encoding can make Python decode
 	// physical literals differently, so leave that scenario unverified.
-	if strings.Contains(text, "coding:") || strings.Contains(text, "coding=") {
+	if pythonCodingCookie(text) {
 		return outputShape{}, false
 	}
 
@@ -24,7 +24,8 @@ func pythonOutput(in input) (outputShape, bool) {
 	}
 
 	body := tree.Root.List(frontend.Body)
-	if len(body) != 2 || body[0].Kind() != frontend.Import || body[1].Kind() != frontend.Expr {
+	if len(body) != 2 || body[0].Kind() != frontend.Import || body[1].Kind() != frontend.Expr ||
+		!pythonModuleStatements(text, body[0], body[1]) {
 		return outputShape{}, false
 	}
 
@@ -53,6 +54,50 @@ func pythonOutput(in input) (outputShape, bool) {
 	keys, ok := pythonObject(text, object, 1)
 
 	return outputShape{keys: keys, span: source.Span{Start: object.Start, End: object.End}}, ok
+}
+
+func pythonCodingCookie(text string) bool {
+	text = strings.TrimPrefix(text, "\ufeff")
+
+	for range 2 {
+		end := strings.IndexAny(text, "\r\n")
+		if end < 0 {
+			end = len(text)
+		}
+
+		line := strings.TrimLeft(text[:end], " \t\f")
+		if strings.HasPrefix(line, "#") && (strings.Contains(line, "coding:") || strings.Contains(line, "coding=")) {
+			return true
+		}
+
+		if end == len(text) {
+			break
+		}
+
+		if strings.HasPrefix(text[end:], "\r\n") {
+			end++
+		}
+
+		text = text[end+1:]
+	}
+
+	return false
+}
+
+// Tree-sitter can recover top-level indentation as ordinary statements. Check
+// the physical prefixes before treating the projected module as executable.
+func pythonModuleStatements(text string, first, second *frontend.Node) bool {
+	firstLine := text[strings.LastIndexAny(text[:first.Start], "\r\n")+1 : first.Start]
+	if firstLine != "" && !(first.Start == len("\ufeff") && firstLine == "\ufeff") {
+		return false
+	}
+
+	lineStart := strings.LastIndexAny(text[:second.Start], "\r\n") + 1
+	if lineStart < first.End {
+		return strings.Trim(text[first.End:second.Start], " \t") == ";"
+	}
+
+	return lineStart == second.Start
 }
 
 func pythonArgument(call *frontend.Node) *frontend.Node {
@@ -134,13 +179,27 @@ func pythonNumber(sourceText string, n *frontend.Node) bool {
 	// The Python IR keeps truthiness for numeric literals. Read the bounded
 	// physical spelling to distinguish JSON-compatible numbers from complex
 	// values, infinities and other constants such as Ellipsis.
-	if _, numeric := n.Value(frontend.NumericTruth); !numeric {
+	if _, numeric := n.Value(frontend.NumericTruth); !numeric || n.Start >= n.End {
 		return false
 	}
 
-	text := strings.ReplaceAll(sourceText[n.Start:n.End], "_", "")
-	if _, err := strconv.ParseUint(text, 0, 64); err == nil {
-		return true
+	text := sourceText[n.Start:n.End]
+	if len(text) >= 2 && text[0] == '0' && strings.ContainsRune("bBoOxX", rune(text[1])) {
+		_, err := strconv.ParseUint(text, 0, 64)
+
+		return err == nil
+	}
+
+	if !strings.ContainsAny(text, ".eE") && text[0] == '0' && strings.Trim(text, "0_") != "" {
+		return false // Python has no implicit octal notation.
+	}
+
+	// Go accepts hexadecimal floats and special values. Only decimal number
+	// characters belong here, and ParseFloat validates separator placement.
+	for _, ch := range text {
+		if !strings.ContainsRune("0123456789_.eE+-", ch) {
+			return false
+		}
 	}
 
 	number, err := strconv.ParseFloat(text, 64)

@@ -246,7 +246,7 @@ func TestSkillWorkflowSupplementalSealFallback(t *testing.T) {
 	baseline, _ := s.Scan(skillworkflow.Suppress(t.Context()), Path(root))
 
 	file := artifact.NewFile("SKILL.md", []byte(code), false)
-	batch := skillworkflow.Capture(t.Context(), document.PrepareAll(t.Context(), []artifact.File{file}))
+	batch := skillworkflow.Capture(t.Context(), document.PrepareAll(t.Context(), []artifact.File{file}), nil, nil)
 	outcomes := []targetOutcome{{workflows: batch}}
 
 	baseline.Targets[0].Label = strings.Repeat("x", workflowSealStringBytes+1)

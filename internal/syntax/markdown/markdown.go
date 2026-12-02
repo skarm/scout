@@ -162,7 +162,8 @@ func parseRange(ctx context.Context, original string, span source.Span, inspectH
 				bounds := blockSpan(fence)
 				entry.Fence = source.Span{Start: bounds.Start + span.Start, End: bounds.End + span.Start}
 				label := string(node.Language(p.buffer))
-				entry.Ready = fence.closed && result.Failure == "" && (label == "sh" || label == "bash")
+				entry.Ready = fence.closed && result.Failure == "" && (label == "sh" || label == "bash") &&
+					strings.Trim(original[marker.End:entry.Fence.Start], " \t\r\n") == ""
 			}
 
 			result.Workflows = append(result.Workflows, entry)

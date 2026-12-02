@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/skarm/scout/internal/artifactpath"
+	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/internal/syntax/parse"
@@ -61,17 +61,21 @@ func (b *Batch) check(ctx context.Context, inventory report.Artifact, spellings 
 	}
 
 	model := plan.launch
+	if reason := b.checkRuntime(inventory.Files, spellings, root, model); reason != "" {
+		result.Reason = reason
+		return result, true
+	}
 
 	in := c.input
 	if model.helper != "" {
-		in, result.Reason = b.helper(inventory, root, model.helper, model.language)
+		in, result.Reason = b.helper(inventory, spellings, root, model.helper, model.language)
 		if result.Reason != "" {
 			return result, true
 		}
 	}
 
 	if model.init != "" {
-		init, reason := b.helper(inventory, root, model.init, "")
+		init, reason := b.helper(inventory, spellings, root, model.init, "")
 		if reason != "" {
 			result.Reason = reason
 			return result, true
@@ -90,7 +94,7 @@ func (b *Batch) check(ctx context.Context, inventory report.Artifact, spellings 
 		return result, true
 	}
 
-	if model.language == "powershell" {
+	if model.language == "powershell" || model.language == language.SQL {
 		result.Output = location(in, shape.span)
 	} else {
 		result.Output = in.unitLocation(shape.span)
@@ -117,19 +121,8 @@ type scenario struct {
 }
 
 func parseScenario(ctx context.Context, c candidate, result *report.SkillWorkflow) (scenario, report.SkillWorkflowReason) {
-	unit := c.unit
-
-	tree, ok := unit.Tree.(parse.ShellTree)
-	if !ok || unit.Status != report.UnitParsedLimited || tree.ExecutionError != nil ||
-		tree.Tree == nil || tree.Tree.OmittedExecution || len(tree.Tree.Statements) != 2 {
-		return scenario{}, report.WorkflowSyntax
-	}
-
-	statements := tree.Tree.Statements
-
-	producer, consumer := simpleCommand(statements[0]), simpleCommand(statements[1])
-	if producer == nil || consumer == nil || statements[0].Next != "newline" ||
-		(statements[1].Next != "" && statements[1].Next != "newline") {
+	producer, consumer := c.steps.producer, c.steps.consumer
+	if producer == nil || consumer == nil {
 		return scenario{}, report.WorkflowSyntax
 	}
 
@@ -140,7 +133,7 @@ func parseScenario(ctx context.Context, c candidate, result *report.SkillWorkflo
 		return scenario{}, report.WorkflowSyntax
 	}
 
-	text := unit.View.Text()
+	text := c.unit.View.Text()
 	argv, ok := arguments(consumer, text)
 
 	if !ok || len(consumer.Redirects) != 0 || len(argv) != 4 || argv[0] != "jq" || argv[1] != "-e" {
@@ -152,16 +145,11 @@ func parseScenario(ctx context.Context, c candidate, result *report.SkillWorkflo
 		return scenario{}, report.WorkflowSyntax
 	}
 
-	producerArgs, ok := arguments(producer, text)
-	if !ok || len(producerArgs) == 0 {
-		return scenario{}, report.WorkflowSyntax
+	if c.steps.reason != "" {
+		return scenario{}, c.steps.reason
 	}
 
-	model, ok := launcher(producerArgs, producer.Redirects, text)
-	if !ok {
-		return scenario{}, report.WorkflowLanguage
-	}
-
+	model := c.steps.launch
 	result.Language = model.language
 	produced, ok := redirectedPath(producer.Redirects, shellsyntax.RedirectOutput, shellsyntax.StdoutFD, text)
 	requested, valid := localPath(argv[3])
@@ -171,6 +159,46 @@ func parseScenario(ctx context.Context, c candidate, result *report.SkillWorkflo
 	}
 
 	return scenario{launch: model, producer: producer, key: key, path: produced}, ""
+}
+
+type preparedSteps struct {
+	producer, consumer *shellsyntax.Command
+	launch             launch
+	reason             report.SkillWorkflowReason
+}
+
+// prepareSteps retains only the two simple commands and their potential
+// launcher. Predicate evaluation and verdicts are deferred until after sealing.
+func prepareSteps(unit document.Unit) preparedSteps {
+	tree, ok := unit.Tree.(parse.ShellTree)
+	if !ok || unit.Status != report.UnitParsedLimited || tree.ExecutionError != nil ||
+		tree.Tree == nil || tree.Tree.OmittedExecution || len(tree.Tree.Statements) != 2 {
+		return preparedSteps{}
+	}
+
+	statements := tree.Tree.Statements
+
+	producer, consumer := simpleCommand(statements[0]), simpleCommand(statements[1])
+	if producer == nil || consumer == nil || statements[0].Next != "newline" ||
+		(statements[1].Next != "" && statements[1].Next != "newline") {
+		return preparedSteps{}
+	}
+
+	steps := preparedSteps{producer: producer, consumer: consumer}
+	text := unit.View.Text()
+
+	args, ok := arguments(producer, text)
+	if !ok || len(args) == 0 {
+		steps.reason = report.WorkflowSyntax
+		return steps
+	}
+
+	steps.launch, ok = launcher(args, producer.Redirects, text)
+	if !ok {
+		steps.reason = report.WorkflowLanguage
+	}
+
+	return steps
 }
 
 func jqKey(ctx context.Context, text string) (string, bool) {
@@ -290,10 +318,6 @@ func launcher(args []string, redirects []*shellsyntax.Redirect, markdownText str
 		return launch{}, false
 	}
 
-	if lang == language.TypeScript && strings.Contains("/"+name+"/", "/node_modules/") {
-		return launch{}, false
-	}
-
 	return launch{language: lang, helper: name}, true
 }
 
@@ -311,64 +335,4 @@ func sqliteLauncher(args []string, redirects []*shellsyntax.Redirect, markdownTe
 	}
 
 	return launch{language: language.SQL, helper: helper, init: init}, true
-}
-
-// pathSpellings is built once on demand for the marked target. Fold matches
-// the capture namespace, while exact spellings still determine file identity.
-type pathSpellings struct {
-	names   map[string]string
-	limited bool
-}
-
-func (p *pathSpellings) checkOutput(ctx context.Context, inventory report.Artifact, root, name string) report.SkillWorkflowReason {
-	if !withinSkill(inventory, root, name, true) {
-		return report.WorkflowLink
-	}
-
-	if p.names == nil && !p.limited {
-		p.build(ctx, inventory.Files)
-	}
-
-	if p.limited {
-		return report.WorkflowLimit
-	}
-
-	for part := name; part != "."; part = path.Dir(part) {
-		if original, exists := p.names[artifactpath.Fold(part)]; exists && (part == name || original != part) {
-			return report.WorkflowLink
-		}
-	}
-
-	return ""
-}
-
-func (p *pathSpellings) build(ctx context.Context, files []report.File) {
-	if len(files) > maxInventoryWork {
-		p.limited = true
-		return
-	}
-
-	p.names = make(map[string]string, len(files))
-	work := 0
-
-	for _, file := range files {
-		for name := file.Path; name != "."; name = path.Dir(name) {
-			work++
-			if work > maxInventoryWork || work%64 == 0 && ctx.Err() != nil {
-				p.limited = true
-				return
-			}
-
-			folded := artifactpath.Fold(name)
-			if known, exists := p.names[folded]; exists {
-				if known == name {
-					break // Its ancestors have already been inspected.
-				}
-
-				p.names[folded] = "" // Both spellings occur.
-			} else {
-				p.names[folded] = name
-			}
-		}
-	}
 }

@@ -4,11 +4,8 @@ package skillworkflow
 import (
 	"context"
 	"path"
-	"slices"
-	"strings"
 
 	"github.com/skarm/scout/internal/analysis/document"
-	"github.com/skarm/scout/internal/artifactpath"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/language"
@@ -39,28 +36,30 @@ func Suppressed(ctx context.Context) bool {
 }
 
 type input struct {
-	file  artifact.File
-	unit  document.Unit
-	index source.Index
+	file    artifact.File
+	unit    document.Unit
+	index   source.Index
+	limited bool
 }
 
 type candidate struct {
 	input
 	marker     markdown.Workflow
+	steps      preparedSteps
 	incomplete bool
 }
 
 type Batch struct {
-	candidates []candidate
-	helpers    map[string]input
-	omitted    int
-	truncated  bool
-	helperCap  bool
+	candidates       []candidate
+	helpers          map[string]input
+	emptyDirectories []string
+	omitted          int
+	truncated        bool
 }
 
 // Capture retains only bounded physical inputs from the existing preparation pass.
-func Capture(ctx context.Context, docs []document.File) *Batch {
-	batch := &Batch{}
+func Capture(ctx context.Context, docs []document.File, byPath map[string]document.File, emptyDirectories []string) *Batch {
+	batch := &Batch{emptyDirectories: emptyDirectories}
 	retained := 0
 
 	for _, doc := range docs {
@@ -88,9 +87,16 @@ func Capture(ctx context.Context, docs []document.File) *Batch {
 			}
 
 			unit, _ := doc.UnitAt(language.Shell, markdown.FencedCode, marker.Fence)
-			batch.candidates = append(batch.candidates, candidate{
-				input: input{doc.Artifact(), unit, doc.Index()}, marker: marker, incomplete: doc.WorkflowPartial(),
-			})
+
+			next := candidate{
+				input:  input{file: doc.Artifact(), unit: unit, index: doc.Index()},
+				marker: marker, incomplete: doc.WorkflowPartial(),
+			}
+			if marker.Ready && len(unit.View.Text()) <= maxExampleBytes {
+				next.steps = prepareSteps(unit)
+			}
+
+			batch.candidates = append(batch.candidates, next)
 		}
 	}
 
@@ -98,36 +104,57 @@ func Capture(ctx context.Context, docs []document.File) *Batch {
 		return nil
 	}
 
-	helperBytes := 0
+	retained = 0
 
-	for i, doc := range docs {
-		if i >= maxInventoryWork || ctx.Err() != nil {
-			batch.helperCap = true
-			break
+	for _, c := range batch.candidates {
+		if ctx.Err() != nil {
+			return nil
 		}
 
-		file := doc.Artifact()
-		meta := file.Metadata()
+		model := c.steps.launch
 
-		lang := helperLanguage(meta.Path)
-		if lang == "" || meta.Kind != report.FileKindText || meta.Size > maxHelperBytes {
-			continue
+		root := path.Dir(c.file.Metadata().Path)
+		if model.helper != "" {
+			batch.retain(byPath, path.Join(root, model.helper), model.language, &retained)
 		}
 
-		if len(batch.helpers) >= maxInventoryWork || len(file.Content()) > maxRetainedBytes-helperBytes {
-			batch.helperCap = true
-			continue
+		if model.init != "" {
+			batch.retain(byPath, path.Join(root, model.init), "", &retained)
 		}
 
-		if batch.helpers == nil {
-			batch.helpers = make(map[string]input)
+		if search, ok := runtimeConfig(root, model); ok {
+			batch.retainRuntimeConfig(byPath, search, &retained)
 		}
-
-		unit, _ := doc.UnitAt(lang, "file", source.Span{})
-		batch.helpers[meta.Path] = input{file, unit, doc.Index()}
 	}
 
 	return batch
+}
+
+func (b *Batch) retain(docs map[string]document.File, name, lang string, bytes *int) {
+	if _, retained := b.helpers[name]; retained {
+		return
+	}
+
+	doc, found := docs[name]
+	if !found || doc.Artifact().Metadata().Kind != report.FileKindText {
+		return
+	}
+
+	if b.helpers == nil {
+		b.helpers = make(map[string]input)
+	}
+
+	file := doc.Artifact()
+
+	size := len(file.Content())
+	if size > maxHelperBytes || size > maxRetainedBytes-*bytes {
+		b.helpers[name] = input{limited: true}
+		return
+	}
+
+	unit, _ := doc.UnitAt(lang, "file", source.Span{})
+	b.helpers[name] = input{file: file, unit: unit, index: doc.Index()}
+	*bytes += size
 }
 
 func helperLanguage(name string) string {
@@ -158,7 +185,7 @@ func (b *Batch) Evaluate(ctx context.Context, inventory report.Artifact, limit i
 		Examples: []report.SkillWorkflow{}, Omitted: b.omitted, Truncated: b.truncated,
 	}
 
-	var spellings pathSpellings
+	spellings := pathSpellings{emptyDirectories: b.emptyDirectories}
 
 	for i, candidate := range b.candidates {
 		if i >= limit || ctx.Err() != nil {
@@ -229,82 +256,16 @@ func (in input) unitLocation(span source.Span) *report.WorkflowLocation {
 	return location(in, physical)
 }
 
-func localPath(arg string) (string, bool) {
-	name := strings.TrimPrefix(arg, "./")
-	return name, !strings.HasPrefix(arg, "-") && artifactpath.Validate(name, 512, 16) == nil
-}
-
-func entry(files []report.File, name string) (report.File, bool) {
-	at, found := slices.BinarySearchFunc(files, name, func(file report.File, name string) int {
-		return strings.Compare(file.Path, name)
-	})
-	if !found {
-		return report.File{}, false
-	}
-
-	return files[at], true
-}
-
-func withinSkill(inventory report.Artifact, root, name string, output bool) bool {
-	if !inventory.InventoryComplete {
-		return false
-	}
-
-	files := inventory.Files
-	if meta, found := entry(files, name); found && (output || meta.Status != report.CaptureCaptured) {
-		return false
-	}
-
-	if output {
-		// Treat any existing descendant as a directory at the output path.
-		prefix := name + "/"
-
-		at, _ := slices.BinarySearchFunc(files, prefix, func(file report.File, prefix string) int {
-			return strings.Compare(file.Path, prefix)
-		})
-		if at < len(files) && strings.HasPrefix(files[at].Path, prefix) {
-			return false
-		}
-
-		parent := path.Dir(name)
-		if parent != root {
-			// A deeper output needs a proven existing directory.
-			at, _ := slices.BinarySearchFunc(files, parent+"/", func(file report.File, prefix string) int {
-				return strings.Compare(file.Path, prefix)
-			})
-			if at == len(files) || !strings.HasPrefix(files[at].Path, parent+"/") || files[at].Status != report.CaptureCaptured {
-				return false
-			}
-		}
-	}
-
-	for dir := path.Dir(name); dir != root; dir = path.Dir(dir) {
-		if dir == "." {
-			return false
-		}
-
-		if _, exists := entry(files, dir); exists {
-			return false
-		}
-
-		if _, exists := entry(files, path.Join(dir, "SKILL.md")); exists {
-			return false
-		}
-	}
-
-	return true
-}
-
-func (b *Batch) helper(inventory report.Artifact, root, name, lang string) (input, report.SkillWorkflowReason) {
+func (b *Batch) helper(inventory report.Artifact, spellings *pathSpellings, root, name, lang string) (input, report.SkillWorkflowReason) {
 	name = path.Join(root, name)
 
 	meta, present := entry(inventory.Files, name)
-	if !present || !withinSkill(inventory, root, name, false) || meta.Kind != report.FileKindText {
+	if !present || !spellings.exact(name) || !withinSkill(inventory, root, name) || meta.Kind != report.FileKindText {
 		return input{}, report.WorkflowSource
 	}
 
 	ctxInput, retained := b.helpers[name]
-	if meta.Size > maxHelperBytes || !retained && b.helperCap {
+	if ctxInput.limited {
 		return input{}, report.WorkflowLimit
 	}
 
@@ -313,7 +274,7 @@ func (b *Batch) helper(inventory report.Artifact, root, name, lang string) (inpu
 	}
 
 	switch lang {
-	case "", "powershell":
+	case "", "powershell", language.SQL:
 		return ctxInput, ""
 	case language.Python:
 		if !frontend.BackendFor(lang).Available {

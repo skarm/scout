@@ -122,7 +122,8 @@ func (p script) unwrap(n *scriptsyntax.Node) *scriptsyntax.Node {
 		case n.Kind == scriptsyntax.KindParenthesizedExpression:
 			n = onlyScriptChild(n, scriptsyntax.KindOpenParen, scriptsyntax.KindCloseParen, scriptsyntax.KindComment)
 		case p.typescript && n.Kind == scriptsyntax.KindAsExpression && len(n.Children) == 3 &&
-			n.Children[1].Kind == scriptsyntax.KindAs && p.raw(n.Children[2]) == "const":
+			n.Children[1].Kind == scriptsyntax.KindAs && p.raw(n.Children[2]) == "const" &&
+			!strings.ContainsAny(p.text[n.Children[0].End:n.Children[1].Start], "\r\n\u2028\u2029"):
 			n = n.Children[0]
 		default:
 			return n

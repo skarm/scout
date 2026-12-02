@@ -41,6 +41,8 @@ type builder struct {
 	names           artifactpath.Namespace
 	exclusions      SkillExclusions
 	skillScopeError error
+
+	emptyDirectories []string
 }
 
 type contextReader struct {
@@ -145,7 +147,7 @@ func readFile(ctx context.Context, target string, info os.FileInfo, limits repor
 }
 
 func (b *builder) snapshot(kind string) artifact.Snapshot {
-	return artifact.New(kind, b.files, b.skipped, b.diagnostics, b.complete)
+	return artifact.New(kind, b.files, b.skipped, b.diagnostics, b.complete).WithEmptyDirectories(b.emptyDirectories)
 }
 
 func (b *builder) issue(code, path, message string) {
@@ -276,6 +278,10 @@ func (b *builder) captureDirectory(ctx context.Context, root *rootfs.Root, dir s
 
 	if readErr != nil {
 		return false, readErr
+	}
+
+	if dir != "." && len(entries) == 0 && !limited {
+		b.emptyDirectories = append(b.emptyDirectories, dir)
 	}
 
 	if dir == "." && b.exclusions.Active() {

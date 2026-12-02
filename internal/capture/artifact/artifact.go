@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"hash"
 	"path"
+	"slices"
 	"sort"
 	"unicode/utf8"
 
@@ -62,6 +63,8 @@ func (f File) WithGeneratedName() File { f.generatedName = true; return f }
 
 // Snapshot exposes immutable strings and defensive copies of slices.
 type Snapshot struct {
+	// emptyDirectories preserve lexical path facts outside the file digest.
+	emptyDirectories []string
 	// files retains captured immutable files in stable path order.
 	files []File
 	// inventory includes captured and skipped entries for coverage accounting.
@@ -136,6 +139,16 @@ func New(kind string, files []File, skipped []report.File, diagnostics []report.
 
 // Files returns a detached slice of captured files in stable path order.
 func (s Snapshot) Files() []File { return append([]File(nil), s.files...) }
+
+// WithEmptyDirectories attaches observed empty directory leaves without
+// changing the file inventory or its content identity.
+func (s Snapshot) WithEmptyDirectories(names []string) Snapshot {
+	s.emptyDirectories = slices.Clone(names)
+	return s
+}
+
+// EmptyDirectories returns an independent copy of the captured directory leaves.
+func (s Snapshot) EmptyDirectories() []string { return slices.Clone(s.emptyDirectories) }
 
 // Diagnostics returns an independent copy of capture diagnostics.
 func (s Snapshot) Diagnostics() []report.Diagnostic {

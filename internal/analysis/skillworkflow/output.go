@@ -12,7 +12,6 @@ import (
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/shellsyntax"
 	"github.com/skarm/scout/internal/syntax/source"
-	"github.com/skarm/scout/internal/syntax/sqlsyntax"
 )
 
 func output(ctx context.Context, in input, model launch, command *shellsyntax.Command) (outputShape, bool) {
@@ -26,7 +25,7 @@ func output(ctx context.Context, in input, model launch, command *shellsyntax.Co
 	case language.Go:
 		return goOutput(ctx, in)
 	case language.SQL:
-		return sqlOutput(ctx, in)
+		return sqlOutput(ctx, in.file.Content())
 	case "powershell":
 		return powershellOutput(ctx, in.file.Content())
 	default:
@@ -155,47 +154,95 @@ func goOutput(ctx context.Context, in input) (outputShape, bool) {
 	return jsonOutput(ctx, value, span)
 }
 
-func sqlOutput(ctx context.Context, in input) (outputShape, bool) {
-	tree, ok := in.unit.Tree.(sqlsyntax.Tree)
-	if !ok || tree.Limited || len(tree.Statements) != 1 {
+// SQLite treats backslashes as literal bytes in single-quoted SQL strings.
+// The general SQL parser accepts other dialects, so this exact SQLite form
+// has its own decoder and does not rely on that parser's escape semantics.
+func sqlOutput(ctx context.Context, text string) (outputShape, bool) {
+	const (
+		keyword = "SELECT"
+		white   = " \t\r\n"
+	)
+
+	code := strings.TrimLeft(text, white)
+	if len(code) < len(keyword) || !strings.EqualFold(code[:len(keyword)], keyword) {
 		return outputShape{}, false
 	}
 
-	tokens := tree.Statements[0].Tokens
-	if len(tokens) != 2 || tokens[0].Kind != sqlsyntax.KindWord || tokens[0].Text != "SELECT" || tokens[1].Kind != sqlsyntax.KindString {
+	quoted := strings.TrimLeft(code[len(keyword):], white)
+
+	value, end, ok := singleQuoted(quoted)
+	if !ok || strings.Trim(quoted[end:], white) != ";" || hasBareCR(value) {
 		return outputShape{}, false
 	}
 
-	text := in.unit.View.Text()
+	start := len(text) - len(quoted)
 
-	span := source.Span{Start: tokens[1].Start, End: tokens[1].End}
-	if strings.Trim(text[:tokens[0].Start], " \t\r\n") != "" ||
-		strings.Trim(text[tokens[0].End:span.Start], " \t\r\n") != "" ||
-		strings.Trim(text[span.End:], " \t\r\n") != ";" {
-		return outputShape{}, false
+	return jsonOutput(ctx, value, source.Span{Start: start, End: start + end})
+}
+
+// Recent SQLite CLIs can transform a lone CR even in batch list output.
+func hasBareCR(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\r' && (i+1 == len(text) || text[i+1] != '\n') {
+			return true
+		}
 	}
 
-	return jsonOutput(ctx, tokens[1].Text, span)
+	return false
 }
 
 func powershellOutput(ctx context.Context, text string) (outputShape, bool) {
-	const prefix = "Write-Output '"
+	const (
+		command = "Write-Output"
+		white   = " \t\r\n"
+	)
 
-	code := strings.Trim(text, " \t\r\n")
-	if !strings.HasPrefix(code, prefix) || len(code) <= len(prefix) || code[len(code)-1] != '\'' {
+	code := strings.TrimLeft(strings.TrimPrefix(text, "\ufeff"), white)
+
+	args, ok := strings.CutPrefix(code, command)
+	if !ok || len(args) == 0 || !strings.ContainsRune(" \t", rune(args[0])) {
 		return outputShape{}, false
 	}
 
-	value := code[len(prefix) : len(code)-1]
-	// Quotes, line separators and non-ASCII PowerShell quote variants are
-	// excluded. JSON Unicode escapes are available inside a literal.
+	quoted := strings.TrimLeft(args, " \t")
+
+	value, end, ok := singleQuoted(quoted)
+	if !ok || strings.Trim(quoted[end:], white) != "" {
+		return outputShape{}, false
+	}
+
+	// Exclude control characters and typographic quote delimiters from the
+	// narrow PowerShell form. JSON escapes can encode these as data.
 	for i := range len(value) {
-		if value[i] < ' ' || value[i] >= 0x7f || value[i] == '\'' {
+		if value[i] < ' ' || value[i] >= 0x7f {
 			return outputShape{}, false
 		}
 	}
 
-	start := len(text) - len(strings.TrimLeft(text, " \t\r\n")) + len(prefix) - 1
+	start := len(text) - len(quoted)
 
-	return jsonOutput(ctx, value, source.Span{Start: start, End: start + len(value) + 2})
+	return jsonOutput(ctx, value, source.Span{Start: start, End: start + end})
+}
+
+// singleQuoted decodes the single-quote doubling shared by SQLite and
+// PowerShell while retaining the length of the physical literal.
+func singleQuoted(text string) (string, int, bool) {
+	if len(text) == 0 || text[0] != '\'' {
+		return "", 0, false
+	}
+
+	for i := 1; i < len(text); i++ {
+		if text[i] != '\'' {
+			continue
+		}
+
+		if i+1 < len(text) && text[i+1] == '\'' {
+			i++
+			continue
+		}
+
+		return strings.ReplaceAll(text[1:i], "''", "'"), i + 1, true
+	}
+
+	return "", 0, false
 }
