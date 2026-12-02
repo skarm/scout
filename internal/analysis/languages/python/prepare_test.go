@@ -127,6 +127,10 @@ func BenchmarkOrdinaryPythonDefinitions(b *testing.B) {
 	}
 	for _, bindings := range []int{0, 128, 512} {
 		for _, functions := range []int{16, 128} {
+			// Each definition isolates its scope. The larger fixtures hit the
+			// evaluator's operation ceiling while copying those bindings.
+			wantLimited := bindings >= 128 && functions == 128
+
 			b.Run(fmt.Sprintf("bindings-%d/functions-%d", bindings, functions), func(b *testing.B) {
 				var text strings.Builder
 				for i := range bindings {
@@ -151,8 +155,9 @@ func BenchmarkOrdinaryPythonDefinitions(b *testing.B) {
 				for b.Loop() {
 					facts := Prepare(b.Context(), docs, []string{ruleAST2}, 1024, 0)
 					result, err := facts["definitions.py"].result(ruleAST2, 1024)
-					if err != nil || result.Truncated || len(result.Matches) != 0 {
-						b.Fatal("ordinary definitions did not complete without observations")
+					if err != nil || result.Truncated != wantLimited || len(result.Matches) != 0 {
+						b.Fatalf("ordinary definitions: truncated=%t (want %t), matches=%d (want 0), error=%v",
+							result.Truncated, wantLimited, len(result.Matches), err)
 					}
 				}
 			})

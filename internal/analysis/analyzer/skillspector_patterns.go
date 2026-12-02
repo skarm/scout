@@ -10,10 +10,11 @@
 package analyzer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -706,35 +707,47 @@ func (a familyAnalyzer) findTextWhere(ctx context.Context, input patternInput, b
 		return Result{Truncated: probe.Truncated || len(probe.Matches) > 0}, err
 	}
 
-	emit := check.NewMatchCollector(&result, budget).Span
 	if accepts != nil {
-		appendMatch := emit
-		emit = func(start, end int) bool { return !accepts(start, end) || appendMatch(start, end) }
 		// Rejected candidates are work, not findings. Bound their scan independently.
 		a.candidateLimit = max(a.candidateLimit, maxDensePatternCandidates)
 	}
 
-	if !a.findPatternMatches(ctx, input, budget, emit, &result) {
+	if !a.findPatternMatches(ctx, input, budget, accepts, &result) {
 		return result, ctx.Err()
 	}
 
-	if a.supplement != nil && !a.supplement(ctx, input.text, emit, &result) {
-		return result, ctx.Err()
-	}
+	if a.supplement != nil {
+		var complete bool
 
-	sort.Slice(result.Matches, func(i, j int) bool {
-		a, b := result.Matches[i], result.Matches[j]
-		if a.Start != b.Start {
-			return a.Start < b.Start
+		result, complete = a.findSupplement(ctx, input.text, budget, accepts, result)
+		if !complete {
+			return result, ctx.Err()
 		}
+	}
 
-		return a.End < b.End
+	slices.SortFunc(result.Matches, func(a, b Match) int {
+		return cmp.Or(cmp.Compare(a.Start, b.Start), cmp.Compare(a.End, b.End))
 	})
 
 	return result, ctx.Err()
 }
 
-func (a familyAnalyzer) findPatternMatches(ctx context.Context, input patternInput, budget int, emit func(int, int) bool, result *Result) bool {
+// Only supplementary checks need a callback and addressable result that can
+// escape. Their collector starts with the spans already found by the patterns.
+func (a familyAnalyzer) findSupplement(ctx context.Context, text string, budget int, accepts func(int, int) bool, result Result) (Result, bool) {
+	collected := check.NewMatchCollector(&result, budget)
+	emit := func(start, end int) bool {
+		return accepts != nil && !accepts(start, end) || collected.Span(start, end)
+	}
+
+	complete := a.supplement(ctx, text, emit, &result)
+
+	return result, complete
+}
+
+func (a familyAnalyzer) findPatternMatches(ctx context.Context, input patternInput, budget int, accepts func(int, int) bool, result *Result) bool {
+	collected := check.NewMatchCollector(result, budget)
+
 	for i, p := range a.patterns {
 		if e := ctx.Err(); e != nil {
 			return false
@@ -766,7 +779,7 @@ func (a familyAnalyzer) findPatternMatches(ctx context.Context, input patternInp
 				continue
 			}
 
-			if !emit(m[0], m[1]) {
+			if (accepts == nil || accepts(m[0], m[1])) && !collected.Span(m[0], m[1]) {
 				return false
 			}
 		}

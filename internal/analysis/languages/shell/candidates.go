@@ -3,7 +3,6 @@ package shell
 import (
 	"cmp"
 	"context"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -12,14 +11,8 @@ import (
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/internal/textmatch"
 )
-
-var (
-	proseShellStart    = regexp.MustCompile("^[\\t ]*(?:[-*+][\\t ]+)?(?:['\"]?(?:curl|wget|r['\"]?m|chmod|git|cp|mv|install|env|command|sudo|bash|sh|echo|printf)\\b|cu\\\\|wg\\\\|\\$\\(|`)")
-	proseCompoundStart = regexp.MustCompile(`^[\t ]*(?:if|for|while|until|case|time|function)\b|^[\t ]*[{(]|^[\t ]*[A-Za-z_][A-Za-z0-9_]*\(\)`)
-)
-
-var proseShellCandidate = regexp.MustCompile(proseShellStart.String() + "|" + proseCompoundStart.String())
 
 // Typed source envelopes stay under their selected parser, including rejected
 // units. Opaque and prose fences still receive bounded heuristic observations.
@@ -49,7 +42,7 @@ func CandidateSpans(ctx context.Context, d document.File) ([]source.Span, bool) 
 		span := source.Span{Start: offset, End: offset + len(line)}
 
 		offset = span.End
-		if !excluded.covers(span) && proseShellCandidate.MatchString(line) {
+		if !excluded.covers(span) && proseShellLine(line) {
 			if len(spans) >= document.MaxRegions {
 				return spans, true
 			}
@@ -60,6 +53,60 @@ func CandidateSpans(ctx context.Context, d document.File) ([]source.Span, bool) 
 
 	return spans, false
 }
+
+// Prose candidates use ASCII word boundaries even in Unicode text.
+func proseShellLine(line string) bool {
+	line = strings.TrimLeft(line, "\t ")
+	if line == "" {
+		return false
+	}
+
+	switch line[0] {
+	case '{', '(':
+		return true
+	case '-', '*', '+':
+		rest := strings.TrimLeft(line[1:], "\t ")
+		return len(rest) < len(line)-1 && proseShellPrefix(rest, false)
+	default:
+		return proseShellPrefix(line, true)
+	}
+}
+
+func proseShellPrefix(line string, compound bool) bool {
+	if line == "" {
+		return false
+	}
+
+	switch {
+	case line[0] == '`', strings.HasPrefix(line, "$("), strings.HasPrefix(line, "cu\\"), strings.HasPrefix(line, "wg\\"):
+		return true
+	case line[0] == '\'', line[0] == '"':
+		line = line[1:]
+		compound = false
+	}
+
+	end := 0
+	for end < len(line) && proseShellWordByte(line[end]) {
+		end++
+	}
+
+	rest := line[end:]
+	switch line[:end] {
+	case "curl", "wget", "rm", "chmod", "git", "cp", "mv", "install", "env", "command", "sudo", "bash", "sh", "echo", "printf":
+		return true
+	case "r":
+		if len(rest) >= 2 && (rest[0] == '\'' || rest[0] == '"') && rest[1] == 'm' &&
+			(len(rest) == 2 || !proseShellWordByte(rest[2])) {
+			return true
+		}
+	case "if", "for", "while", "until", "case", "time", "function":
+		return compound
+	}
+
+	return compound && end > 0 && (line[0] < '0' || line[0] > '9') && strings.HasPrefix(rest, "()")
+}
+
+func proseShellWordByte(b byte) bool { return textmatch.Alnum(b) || b == '_' }
 
 func proseExcludedRanges(d document.File) proseExclusions {
 	var ranges []source.Span

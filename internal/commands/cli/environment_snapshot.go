@@ -32,11 +32,6 @@ const (
 	flagSourceDiff    = "source-diff"
 )
 
-const (
-	maxSavedJSONNodes = 4_000_000
-	maxSavedJSONDepth = 64
-)
-
 type environmentCheckpoint struct {
 	Snapshot   envsnapshot.Snapshot `json:"snapshot"`
 	Inspection report.Document      `json:"inspection"`
@@ -285,73 +280,6 @@ func inspectionMatchesRoot(inventory report.Artifact, root envsnapshot.Root) boo
 	}
 
 	return !inventory.InventoryComplete || len(files) == 0
-}
-
-func uniqueJSON(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-
-	nodes := 0
-
-	var value func(int) error
-
-	value = func(depth int) error {
-		nodes++
-		if depth > maxSavedJSONDepth || nodes > maxSavedJSONNodes {
-			return errors.New("saved JSON structural limit")
-		}
-
-		token, err := dec.Token()
-		if err != nil {
-			return err
-		}
-
-		delim, ok := token.(json.Delim)
-		if !ok {
-			return nil
-		}
-
-		if delim != '{' && delim != '[' {
-			return errors.New("unexpected JSON delimiter")
-		}
-
-		keys := map[string]bool{}
-
-		for dec.More() {
-			if delim == '{' {
-				key, err := dec.Token()
-				if err != nil {
-					return err
-				}
-
-				name, ok := key.(string)
-
-				name = strings.ToLower(name)
-				if !ok || keys[name] {
-					return errors.New("duplicate saved JSON key")
-				}
-
-				keys[name] = true
-			}
-
-			if err := value(depth + 1); err != nil {
-				return err
-			}
-		}
-
-		_, err = dec.Token()
-
-		return err
-	}
-	if err := value(0); err != nil {
-		return err
-	}
-
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("trailing saved JSON")
-	}
-
-	return nil
 }
 
 func parseSnapshotRequest(mode string, args []string, stderr io.Writer, snapshotPath string, discovered map[string]string) (request, string, map[string]string, error) {

@@ -270,6 +270,15 @@ func marshalResponse(r *response) ([]byte, error) {
 
 	result.StructuredContent = json.RawMessage(document)
 	wire := *r
+	// Most reports fit in both representations. Avoid encoding and
+	// allocating the structured-only envelope before adding the fallback.
+	if len(document) <= MaxResponseBytes/8 {
+		withFallback, err := marshalResponseWithFallback(wire, result, document)
+		if err == nil && len(withFallback) <= MaxResponseBytes {
+			return withFallback, nil
+		}
+	}
+
 	wire.Result = result
 
 	base, err := json.Marshal(wire)
@@ -282,15 +291,19 @@ func marshalResponse(r *response) ([]byte, error) {
 		return base, err
 	}
 
-	result.Content[0].Text = string(document)
-	wire.Result = result
-
-	withFallback, err := json.Marshal(wire)
+	withFallback, err := marshalResponseWithFallback(wire, result, document)
 	if err != nil || len(withFallback) > MaxResponseBytes {
 		return base, err
 	}
 
 	return withFallback, nil
+}
+
+func marshalResponseWithFallback(wire response, result toolResult, document []byte) ([]byte, error) {
+	result.Content[0].Text = string(document)
+	wire.Result = result
+
+	return json.Marshal(wire)
 }
 
 func validClientInfo(capabilities, info []byte) bool {

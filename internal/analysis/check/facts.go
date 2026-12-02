@@ -2,32 +2,14 @@ package check
 
 import "slices"
 
-type observationKind uint8
-
-const (
-	observationMatch observationKind = iota
-	observationComplete
-	observationLimited
-	observationError
-)
-
-type observation struct {
-	kind  observationKind
-	match Match
-	err   error
-}
-
 // Facts is a bounded, append-only observation stream. One preparation owner
 // writes it; after Finish, concurrent consumers replay independent result copies.
 type Facts struct {
-	// events preserves match and terminal observations in their original order.
-	events []observation
-	// limit bounds admitted matches before collection records a terminal limit.
-	limit int
-	// count counts admitted match observations rather than terminal events.
-	count int
-	// done prevents further writes after the first terminal observation.
-	done bool
+	matches []Match
+	err     error
+	limit   int
+	limited bool
+	done    bool
 }
 
 // NewFacts creates an observation stream with a nonnegative match ceiling. A
@@ -41,7 +23,7 @@ func (f *Facts) Admit() bool {
 		return false
 	}
 
-	if f.count >= f.limit {
+	if len(f.matches) >= f.limit {
 		f.Finish(nil, true)
 		return false
 	}
@@ -53,8 +35,7 @@ func (f *Facts) Admit() bool {
 // open.
 func (f *Facts) Add(match Match) {
 	if f.Admit() {
-		f.events = append(f.events, observation{kind: observationMatch, match: match})
-		f.count++
+		f.matches = append(f.matches, match)
 	}
 }
 
@@ -65,17 +46,7 @@ func (f *Facts) Finish(err error, limited bool) {
 		return
 	}
 
-	kind := observationComplete
-	if limited {
-		kind = observationLimited
-	}
-
-	if err != nil {
-		kind = observationError
-	}
-
-	f.events = append(f.events, observation{kind: kind, err: err})
-	f.done = true
+	f.err, f.limited, f.done = err, limited, true
 }
 
 // Done reports whether collection has reached a terminal observation. A nil
@@ -88,7 +59,7 @@ func (f *Facts) MatchCount() int {
 		return 0
 	}
 
-	return f.count
+	return len(f.matches)
 }
 
 // Result checks completion before the consumer budget, so an exact complete
@@ -99,29 +70,24 @@ func (f *Facts) Result(limit int) (Result, error) {
 		return out, nil
 	}
 
-	for _, event := range f.events {
-		if event.kind == observationComplete {
-			return out, nil
-		}
-
-		if len(out.Matches) >= limit {
-			out.Truncated = true
-			return out, nil
-		}
-
-		switch event.kind {
-		case observationLimited:
-			out.Truncated = true
-			return out, nil
-		case observationError:
-			return out, event.err
-		default:
-			match := event.match
+	n := min(len(f.matches), max(0, limit))
+	if n != 0 {
+		out.Matches = make([]Match, n)
+		for i, match := range f.matches[:n] {
 			match.Trace = slices.Clone(match.Trace)
 			match.Related = slices.Clone(match.Related)
 			match.ContextSignals = slices.Clone(match.ContextSignals)
-			out.Matches = append(out.Matches, match)
+			out.Matches[i] = match
 		}
+	}
+
+	switch {
+	case n < len(f.matches):
+		out.Truncated = true
+	case f.err != nil && n < limit:
+		return out, f.err
+	case f.err != nil || f.limited:
+		out.Truncated = true
 	}
 
 	return out, nil
