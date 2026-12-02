@@ -114,7 +114,7 @@ func (t *tree) readIf(name string, required bool, keep func([]byte) bool) []byte
 	}
 
 	limit := min(int64(jsonconfig.MaxBytes), t.b.options.MaxBytes-t.b.bytes)
-	if info.Size() > limit || limit <= 0 {
+	if info.Size() > limit {
 		t.b.issue(codeByteLimit, absolute)
 		return nil
 	}

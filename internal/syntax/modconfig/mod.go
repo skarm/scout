@@ -17,6 +17,7 @@ const (
 	codeDuplicateRequirement = "duplicate_requirement"
 	codeInvalidCoordinate    = "invalid_coordinate"
 	codeInvalidEncoding      = "invalid_encoding"
+	codeInvalidModulePath    = "invalid_module_path"
 	codeMissingModule        = "missing_module"
 	codeNilContext           = "nil_context"
 	codeNodeLimit            = "node_limit"
@@ -66,6 +67,11 @@ func (e *Error) Error() string { return "go.mod: " + e.Code }
 func validateModule(ctx context.Context, f *modfile.File) error {
 	if f.Module == nil {
 		return &Error{Code: codeMissingModule}
+	}
+
+	// Local main modules use Go's import path rules. They need no domain.
+	if module.CheckImportPath(f.Module.Mod.Path) != nil {
+		return &Error{Code: codeInvalidModulePath}
 	}
 
 	if len(f.Require)+len(f.Replace)+len(f.Exclude)+len(f.Retract) > maxDirectives {

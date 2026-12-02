@@ -517,6 +517,26 @@ func TestMalformedAndBoundedDiscoveryRemainIncomplete(t *testing.T) {
 	}
 }
 
+func TestDiscoveryRetainsEmptyFileAtExactByteBudget(t *testing.T) {
+	home := canonicalTemp(t)
+	const settings = "{}"
+	const command = ".claude/commands/empty.md"
+	write(t, home, ".claude/settings.json", settings)
+	write(t, home, command, "")
+
+	o := options(home)
+	o.Agent = "claude-code"
+	o.MaxBytes = int64(len(settings))
+
+	snapshot, err := discovery.Discover(t.Context(), o)
+	path := filepath.Join(home, filepath.FromSlash(command))
+	hash := sha256.Sum256(nil)
+	source := discovery.Source{Path: path, SHA256: hex.EncodeToString(hash[:])}
+	if err != nil || !snapshot.Complete || !slices.Contains(snapshot.Targets, filepath.Dir(path)) || !slices.Contains(snapshot.Sources, source) {
+		t.Fatalf("expected complete discovery including the empty command: %+v, %v", snapshot, err)
+	}
+}
+
 func TestCancellationAndInvalidOptions(t *testing.T) {
 	o := options(canonicalTemp(t))
 	ctx, cancel := context.WithCancel(context.Background())

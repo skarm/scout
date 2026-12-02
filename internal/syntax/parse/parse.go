@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	goModAdapterVersion = "1"
+	goModAdapterVersion = "2"
 
 	// MaxUnitBytes bounds the maximum accepted byte ceiling declared by one parser
 	// backend.

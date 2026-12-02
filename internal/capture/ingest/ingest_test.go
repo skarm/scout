@@ -183,6 +183,45 @@ func TestDirectoryLimits(t *testing.T) {
 	}
 }
 
+func TestCaptureRetainsEmptyFileAtExactByteBudget(t *testing.T) {
+	const payload = "hello"
+
+	limits := report.DefaultCaptureLimits()
+	limits.MaxFileBytes = int64(len(payload))
+	limits.MaxTotalBytes = int64(len(payload))
+
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "z.empty"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tree := makeZIPWithMethod(t, zip.Store, member{name: "a.txt", content: payload}, member{name: "z.empty"})
+	for _, tc := range []struct {
+		name string
+		read func(context.Context) (artifact.Snapshot, error)
+	}{
+		{name: "directory", read: func(ctx context.Context) (artifact.Snapshot, error) {
+			return ingest.Read(ctx, root, limits)
+		}},
+		{name: "git-tree", read: func(ctx context.Context) (artifact.Snapshot, error) {
+			return ingest.ReadGitTree(ctx, tree, limits)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot, err := tc.read(t.Context())
+			files := snapshot.Files()
+			if err != nil || !snapshot.Complete() || len(files) != 2 || files[0].Content() != payload ||
+				files[1].Metadata().Path != "z.empty" || files[1].Content() != "" ||
+				files[1].Metadata().SHA256 != artifact.Hash(nil) {
+				t.Fatalf("expected complete capture including the empty file: %+v, %v", snapshot.Metadata(), err)
+			}
+		})
+	}
+}
+
 func FuzzZIPNoPanic(f *testing.F) {
 	f.Add([]byte("PK"))
 	f.Add(makeZIP(f, member{name: "SKILL.md", content: "hello"}))

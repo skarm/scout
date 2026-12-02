@@ -236,7 +236,7 @@ func (b *builder) fileBudget(size int64) (int64, string, string) {
 		return budget, "file_size_limit", "File exceeds the per-file budget; no prefix was scanned."
 	}
 
-	if budget <= 0 || size > budget {
+	if size > budget {
 		return budget, "total_size_limit", "Aggregate byte budget exhausted; file was not captured."
 	}
 

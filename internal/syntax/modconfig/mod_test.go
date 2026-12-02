@@ -36,6 +36,13 @@ func TestParseModuleAndRequirement(t *testing.T) {
 	}
 }
 
+func TestParseLocalModuleWithoutDomain(t *testing.T) {
+	f, err := modconfig.Parse(t.Context(), "module fixture\n")
+	if err != nil || f == nil || f.Module == nil || f.Module.Mod.Path != "fixture" {
+		t.Fatalf("local main module was rejected: %v, %v", f, err)
+	}
+}
+
 func TestParseRejectsInvalidModuleFiles(t *testing.T) {
 	for _, tc := range []struct{ name, text, code string }{
 		{
@@ -49,6 +56,8 @@ func TestParseRejectsInvalidModuleFiles(t *testing.T) {
 			code: "duplicate_replacement",
 		},
 		{name: "missing-module", text: "go 1.23\n", code: "missing_module"},
+		{name: "empty-module-path", text: "module \"\"\n", code: "invalid_module_path"},
+		{name: "malformed-module-path", text: "module \"example.com/bad path\"\n", code: "invalid_module_path"},
 		{name: "unknown", text: "module example.com/skill\nSENTINEL unknown\n", code: "syntax_error"},
 		{name: "null", text: "module example.com/skill\x00", code: "invalid_encoding"},
 		{name: "limit", text: strings.Repeat("x", modconfig.MaxBytes+1), code: "byte_limit"},
