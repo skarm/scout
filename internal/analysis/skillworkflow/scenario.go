@@ -159,6 +159,7 @@ func parseScenario(c candidate, result *report.SkillWorkflow) (scenario, report.
 
 	text := c.unit.View.Text()
 	model := steps.launch
+
 	result.Language = model.language
 	if steps.piped {
 		return scenario{launch: model, producer: steps.producer}, ""
@@ -188,6 +189,7 @@ func prepareSteps(ctx context.Context, unit document.Unit, helperCode func(strin
 	}
 
 	text := unit.View.Text()
+
 	statements := tree.Tree.Statements
 	for i, stmt := range statements {
 		if ctx.Err() != nil {
@@ -252,6 +254,7 @@ func stdoutRedirect(redirect *shellsyntax.Redirect) bool {
 
 func jqKey(ctx context.Context, text string) (string, bool) {
 	text = strings.TrimSpace(text)
+
 	token, ok := strings.CutPrefix(text, "has(")
 	if !ok {
 		return "", false

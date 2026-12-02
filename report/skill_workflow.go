@@ -347,6 +347,7 @@ func writeSkillWorkflows(out *strings.Builder, section *SkillWorkflows, markdown
 		if example.ConsumerTool != "" {
 			_, _ = fmt.Fprintf(out, ", consumer tool %s", example.ConsumerTool)
 		}
+
 		if example.Reason != "" {
 			_, _ = fmt.Fprintf(out, " (%s)", example.Reason)
 		}

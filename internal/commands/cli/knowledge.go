@@ -52,6 +52,7 @@ func knowledgeCommand(args []string, stdout, stderr io.Writer) int {
 
 		return 0
 	}
+
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 

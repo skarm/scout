@@ -595,7 +595,8 @@ func TestAttestationCLIUsesExplicitKeyAndExactArtifactBytes(t *testing.T) {
 	writeOperatorFixture(t, keyPath, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 	writeOperatorFixture(t, envelopePath, envelope)
 	writeOperatorFixture(t, artifactPath, artifact)
-	args := []string{"attestation", "verify", "--public-key", keyPath, "--envelope", envelopePath, "--artifact", artifactPath, "--subject", "bundle.bin"}
+	args := make([]string, 0, 12)
+	args = append(args, "attestation", "verify", "--public-key", keyPath, "--envelope", envelopePath, "--artifact", artifactPath, "--subject", "bundle.bin")
 	var out, diagnostics bytes.Buffer
 	if code := cli.Run(t.Context(), args, &out, &diagnostics); code != 0 || diagnostics.Len() != 0 {
 		t.Fatalf("valid attestation failed: code=%d diagnostics=%s", code, &diagnostics)
