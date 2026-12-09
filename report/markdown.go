@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// MarkdownCodeSpan formats literal report text as a Markdown code span.
+func MarkdownCodeSpan(s string) string { return mdCode(s) }
+
 // mdCode prevents file names, source-owned identifiers and control characters
 // from becoming Markdown links, HTML or terminal control sequences. Reports do
 // not contain source excerpts or arbitrary model-generated prose.

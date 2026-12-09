@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/skarm/scout/report"
 )
 
 type location struct {
@@ -230,7 +232,7 @@ func appendSummary(path string, warnings []warning) error {
 	}
 
 	var out strings.Builder
-	fmt.Fprintf(&out, "## PR quality review\n\n%d advisory warning(s).\n\n", len(warnings))
+	_, _ = fmt.Fprintf(&out, "## PR quality review\n\n%d advisory warning(s).\n\n", len(warnings))
 
 	for _, item := range warnings {
 		revision := "head"
@@ -239,7 +241,7 @@ func appendSummary(path string, warnings []warning) error {
 		}
 
 		at := warningPath(item) + " (" + revision + ")"
-		fmt.Fprintf(&out, "- **%s** at <code>%s</code>. %s\n", html.EscapeString(item.category), html.EscapeString(at), html.EscapeString(item.detail))
+		_, _ = fmt.Fprintf(&out, "- **%s** at %s. %s\n", html.EscapeString(item.category), report.MarkdownCodeSpan(at), report.MarkdownCodeSpan(item.detail))
 	}
 
 	_, err = io.WriteString(f, out.String())

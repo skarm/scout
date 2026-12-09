@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"mime"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -34,11 +36,14 @@ const (
 	gitRequestBytes      = 64 << 10
 	gitBridgeHeaderBytes = 16 << 10
 	gitCapturedRef       = "refs/scout/captured"
+	gitMinAllocation     = 16 << 20
+	gitProcessMemory     = 512 << 20
 )
 
 const (
 	codeGitWorkspaceFailed = "git_workspace_failed"
 	codeGitHeadUnavailable = "git_head_unavailable"
+	codeGitResourceLimits  = "git_resource_limits_unavailable"
 )
 
 func fetchGitTree(ctx context.Context, target Target, o Options) ([]byte, string, error) {
@@ -56,7 +61,7 @@ func fetchGitTree(ctx context.Context, target Target, o Options) ([]byte, string
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	repo := gitWorkspace{git: git, dir: dir}
+	repo := gitWorkspace{git: git, dir: dir, maxBytes: o.MaxBytes}
 	if err := repo.command(ctx, "init", "--bare", "--quiet", "--template=", "--object-format=sha1").Run(); err != nil {
 		return nil, target.Revision, gitFailure(ctx, codeGitWorkspaceFailed)
 	}
@@ -78,7 +83,10 @@ func fetchGitTree(ctx context.Context, target Target, o Options) ([]byte, string
 	return data, revision, err
 }
 
-type gitWorkspace struct{ git, dir string }
+type gitWorkspace struct {
+	git, dir string
+	maxBytes int64
+}
 
 func (r gitWorkspace) capturedRevision(ctx context.Context) (string, error) {
 	output := &gitBuffer{limit: gitCommitHexBytes + 1}
@@ -100,12 +108,20 @@ func (r gitWorkspace) capturedRevision(ctx context.Context) (string, error) {
 func (r gitWorkspace) command(ctx context.Context, args ...string) *exec.Cmd {
 	// The executable comes from the operator's PATH. Commands and arguments
 	// use a private workspace, a random loopback URL and validated object IDs.
-	command := exec.CommandContext(ctx, r.git, args...) //nolint:gosec // No shell or source-controlled executable or options.
+	commandArgs := make([]string, 0, 6+len(args))
+	commandArgs = append(commandArgs, "-c", "pack.threads=1", "-c", "core.deltaBaseCacheLimit=16m", "-c", "pack.writeReverseIndex=false")
+	commandArgs = append(commandArgs, args...)
+	command := exec.CommandContext(ctx, r.git, commandArgs...) //nolint:gosec // No shell or source-controlled executable or options.
 	command.Dir = r.dir
+	// This is a per-allocation limit in Git, including while resolving deltas.
+	// Some of Git's bookkeeping needs headroom even for tiny capture budgets.
+	allocation := max(gitMinAllocation, r.maxBytes+1)
 	command.Env = []string{
 		"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "LANG=C", "LC_ALL=C",
+		"TMPDIR=" + r.dir, "TEMP=" + r.dir, "TMP=" + r.dir,
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_TERMINAL_PROMPT=0",
 		"GIT_ALLOW_PROTOCOL=http", "GIT_NO_REPLACE_OBJECTS=1",
+		"GIT_ALLOC_LIMIT=" + strconv.FormatInt(allocation, 10),
 	}
 
 	return command
@@ -159,7 +175,7 @@ func (r gitWorkspace) download(ctx context.Context, target Target, o Options) er
 	command := r.command(ctx, "-c", "http.followRedirects=false", "-c", "credential.helper=", "-c", "fetch.unpackLimit=1",
 		"-c", "fetch.fsckObjects=true", "-c", "core.hooksPath="+os.DevNull, "-c", "fetch.writeCommitGraph=false",
 		"fetch", "--quiet", "--no-auto-maintenance", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--depth=1", "--", local, refspec)
-	if err := command.Run(); err != nil {
+	if err := runGitFetch(command, o); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -169,6 +185,10 @@ func (r gitWorkspace) download(ctx context.Context, target Target, o Options) er
 
 		if proxy.failure != nil {
 			return proxy.failure
+		}
+
+		if e, ok := errors.AsType[*Error](err); ok {
+			return e
 		}
 
 		return fail(codeGITFetchFailed)

@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 func TestPRQualityReviewFindsWeakenedChecks(t *testing.T) {
@@ -420,6 +423,32 @@ func TestGitHubWarningsEscapeUntrustedValues(t *testing.T) {
 	want := "::warning file=comma%2Cpath%3Ahere,title=title,line=5::text%0A::error::hidden%25%0D\n"
 	if out.String() != want {
 		t.Fatalf("annotation did not escape workflow command syntax: %q", out.String())
+	}
+}
+
+func TestSummaryRendersLintDirectiveAsLiteralText(t *testing.T) {
+	const directive = "`**example**[reference](https://example.invalid)"
+	before, after := newInventory(), newInventory()
+	after.readGoSuppressions("sample.go", []byte("package sample\n//lint:ignore "+directive+" fixture\nvar sample = 1\n"))
+	warnings := addedSuppressions(before, after)
+	if len(warnings) != 1 {
+		t.Fatalf("expected one lint warning, got %v", warnings)
+	}
+
+	path := filepath.Join(t.TempDir(), "summary.md")
+	if err := appendSummary(path, warnings); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rendered bytes.Buffer
+	if err := goldmark.New(goldmark.WithExtensions(extension.GFM)).Convert(summary, &rendered); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rendered.String(), directive) || strings.Contains(rendered.String(), "<a ") {
+		t.Fatalf("expected literal warning detail, got %s", rendered.String())
 	}
 }
 
