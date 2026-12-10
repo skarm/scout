@@ -61,11 +61,14 @@ func Shebang(text string) (Hint, bool) {
 }
 
 func shebangLanguage(exe string) string {
-	if strings.HasPrefix(exe, "python2.") || strings.HasPrefix(exe, "python3.") {
+	if strings.HasPrefix(exe, "python2.") || strings.HasPrefix(exe, "python3.") ||
+		strings.HasPrefix(exe, "pypy2.") || strings.HasPrefix(exe, "pypy3.") {
 		return Python
 	}
 
 	switch exe {
+	case "pypy", "pypy2", "pypy3":
+		return Python
 	case ExecutableSh, ExecutableBash, ExecutableDash, ExecutableZsh, ExecutableKsh:
 		return Shell
 	case "Rscript":

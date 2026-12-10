@@ -51,6 +51,11 @@ func extractZIP(o *operation) error {
 	if err != nil {
 		return err
 	}
+
+	if zr.ZIP64 {
+		o.b.result.Report.Steps[o.step].ExtractorID = report.ExtractorZIP64
+	}
+
 	// Central-directory order is retained in provenance. Even empty directories
 	// consume the scan-wide entry budget; metadata objects consume object budgets.
 	for _, entry := range zr.File {
@@ -63,7 +68,7 @@ func extractZIP(o *operation) error {
 		}
 	}
 
-	return extractZIPMetadata(o, zr)
+	return extractZIPMetadata(o, zr.Reader)
 }
 
 func extractZIPMember(o *operation, entry *zip.File) error {

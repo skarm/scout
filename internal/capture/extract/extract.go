@@ -247,7 +247,7 @@ func archiveContainersUnverified(extractorID, status string) bool {
 		return true
 	}
 
-	return status != report.OutcomeCompleted && (extractorID == report.ExtractorZIP32 || extractorID == report.ExtractorTar || extractorID == "gzip")
+	return status != report.OutcomeCompleted && (report.ArchiveMemberExtractor(extractorID) || extractorID == "gzip")
 }
 
 // A plain synthetic JSON token cannot be a named package member. It can

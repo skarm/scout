@@ -60,6 +60,12 @@ func Inspect(name, data string, executable bool) Description {
 	}
 
 	magicFormat, magicCategory := magic(data)
+
+	zipapp := PythonZipappOffset(data) != 0
+	if zipapp {
+		magicFormat, magicCategory = "zip", "archive"
+	}
+
 	if magicFormat != "" {
 		d.Conflict = conflictingFormat(namedFormat, namedCategory, magicFormat, magicCategory)
 
@@ -68,13 +74,17 @@ func Inspect(name, data string, executable bool) Description {
 
 	applyLanguages(&d)
 
-	d.Executable = namedCategory == "executable" || magicCategory == "executable" || (executable && d.Encoding != "utf-8")
+	d.Executable = zipapp || namedCategory == "executable" || magicCategory == "executable" || (executable && d.Encoding != "utf-8")
 
 	applyLanguageFormat(&d)
 
 	// A misleading .txt or SKILL.md name cannot exempt a recognized binary.
-	if magicFormat != "" && len(d.Languages) > 0 {
-		d.Conflict = true
+	if magicFormat != "" {
+		for _, hint := range d.Languages {
+			if !zipapp || hint.Language != language.Python {
+				d.Conflict = true
+			}
+		}
 	}
 
 	if executable || strings.HasPrefix(strings.TrimPrefix(data, "\ufeff"), "#!") {
@@ -107,6 +117,8 @@ func equivalent(named, detected string) bool {
 
 func named(ext string) (string, string) {
 	switch ext {
+	case ".pyz", ".pyzw":
+		return "zip", "archive"
 	case ".zip", ".gz", ".tgz", ".tar", ".bz2", ".xz", ".7z", ".rar", ".zst", ".jar", ".whl", ".nupkg":
 		return strings.TrimPrefix(ext, "."), "archive"
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".heic", ".avif":
@@ -126,6 +138,33 @@ func named(ext string) (string, string) {
 	}
 
 	return "", ""
+}
+
+// PythonZipappOffset locates the first ZIP header immediately after a bounded
+// Python shebang. The hint does not validate the archive or its entry point.
+func PythonZipappOffset[T ~string | ~[]byte](data T) int {
+	const (
+		maxShebangLine = 512
+		header         = "PK\x03\x04"
+	)
+
+	if len(data) < 2 || data[0] != '#' || data[1] != '!' {
+		return 0
+	}
+
+	probe := string(data[:min(len(data), maxShebangLine+1+len(header))])
+
+	line, rest, ok := strings.Cut(probe, "\n")
+	if !ok || len(line) > maxShebangLine || !strings.HasPrefix(rest, header) || strings.ContainsRune(line, 0) {
+		return 0
+	}
+
+	hint, ok := language.Shebang(line)
+	if !ok || hint.Language != language.Python {
+		return 0
+	}
+
+	return len(line) + 1
 }
 
 func magic(s string) (string, string) {

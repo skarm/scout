@@ -32,11 +32,18 @@ type ExtractionLimits struct {
 const (
 	// DerivedRoleArchiveMember identifies an entry extracted from a container.
 	DerivedRoleArchiveMember = "archive_member"
-	// ExtractorZIP32 identifies the ZIP container extractor.
+	// ExtractorZIP32 identifies extraction from a ZIP32 envelope.
 	ExtractorZIP32 = "zip32"
+	// ExtractorZIP64 identifies extraction from an envelope using ZIP64 fields.
+	ExtractorZIP64 = "zip64"
 	// ExtractorTar identifies the tar container extractor.
 	ExtractorTar = "tar"
 )
+
+// ArchiveMemberExtractor reports whether emitted members have a container namespace.
+func ArchiveMemberExtractor(id string) bool {
+	return id == ExtractorZIP32 || id == ExtractorZIP64 || id == ExtractorTar
+}
 
 // DerivedObject describes an in-memory child extracted from a captured object.
 // Finding offsets refer to File, not the encoded parent. ParentRange encloses

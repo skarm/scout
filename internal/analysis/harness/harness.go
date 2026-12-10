@@ -949,5 +949,5 @@ func (n *namespace) selectNames(name string) []string {
 }
 
 func archiveNamespaceMember(role, extractor string) bool {
-	return role == report.DerivedRoleArchiveMember && slices.Contains([]string{report.ExtractorZIP32, report.ExtractorTar}, extractor)
+	return role == report.DerivedRoleArchiveMember && report.ArchiveMemberExtractor(extractor)
 }

@@ -224,7 +224,7 @@ func (p *planner) toolAddresses() map[string]toolAddress {
 	}
 
 	for _, o := range p.extraction.Objects {
-		if o.Role == report.DerivedRoleArchiveMember && (o.ExtractorID == report.ExtractorZIP32 || o.ExtractorID == report.ExtractorTar) {
+		if o.Role == report.DerivedRoleArchiveMember && report.ArchiveMemberExtractor(o.ExtractorID) {
 			addresses[o.File.Path] = toolAddress{namespace: artifact.ArchiveNamespace(o.ParentPath), name: o.MemberName}
 		}
 	}

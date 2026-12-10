@@ -38,7 +38,8 @@ without installing additional scanners:
   UTF-8 byte order mark.
 - **Hidden content:** HTML instructions, selected Unicode controls and confusables,
   NUL bytes and content that conflicts with filename hints. Supported attachments
-  are unpacked or decoded within limits and inspected too.
+  are unpacked or decoded within limits and inspected too. Supported ZIPs include
+  single-disk ZIP64 archives and Python zipapps with a recognized interpreter line.
 - **Tools:** identifier collisions, suspicious descriptions and parameters, and
   combinations of sensitive-data access and outbound network capabilities.
 - **Adapted SkillSpector rules:** supplemental pattern and structural checks for

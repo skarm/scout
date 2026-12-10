@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"math"
 
 	"github.com/skarm/scout/internal/capture/archiveutil"
 	"github.com/skarm/scout/internal/capture/artifact"
@@ -40,9 +41,13 @@ func ReadGitTree(ctx context.Context, data []byte, limits report.CaptureLimits) 
 }
 
 func (b *builder) captureGitFile(ctx context.Context, file *zip.File, treeBytes int) error {
-	// OpenZIP has already checked the ZIP32 envelope.
-	size := int64(file.UncompressedSize)
-	if file.Method != zip.Store || !file.Mode().IsRegular() || size > int64(treeBytes) {
+	// OpenZIP has already checked the envelope and its compressed member bounds.
+	if file.Method != zip.Store || !file.Mode().IsRegular() || file.UncompressedSize64 > math.MaxInt64 {
+		return errors.New("invalid Git tree file")
+	}
+
+	size := int64(file.UncompressedSize64)
+	if size > int64(treeBytes) {
 		return errors.New("invalid Git tree file")
 	}
 

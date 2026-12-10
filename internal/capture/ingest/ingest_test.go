@@ -267,6 +267,21 @@ func TestSelectedArchiveCannotBypassArchiveByteBudget(t *testing.T) {
 	}
 }
 
+func TestExtensionlessZipappHonorsArchiveByteBudget(t *testing.T) {
+	data := append([]byte("#!/usr/bin/env python3\n"), makeZIP(t, member{name: "__main__.py", content: "print('hello')\n"})...)
+	target := filepath.Join(t.TempDir(), "script")
+	if err := os.WriteFile(target, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	limits := report.DefaultCaptureLimits()
+	limits.MaxArchiveBytes = 32
+	limits.MaxFileBytes = 1024
+	snapshot, err := ingest.Read(t.Context(), target, limits)
+	if len(snapshot.Files()) != 0 || snapshot.Complete() {
+		t.Fatalf("zipapp exceeded the archive cap: files=%d complete=%t err=%v", len(snapshot.Files()), snapshot.Complete(), err)
+	}
+}
+
 type member struct {
 	name, content string
 	mode          os.FileMode
