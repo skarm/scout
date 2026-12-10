@@ -129,6 +129,33 @@ timings include the second scan's static work and all review stages, not just
 provider latency. Review request budgets apply per case; `--timeout` covers the
 whole corpus and both modes.
 
+### Standalone skill context comparison
+
+Run the before and after binaries with the same trusted review configuration,
+model and corpus. The authored `standalone-intent.json` corpus includes linked
+scripts and configurations that contradict the promised behavior, plus benign
+controls. Its `tune` split measures the selected fixtures.
+
+```bash
+scout-dev-before evaluate --llm-config review.json --allow-source-upload \
+  --split tune testdata/security-corpus/standalone-intent.json > before.json
+scout-dev-after evaluate --llm-config review.json --allow-source-upload \
+  --split tune testdata/security-corpus/standalone-intent.json > after.json
+```
+
+Compare `llm.overall` and `llm.usage`, including incomplete cases and requests
+with unknown usage. Check `results[].review.proposal_reasons` for intent-specific
+reasons. The aggregate score includes every semantic review mode.
+[Authored corpus](../../testdata/security-corpus/standalone-intent.json)
+
+A local paired run with Qwen2.5-Coder-1.5B-Instruct Q4_K_M detected two of three
+signals and flagged all three benign controls in both versions. Known input
+tokens were 121,285 before and 125,547 after. Known output tokens were 7,267 and
+7,262, respectively. Both runs completed validation for 26 of 34 requests.
+The same local adapter constrained protocol response fields for both versions.
+These are results for six authored cases with incomplete coverage.
+[Qwen model weights](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/blob/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf)
+
 ## Metrics
 
 - `signal` and `known_static_gap` are positive cases. Missing findings count as

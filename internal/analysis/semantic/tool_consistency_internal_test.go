@@ -76,7 +76,7 @@ func BenchmarkToolScopePlanningUnrelatedCode(b *testing.B) {
 			}
 			b.ResetTimer()
 			for range b.N {
-				p.planToolConsistency()
+				p.planToolConsistency(p.capturedAddresses())
 				if len(p.works) != 0 || len(p.gaps) != 0 {
 					b.Fatal("benchmark unexpectedly admitted review work")
 				}

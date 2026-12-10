@@ -56,7 +56,7 @@ func RunWithin(ctx context.Context, files []artifact.File, docs []document.File,
 
 	r := report.SemanticReport{
 		Enabled:              o.Enabled,
-		Scope:                "bounded text discovery; declared-plugin/standalone-document intent context; static-finding assessment and second-stage semantic-proposal assessment (not runtime verification)",
+		Scope:                "bounded text discovery; declared-plugin intent and standalone skill intent with captured local references; static-finding assessment and second-stage semantic-proposal assessment (not runtime verification)",
 		ProtocolVersion:      review.ProtocolVersion,
 		PromptVersion:        review.PromptVersion,
 		InstructionPack:      pack,

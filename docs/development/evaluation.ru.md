@@ -133,6 +133,35 @@ bin/scout-dev evaluate --llm-config operator-review.json --allow-source-upload \
 стадии review, а не только задержку провайдера. Лимиты review действуют на пример;
 `--timeout` ограничивает весь корпус и оба режима.
 
+### Сравнение контекста самостоятельного навыка
+
+Запустите сборки до и после изменения с одинаковыми доверенной конфигурацией
+проверки, моделью и корпусом. Авторский корпус `standalone-intent.json` включает
+связанные скрипты и конфигурации, которые противоречат обещанному поведению,
+а также обычные контрольные примеры. Выборка `tune` измеряет эти примеры.
+
+```bash
+scout-dev-before evaluate --llm-config review.json --allow-source-upload \
+  --split tune testdata/security-corpus/standalone-intent.json > before.json
+scout-dev-after evaluate --llm-config review.json --allow-source-upload \
+  --split tune testdata/security-corpus/standalone-intent.json > after.json
+```
+
+Сравните `llm.overall` и `llm.usage` с учётом неполных случаев и запросов без
+известного расхода. Коды расхождения с заявленным назначением доступны в
+`results[].review.proposal_reasons`. Общая оценка включает все режимы
+семантической проверки.
+[Авторский корпус](../../testdata/security-corpus/standalone-intent.json)
+
+В парном локальном замере с Qwen2.5-Coder-1.5B-Instruct Q4_K_M обе версии
+обнаружили два сигнала из трёх и выдали ложные срабатывания на всех трёх
+контрольных примерах. Учтённый расход изменился с 121 285 до 125 547 входных
+токенов и с 7 267 до 7 262 выходных. В каждом прогоне валидацию завершили
+26 из 34 запросов. Один локальный адаптер ограничивал поля протокола ответа
+для обеих версий. Результаты относятся к шести авторским примерам с неполным
+покрытием.
+[Веса модели Qwen](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/blob/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf)
+
 ## Метрики
 
 - `signal` и `known_static_gap` — положительные случаи. Отсутствие находки считается

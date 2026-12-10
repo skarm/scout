@@ -539,13 +539,8 @@ func (f *filePreparation) publishUnit(ctx context.Context, unit Unit) {
 
 func (f *filePreparation) markdown(ctx context.Context) {
 	text := f.file.Content()
-	at := 0
-	// UTF-8 BOM is retained in raw source and mapping.
-	if strings.HasPrefix(text, "\ufeff") {
-		at = len("\ufeff")
-	}
 
-	at, proceed := f.markdownFrontmatter(ctx, text, at)
+	at, proceed := f.markdownFrontmatter(ctx, text, markdownStart(text))
 	if !proceed {
 		if f.physicalSkill() {
 			f.workflow = &workflowAnnotations{partial: true}
@@ -555,6 +550,38 @@ func (f *filePreparation) markdown(ctx context.Context) {
 	}
 
 	f.markdownBody(ctx, text, at)
+}
+
+func markdownStart(text string) int {
+	if strings.HasPrefix(text, "\ufeff") {
+		return len("\ufeff")
+	}
+
+	return 0
+}
+
+func startsWithFrontmatter(text string, at int) bool {
+	if at >= len(text) {
+		return false
+	}
+
+	line := nextLine(text, at)
+
+	return text[line.start:line.end] == "---"
+}
+
+// MarkdownBodyStart returns the original byte offset after the BOM and optional
+// frontmatter. An unterminated envelope consumes the remainder of the source.
+// The boolean is false if cancellation stopped the envelope scan.
+func MarkdownBodyStart(ctx context.Context, text string) (int, bool) {
+	at := markdownStart(text)
+	if !startsWithFrontmatter(text, at) {
+		return at, true
+	}
+
+	envelope, complete := readFrontmatter(ctx, text, at)
+
+	return envelope.span.End, complete
 }
 
 func readFrontmatter(ctx context.Context, text string, at int) (frontmatterEnvelope, bool) {
@@ -585,12 +612,7 @@ func readFrontmatter(ctx context.Context, text string, at int) (frontmatterEnvel
 }
 
 func (f *filePreparation) markdownFrontmatter(ctx context.Context, text string, at int) (int, bool) {
-	if at >= len(text) {
-		return at, true
-	}
-
-	first := nextLine(text, at)
-	if text[first.start:first.end] != "---" {
+	if !startsWithFrontmatter(text, at) {
 		return at, true
 	}
 

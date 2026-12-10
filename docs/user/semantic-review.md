@@ -38,6 +38,19 @@ the host or inspected package. Redirects, retries and provider fallback are disa
 - `proposal_assessment`: recheck hypotheses against original evidence.
 - `quality`: optional quality/policy criteria, enabled by `--quality-review`.
 
+For standalone skills, `intent` compares `SKILL.md` with captured script and
+configuration excerpts in the same request. In the Markdown body, use inline
+links with bare relative destinations like `[helper](scripts/run.py)` or put a
+single path like `config.json` in backticks. Scout resolves those paths within
+the skill directory and its captured namespace. Nested skills and plugins have
+their own context. Command text, remote URLs, encoded paths and image descriptions
+are outside this reference grammar.
+
+The manifest gets first use of the request budget. Related files share the
+remaining context, in order of first reference. Missing files and omitted
+context appear as semantic coverage gaps. If the combined request exceeds the
+serialized input budget, Scout tries the manifest alone and records the gap.
+
 Both review passes share the request and input budgets. Defaults are up to
 64 requests per target, 2 MiB of serialized user-request bytes across the run,
 and 30 seconds per request. Requests also share the run's service budget:

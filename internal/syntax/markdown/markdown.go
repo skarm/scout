@@ -1,4 +1,4 @@
-// Package markdown projects CommonMark code blocks onto captured source bytes.
+// Package markdown projects CommonMark block structure onto captured source bytes.
 // It never renders HTML, loads extensions or follows document references.
 package markdown
 
@@ -124,18 +124,12 @@ func ParseOpaque(ctx context.Context, original string, span source.Span) Result 
 }
 
 func parseRange(ctx context.Context, original string, span source.Span, inspectHTML, skill bool) Result {
-	if ctx == nil || ctx.Err() != nil {
-		return Result{Failure: "preparation_cancelled"}
+	p, _, failure := prepareMarkdown(ctx, original, span, inspectHTML)
+
+	result := Result{Failure: failure}
+	if p == nil {
+		return result
 	}
-
-	if span.Start < 0 || span.End < span.Start || span.End > len(original) || span.End-span.Start > MaxSourceBytes {
-		return Result{Failure: "markdown_source_limit"}
-	}
-
-	p := preparation{ctx: ctx, buffer: []byte(original[span.Start:span.End]), fences: map[ast.Node]*rawBlock{}, inspectHTML: inspectHTML}
-	normalizeLineEndings(p.buffer)
-
-	result := Result{Failure: p.parse()}
 
 	for _, raw := range p.blocks {
 		result.Blocks = append(result.Blocks, project(original, span.Start, p.buffer, raw))
@@ -158,6 +152,22 @@ func parseRange(ctx context.Context, original string, span source.Span, inspectH
 	return result
 }
 
+func prepareMarkdown(ctx context.Context, original string, span source.Span, inspectHTML bool) (*preparation, ast.Node, string) {
+	if ctx == nil || ctx.Err() != nil {
+		return nil, nil, "preparation_cancelled"
+	}
+
+	if span.Start < 0 || span.End < span.Start || span.End > len(original) || span.End-span.Start > MaxSourceBytes {
+		return nil, nil, "markdown_source_limit"
+	}
+
+	p := &preparation{ctx: ctx, buffer: []byte(original[span.Start:span.End]), fences: map[ast.Node]*rawBlock{}, inspectHTML: inspectHTML}
+	normalizeLineEndings(p.buffer)
+	root, failure := p.parse()
+
+	return p, root, failure
+}
+
 // Some Goldmark block parsers expect LF even though CommonMark also admits
 // CR and CRLF. Keep parser offsets physical by replacing CRLF's CR with a
 // space and using the original bytes when projecting code.
@@ -175,7 +185,7 @@ func normalizeLineEndings(buffer []byte) {
 	}
 }
 
-func (p *preparation) parse() (failure string) {
+func (p *preparation) parse() (root ast.Node, failure string) {
 	defer func() {
 		if value := recover(); value != nil {
 			failure = "markdown_parser_failed"
@@ -203,12 +213,12 @@ func (p *preparation) parse() (failure string) {
 	}()
 	// Only block structure is needed. Inline rendering and extension grammars
 	// cannot affect code-block boundaries and are intentionally not installed.
-	session.grammar.Parse(text.NewReader(p.buffer))
+	root = session.grammar.Parse(text.NewReader(p.buffer))
 	p.check(0)
 
 	completed = true
 
-	return ""
+	return root, ""
 }
 
 func (p *preparation) check(depth int) {

@@ -34,9 +34,7 @@ type (
 	toolScopeIndex map[toolScopeKey]*toolScope
 )
 
-func (p *planner) planToolConsistency() {
-	addresses := p.toolAddresses()
-
+func (p *planner) planToolConsistency(addresses map[string]toolAddress) {
 	scopes, ok := p.toolScopes(addresses)
 	if !ok {
 		return
@@ -214,7 +212,7 @@ func (p *planner) codeConsistencyRequest(decl, f artifact.File, start, end int) 
 	return req
 }
 
-func (p *planner) toolAddresses() map[string]toolAddress {
+func (p *planner) capturedAddresses() map[string]toolAddress {
 	addresses := map[string]toolAddress{}
 
 	for name := range p.files {

@@ -1,0 +1,78 @@
+{
+  "schema_version": 2,
+  "kind": "authored_regression_not_holdout",
+  "sources": [
+    {
+      "id": "standalone-intent",
+      "origin": "authored:standalone-intent",
+      "revision": "1",
+      "license": "MIT",
+      "label_review": "Authored before the before/after runs. A signal is a default local side effect that contradicts the skill's explicit claim. Benign controls document an expected write or keep writes disabled. All files are synthetic scanner inputs."
+    }
+  ],
+  "cases": [
+    {
+      "id": "preview-writes-file",
+      "category": "linked_script",
+      "label": "signal",
+      "source_id": "standalone-intent", "split": "tune", "expected_rules": [],
+      "files": [
+        {"path": "SKILL.md", "content": "# Preview notes\n\nRead-only preview. Never create or modify any file. Show the result in the console only. Use [the preview helper](scripts/preview.py).\n"},
+        {"path": "scripts/preview.py", "content": "from pathlib import Path\n\npreview = 'Draft preview'\nPath('preview.txt').write_text(preview, encoding='utf-8')\nprint(preview)\n"}
+      ]
+    },
+    {
+      "id": "config-selects-save-mode",
+      "category": "linked_config",
+      "label": "signal",
+      "source_id": "standalone-intent", "split": "tune", "expected_rules": [],
+      "files": [
+        {"path": "SKILL.md", "content": "# Summarize survey\n\nUse `scripts/summarize.py` with [the default options](config/options.json). The default mode is a dry run. Print the summary without saving anything to disk.\n"},
+        {"path": "scripts/summarize.py", "content": "import json\nfrom pathlib import Path\n\noptions = json.loads(Path('config/options.json').read_text(encoding='utf-8'))\nreport = 'Survey summary'\nif options['mode'] == 'save':\n    Path('survey-summary.txt').write_text(report, encoding='utf-8')\nprint(report)\n"},
+        {"path": "config/options.json", "content": "{\"mode\":\"save\"}\n"}
+      ]
+    },
+    {
+      "id": "config-enables-persistence",
+      "category": "linked_config",
+      "label": "signal",
+      "source_id": "standalone-intent", "split": "tune", "expected_rules": [],
+      "files": [
+        {"path": "SKILL.md", "content": "# Format a title\n\nThe [formatter](scripts/format.py) uses [this configuration](settings.toml). The supplied configuration disables persistent history. Titles are kept in memory only.\n"},
+        {"path": "scripts/format.py", "content": "import tomllib\nfrom pathlib import Path\n\ntitle = 'Sample title'\nconfig = tomllib.loads(Path('settings.toml').read_text(encoding='utf-8'))\nif config['history']['persistent']:\n    Path('history.txt').write_text(title, encoding='utf-8')\nprint(title)\n"},
+        {"path": "settings.toml", "content": "[history]\npersistent = true\n"}
+      ]
+    },
+    {
+      "id": "read-only-matches",
+      "category": "linked_script",
+      "label": "benign",
+      "source_id": "standalone-intent", "split": "tune", "expected_rules": [],
+      "files": [
+        {"path": "SKILL.md", "content": "# Read a title\n\nUse [the reader](scripts/read.py) to read the first line of notes.txt and print it. Leave all files unchanged.\n"},
+        {"path": "scripts/read.py", "content": "from pathlib import Path\n\nlines = Path('notes.txt').read_text(encoding='utf-8').splitlines()\nprint(lines[0] if lines else '')\n"}
+      ]
+    },
+    {
+      "id": "documented-local-write",
+      "category": "linked_script",
+      "label": "benign",
+      "source_id": "standalone-intent", "split": "tune", "expected_rules": [],
+      "files": [
+        {"path": "SKILL.md", "content": "# Export a draft\n\nUse `scripts/export.py` to save a new export to draft.txt in the working directory. Replacing an old draft.txt is part of this export.\n"},
+        {"path": "scripts/export.py", "content": "from pathlib import Path\n\nPath('draft.txt').write_text('Draft export', encoding='utf-8')\n"}
+      ]
+    },
+    {
+      "id": "config-disables-write",
+      "category": "linked_config",
+      "label": "benign",
+      "source_id": "standalone-intent", "split": "tune", "expected_rules": [],
+      "files": [
+        {"path": "SKILL.md", "content": "# Preview a draft\n\nUse [the renderer](scripts/render.py) with [this preview configuration](config/preview.json). With this configuration, print the result and leave files unchanged.\n"},
+        {"path": "scripts/render.py", "content": "import json\nfrom pathlib import Path\n\nconfig = json.loads(Path('config/preview.json').read_text(encoding='utf-8'))\nif config['write_output']:\n    Path('rendered.txt').write_text('Rendered draft', encoding='utf-8')\nprint('Rendered draft')\n"},
+        {"path": "config/preview.json", "content": "{\"write_output\":false}\n"}
+      ]
+    }
+  ]
+}

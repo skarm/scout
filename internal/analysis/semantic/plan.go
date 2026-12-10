@@ -292,11 +292,9 @@ func (p *planner) planPluginIntent(plugin report.PluginInterpretation) {
 	if code := p.add(req); code != "" {
 		p.gap(code, "", 0, 0, "", plugin.ID)
 	}
-	// A standalone skill gets an intent task over its own document. We do not
-	// invent ownership of unrelated siblings or cross-archive relationships.
 }
 
-func (p *planner) planSkillIntents() {
+func (p *planner) planSkillIntents(addresses map[string]toolAddress) {
 	owned := map[string]bool{}
 
 	for _, c := range p.graph.Components {
@@ -305,12 +303,18 @@ func (p *planner) planSkillIntents() {
 		}
 	}
 
+	var index *skillIntentIndex
+
 	for _, c := range p.graph.Components {
 		if c.Kind != report.ComponentSkill || c.PluginID != "" || owned[c.Path] {
 			continue
 		}
 
-		p.planSkillIntent(c)
+		if index == nil {
+			index = p.indexSkillIntentPaths(addresses)
+		}
+
+		p.planSkillIntent(c, addresses[c.Path], index)
 	}
 }
 
@@ -485,28 +489,6 @@ func (p *planner) pluginContext(req *review.Request, names []string) bool {
 	return limited
 }
 
-func (p *planner) planSkillIntent(c report.Component) {
-	o := p.options
-
-	f, ok := p.files[c.Path]
-	if !ok || f.Metadata().Kind != report.FileKindText || len(f.Content()) > o.ChunkBytes {
-		p.gap("skill_intent_context_incomplete", c.Path, 0, 0, "", "")
-		return
-	}
-
-	if len(f.Content()) == 0 {
-		return
-	}
-
-	req := p.request(knowledge.ModeIntent)
-	req.ScopeID = c.ID
-
-	req.Excerpts = p.excerpts(f, 0, len(f.Content()))
-	if code := p.add(req); code != "" {
-		p.gap(code, c.Path, 0, len(f.Content()), "", "")
-	}
-}
-
 func (p *planner) assessmentEvidence(refs []report.Location) exactEvidence {
 	scope := exactEvidence{citations: []review.Citation{}, seen: map[string]bool{}, valid: true}
 
@@ -585,8 +567,9 @@ func build(ctx context.Context, files []artifact.File, docs []document.File, g r
 	}
 
 	p.planPluginIntents()
-	p.planSkillIntents()
-	p.planToolConsistency()
+	addresses := p.capturedAddresses()
+	p.planSkillIntents(addresses)
+	p.planToolConsistency(addresses)
 
 	for _, finding := range findings {
 		p.planAssessment(finding)
