@@ -11,6 +11,7 @@
 - [Готовые конфигурации](../examples/configs/README.ru.md).
 - [Пример использования Go API](../examples/go-api/README.ru.md).
 - [Полный справочник команд и флагов](reference/cli.ru.md).
+- [Совместимость Scout 1.x](reference/compatibility.ru.md).
 - [Встроенные проверки, дополнительные правила и профили](user/inspection-profiles.ru.md).
 - [Сравнение обновлений](user/update-review.ru.md).
 - [Обнаружение установленных компонентов агентов](user/discovery.ru.md).

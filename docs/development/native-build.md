@@ -107,7 +107,7 @@ The **Scout release** workflow builds three full native distributions:
 - `scout-vX.Y.Z-windows-amd64.zip`: Windows x64, tested on Windows Server 2025.
 
 Each archive contains only `scout` or `scout.exe` at its root.
-`SHA256SUMS` is published separately and covers the archives available in the release. macOS builds are unsigned
+`SHA256SUMS` is published separately and covers all three release archives. macOS builds are unsigned
 and are not notarized; Windows binaries are not Authenticode-signed.
 
 Commit and push the workflow and sources before creating a release tag:
@@ -117,9 +117,15 @@ git tag v1.2.3
 git push origin v1.2.3
 ```
 
-Tags with a numeric major, minor and patch version trigger publication. A tag such as `v1.2.3-rc.1` produces a prerelease. When the shared checks pass, the workflow publishes every platform archive that passed its own validation. At least one verified archive is required. A new release starts as a draft while its assets are uploaded.
+Tags with a numeric major, minor and patch version trigger the release workflow.
+A tag such as `v1.2.3-rc.1` produces a prerelease. Publication requires all three
+platform builds, the shared checks and successful tests of the unpacked archives.
+The archive tests check the embedded version, `doctor` and an offline scan.
+A new release starts as a draft while its assets are uploaded.
 
-Retrying failed jobs can add missing platform archives to the same release and update `SHA256SUMS`. The workflow preserves published archives and verifies any archive that is also present in the new build byte for byte. A mismatch requires a new tag.
+Retrying failed jobs can finish an interrupted draft. The workflow compares
+already published archives byte for byte with the new build. A mismatch
+requires a new tag.
 
 Use **Actions → Scout release → Run workflow** for a trial build with packaged
 archives. Choose `all` (the default), `linux-amd64`, `macos-arm64`, or
@@ -127,9 +133,8 @@ archives. Choose `all` (the default), `linux-amd64`, `macos-arm64`, or
 the same choice and runs the selected native jobs without the shared release
 checks or packaging. Manual runs never publish a GitHub Release.
 
-The workflow retains `release-assets` for 14 days. If a platform fails during
-an all-platform run and the shared checks pass, the run retains the
-remaining verified archives and their checksums in `release-assets-partial-<attempt>`.
+The workflow retains `release-assets` for 14 days. A failed platform job in an
+all-platform build blocks packaging. The native jobs retain diagnostic evidence.
 The publish job uses the built-in `GITHUB_TOKEN` with `contents: write`;
 no personal access token is required, subject to repository/organization policies.
 

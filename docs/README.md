@@ -11,6 +11,7 @@ Guides to using, extending and validating Scout.
 - [Ready-to-use configurations](../examples/configs/README.md).
 - [Go API example](../examples/go-api/README.md).
 - [Complete command and flag reference](reference/cli.md).
+- [Scout 1.x compatibility](reference/compatibility.md).
 - [Built-in checks, additional rules and profiles](user/inspection-profiles.md).
 - [Update comparison](user/update-review.md).
 - [Discover installed agent components](user/discovery.md).
