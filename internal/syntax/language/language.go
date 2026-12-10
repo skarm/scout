@@ -172,6 +172,16 @@ func Structured(id string) bool {
 	return id != Unknown && id != Text && id != Markdown
 }
 
+// JSONDependencyManifest reports whether a basename is a supported JSON dependency manifest.
+func JSONDependencyManifest(name string) bool {
+	switch strings.ToLower(name) {
+	case "package.json", "package-lock.json", "npm-shrinkwrap.json", "pipfile.lock":
+		return true
+	default:
+		return false
+	}
+}
+
 // Detect preserves conflicting candidates instead of trusting one declaration.
 // Content heuristics are intentionally narrow; this is not language recognition.
 func Detect(name, data string) []Hint {

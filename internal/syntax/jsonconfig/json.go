@@ -71,9 +71,19 @@ func Parse(ctx context.Context, text string) (*Node, error) {
 	return ParseWithNodeLimit(ctx, text, MaxNodes)
 }
 
+// ParseWithBOM accepts a single initial UTF-8 BOM without changing the JSON
+// grammar or the original byte offsets.
+func ParseWithBOM(ctx context.Context, text string) (*Node, error) {
+	return parseWithNodeLimit(ctx, text, MaxNodes, true)
+}
+
 // ParseWithNodeLimit retains the byte, depth and strict JSON policies while
 // allowing trusted callers to choose a bounded node inventory for their schema.
 func ParseWithNodeLimit(ctx context.Context, text string, maxNodes int) (*Node, error) {
+	return parseWithNodeLimit(ctx, text, maxNodes, false)
+}
+
+func parseWithNodeLimit(ctx context.Context, text string, maxNodes int, bom bool) (*Node, error) {
 	if ctx == nil {
 		return nil, &Error{Code: codeNilContext}
 	}
@@ -92,6 +102,10 @@ func ParseWithNodeLimit(ctx context.Context, text string, maxNodes int) (*Node, 
 
 	if !utf8.ValidString(text) {
 		return nil, &Error{Code: codeInvalidUnicode}
+	}
+
+	if bom {
+		text = maskJSONBOM(text)
 	}
 
 	r := reader{ctx: ctx, text: text, decoder: json.NewDecoder(strings.NewReader(text)), maxNodes: maxNodes}

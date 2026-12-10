@@ -460,6 +460,29 @@ func TestJSONStringsAndStructure(t *testing.T) {
 	}
 }
 
+func TestJSONManifestBOMRetainsDecodedEvidence(t *testing.T) {
+	const input = "\ufeff" + `["caf\u00e9"]`
+
+	for _, name := range []string{"package.json", "Pipfile.lock", report.ObjectPathPrefix + "fixture/%50ipfile.lock"} {
+		t.Run(name, func(t *testing.T) {
+			r := expand(t, name, input, report.DefaultExtractionLimits())
+			if len(r.Report.Steps) != 1 || r.Report.Steps[0].Status != report.OutcomeCompleted ||
+				len(r.Report.Objects) != 1 || !contains(r, "café") {
+				t.Fatalf("manifest string was not decoded: %+v", r.Report)
+			}
+			obj := r.Report.Objects[0]
+			want := report.ByteRange{Start: len("\ufeff["), End: len(input) - 1}
+			if obj.ParentRange == nil || *obj.ParentRange != want || obj.ParentSHA256 != artifact.Hash([]byte(input)) {
+				t.Fatalf("decoded evidence lost original coordinates: %+v", obj)
+			}
+		})
+	}
+
+	if r := expand(t, "config.json", input, report.DefaultExtractionLimits()); !issue(r, "extraction_invalid_or_unsupported") {
+		t.Fatal("accepted BOM outside the supported dependency manifests")
+	}
+}
+
 func TestBudgetCountsInvalidZIPEntries(t *testing.T) {
 	data := zipData(t, []string{"../invalid"}, []string{"payload"}, "", 0)
 	roots := []artifact.File{artifact.NewFile("a.zip", []byte(data), false), artifact.NewFile("b.zip", []byte(data), false)}

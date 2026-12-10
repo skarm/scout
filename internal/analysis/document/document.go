@@ -450,6 +450,8 @@ func (f *filePreparation) unitBackend(lang, origin string) (parse.Backend, bool)
 			backend = parse.WithJSONComments(backend, true)
 		case f.qwenJSONWithComments():
 			backend = parse.WithJSONCommentsAndBOM(backend)
+		case language.JSONDependencyManifest(name):
+			backend = parse.WithStrictJSONBOM(backend)
 		default:
 			if _, gemini := artifact.GeminiSettingsRoot(f.hostConfigName, f.budget.host); gemini {
 				backend = parse.WithJSONComments(backend, false)

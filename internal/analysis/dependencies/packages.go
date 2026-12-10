@@ -38,17 +38,8 @@ var (
 	exactPyVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$`)
 )
 
-var (
-	//nolint:gochecknoglobals // Read-only manifest filename sets shared by dependency captures.
-	packageJSONNames = map[string]bool{
-		"package.json":        true,
-		"package-lock.json":   true,
-		"npm-shrinkwrap.json": true,
-		"pipfile.lock":        true,
-	}
-	//nolint:gochecknoglobals // Read-only manifest filename sets shared by dependency captures.
-	pythonTOMLNames = map[string]bool{pyprojectName: true, uvLockName: true, poetryLockName: true, pipfileName: true}
-)
+//nolint:gochecknoglobals // Read-only manifest filename set shared by dependency captures.
+var pythonTOMLNames = map[string]bool{pyprojectName: true, uvLockName: true, poetryLockName: true, pipfileName: true}
 
 type dependencyAdder func(eco, pkg, version, kind string, node *jsonconfig.Node, indirect bool)
 
@@ -130,7 +121,7 @@ func collectPackages(ctx context.Context, doc document.File, out *report.Depende
 		collectPythonTOML(ctx, doc, out, name)
 	case name == "requirements.txt" || strings.HasPrefix(name, "requirements-") && strings.HasSuffix(name, ".txt"):
 		collectRequirements(ctx, doc, out)
-	case packageJSONNames[name]:
+	case language.JSONDependencyManifest(name):
 		collectJSONPackages(ctx, doc, out, name)
 	}
 }

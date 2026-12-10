@@ -14,6 +14,7 @@ import (
 
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/filetype"
+	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/report"
 )
 
@@ -154,8 +155,13 @@ func (b *builder) expand(parent queued) {
 	}
 	// Explicit data URIs are searched in every byte stream, not just text files.
 	// Whole-file Base64 is a bounded candidate, not an accusation of malice.
-	if candidates.json {
-		b.run(parent, jsonStringsExtractorID, extractJSON)
+	jsonStart := 0
+	if strings.HasPrefix(text, "\ufeff") && language.JSONDependencyManifest(parent.file.BaseName()) {
+		jsonStart = len("\ufeff")
+	}
+
+	if candidates.json || jsonStart != 0 {
+		b.run(parent, jsonStringsExtractorID, func(o *operation) error { return extractJSON(o, jsonStart) })
 
 		if omsCandidate(meta.Path, text) {
 			b.run(parent, "oms-certificate-claims", extractOMSCertificates)

@@ -20,11 +20,15 @@ func ParseWithComments(ctx context.Context, text string) (*Node, error) {
 // ParseWithCommentsAndBOM also accepts an initial UTF-8 BOM. Masking the
 // marker preserves original byte offsets.
 func ParseWithCommentsAndBOM(ctx context.Context, text string) (*Node, error) {
+	return ParseWithComments(ctx, maskJSONBOM(text))
+}
+
+func maskJSONBOM(text string) string {
 	if body, ok := strings.CutPrefix(text, "\ufeff"); ok {
-		text = "   " + body
+		return "   " + body
 	}
 
-	return ParseWithComments(ctx, text)
+	return text
 }
 
 func parseCommentedJSON(ctx context.Context, text string, trailingCommas bool) (*Node, error) {

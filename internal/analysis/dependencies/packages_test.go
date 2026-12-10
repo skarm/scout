@@ -63,6 +63,53 @@ func TestPackageDeclarations(t *testing.T) {
 	}
 }
 
+func TestJSONDependencyManifestBOMRetainsOriginalEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, evidence, semantics string
+	}{
+		{"package.json", `{"dependencies":{"sample":"1.2.3"}}`, `"1.2.3"`, report.VersionExactDeclaration},
+		{"package-lock.json", `{"lockfileVersion":3,"packages":{"node_modules/sample":{"version":"1.2.3"}}}`, `{"version":"1.2.3"}`, report.VersionExactLockfile},
+		{"npm-shrinkwrap.json", `{"lockfileVersion":1,"dependencies":{"sample":{"version":"1.2.3"}}}`, `{"version":"1.2.3"}`, report.VersionExactLockfile},
+		{"Pipfile.lock", `{"default":{"sample":{"version":"==1.2.3"}}}`, `{"version":"==1.2.3"}`, report.VersionExactLockfile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := "\ufeff" + tc.text
+			docs := document.PrepareAll(t.Context(), []artifact.File{artifact.NewFile(tc.name, []byte(text), false)})
+			got := dependencies.Collect(t.Context(), docs)
+			if len(got.Manifests) != 1 || len(got.Declarations) != 1 {
+				t.Fatalf("expected one dependency: %+v", got)
+			}
+			d := got.Declarations[0]
+			if d.Module != "sample" || d.DeclaredVersion != "1.2.3" || d.VersionSemantics != tc.semantics {
+				t.Fatalf("wrong dependency coordinate: %+v", d)
+			}
+			start := strings.Index(text, tc.evidence)
+			if start < 0 || d.Source.ByteStart != start || d.Source.ByteEnd != start+len(tc.evidence) ||
+				d.Source.SHA256 != artifact.Hash([]byte(text)) || d.Source.SpanSHA256 != artifact.Hash([]byte(tc.evidence)) {
+				t.Fatalf("source evidence lost its original byte coordinates: %+v", d.Source)
+			}
+		})
+	}
+}
+
+func TestJSONDependencyManifestBOMPreservesStrictGrammar(t *testing.T) {
+	for _, tc := range []struct{ name, text string }{
+		{"comment", "\ufeff{/* comment */\"dependencies\":{}}"},
+		{"trailing comma", "\ufeff{\"dependencies\":{},}"},
+		{"duplicate key", "\ufeff{\"dependencies\":{},\"dependencies\":{}}"},
+		{"second marker", "\ufeff\ufeff{\"dependencies\":{}}"},
+		{"misplaced marker", " \ufeff{\"dependencies\":{}}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			docs := document.PrepareAll(t.Context(), []artifact.File{artifact.NewFile("package.json", []byte(tc.text), false)})
+			got := dependencies.Collect(t.Context(), docs)
+			if len(got.Manifests) != 1 || got.Manifests[0].Status != "parse_error" || len(got.Declarations) != 0 {
+				t.Fatalf("invalid dependency manifest was accepted: %+v", got)
+			}
+		})
+	}
+}
+
 func TestRequirementsManifestUsesLiteralCapturedNames(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

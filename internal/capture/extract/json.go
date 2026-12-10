@@ -44,9 +44,9 @@ func jsonCandidate(name, data string) bool {
 // Stream tokens instead of building an unbounded map/interface tree. Both keys
 // and values are inspected; field names cannot turn off extraction. Token IDs,
 // not actual key/value strings, are used in provenance to avoid secret leakage.
-func extractJSON(o *operation) error {
+func extractJSON(o *operation, offset int) error {
 	text := o.parent.file.Content()
-	decoder := json.NewDecoder(contextReader{ctx: o.b.ctx, r: strings.NewReader(text)})
+	decoder := json.NewDecoder(contextReader{ctx: o.b.ctx, r: strings.NewReader(text[offset:])})
 	decoder.UseNumber()
 
 	state := jsonProgress{}
@@ -56,7 +56,7 @@ func extractJSON(o *operation) error {
 			return err
 		}
 
-		start := int(decoder.InputOffset())
+		start := offset + int(decoder.InputOffset())
 
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
@@ -67,7 +67,7 @@ func extractJSON(o *operation) error {
 			return err
 		}
 
-		end := int(decoder.InputOffset())
+		end := offset + int(decoder.InputOffset())
 
 		if err := state.consume(o, token, report.ByteRange{Start: start, End: end}, text[start:end]); err != nil {
 			return err
@@ -78,7 +78,7 @@ func extractJSON(o *operation) error {
 
 	// The document is complete at the final token. EOF or trailing
 	// whitespace does not consume a container entry.
-	if strings.Trim(text[decoder.InputOffset():], " \r\n\t") != "" {
+	if strings.Trim(text[offset+int(decoder.InputOffset()):], " \r\n\t") != "" {
 		return errFormat
 	}
 

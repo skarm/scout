@@ -34,7 +34,8 @@ without installing additional scanners:
   not verify whether a credential is live.
 - **Dependencies and package contents:** redirected package sources, local Go module
   replacements, automatic installation entry points, uninspected local components
-  and opaque executable attachments.
+  and opaque executable attachments. JSON dependency manifests accept an initial
+  UTF-8 byte order mark.
 - **Hidden content:** HTML instructions, selected Unicode controls and confusables,
   NUL bytes and content that conflicts with filename hints. Supported attachments
   are unpacked or decoded within limits and inspected too.

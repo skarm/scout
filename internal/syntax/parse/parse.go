@@ -257,6 +257,15 @@ func WithJSONComments(backend Backend, trailingCommas bool) Backend {
 	return backend
 }
 
+// WithStrictJSONBOM selects strict JSON with an optional initial UTF-8 BOM.
+func WithStrictJSONBOM(backend Backend) Backend {
+	if _, ok := backend.(jsonBackend); ok {
+		return jsonBackend{bom: true}
+	}
+
+	return backend
+}
+
 // WithJSONCommentsAndBOM accepts comments and an initial UTF-8 BOM.
 func WithJSONCommentsAndBOM(backend Backend) Backend {
 	if _, ok := backend.(jsonBackend); ok {
@@ -291,10 +300,12 @@ func (b jsonBackend) Parse(ctx context.Context, v source.View) (any, error) {
 		decode, runtime = jsonconfig.ParseJSON5, "json5"
 	} else if b.trailingCommas {
 		decode, runtime = jsonconfig.ParseJSONC, "jsonc"
-	} else if b.bom {
+	} else if b.comments && b.bom {
 		decode, runtime = jsonconfig.ParseWithCommentsAndBOM, "json-with-comments-and-bom"
 	} else if b.comments {
 		decode, runtime = jsonconfig.ParseWithComments, "json-with-comments"
+	} else if b.bom {
+		decode = jsonconfig.ParseWithBOM
 	}
 
 	root, err := decode(ctx, v.Text())
