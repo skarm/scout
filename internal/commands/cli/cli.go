@@ -36,7 +36,7 @@ const usage = `Usage:
   scout version | -v | --version
   scout help | -h | --help
 
-Scan flags: --config FILE --profile standard|review|custom --format text|json|yaml|sarif|markdown
+Scan flags: --config FILE --profile standard|review|custom --format text|pretty|json|yaml|sarif|markdown
   --report FORMAT=PATH (repeatable) --workers N --timeout DURATION --fail-on SEVERITY
   --baseline FILE --allow-download --allow-osv-network --allow-source-upload
 Network and source upload require separate explicit grants. Configuration is never discovered in targets.

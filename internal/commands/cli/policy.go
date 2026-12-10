@@ -12,6 +12,7 @@ import (
 	"time"
 
 	configfile "github.com/skarm/scout/internal/commands/config"
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/policy"
 	"github.com/skarm/scout/report"
 )
@@ -98,7 +99,7 @@ func readPolicyReport(path string) (report.Document, error) {
 		return report.Document{}, errors.New("cannot read saved policy report input")
 	}
 
-	if err := uniqueJSON(raw); err != nil {
+	if err := jsonconfig.ValidateSavedJSON(raw); err != nil {
 		return report.Document{}, fmt.Errorf("invalid saved policy report input: %w", err)
 	}
 

@@ -11,10 +11,16 @@ type (
 )
 
 func Rules() []analyzer {
-	out := make([]analyzer, 0, 6)
-	for _, id := range []string{ruleJS001, ruleJS002, ruleJS003, ruleJS004, ruleJS005, ruleJS006} {
+	ids := scriptRuleIDs()
+	out := make([]analyzer, 0, len(ids))
+
+	for _, id := range ids {
 		out = append(out, scriptCheck{id: id})
 	}
 
 	return out
+}
+
+func scriptRuleIDs() [6]string {
+	return [...]string{ruleJS001, ruleJS002, ruleJS003, ruleJS004, ruleJS005, ruleJS006}
 }

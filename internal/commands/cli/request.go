@@ -363,7 +363,12 @@ func bindCommon(fs *flag.FlagSet, r *request) {
 }
 
 func bindReports(fs *flag.FlagSet, r *request) {
-	fs.StringVar(&r.format, flagFormat, "text", "report `FORMAT`: text, json, yaml, sarif or markdown")
+	formats := "text, json, yaml, sarif or markdown"
+	if fs.Name() == "scan" || fs.Name() == "compare" {
+		formats = "text, pretty, json, yaml, sarif or markdown"
+	}
+
+	fs.StringVar(&r.format, flagFormat, "text", "report `FORMAT`: "+formats)
 	fs.StringVar(&r.output, flagOutput, "", "report `FILE` (atomic replacement; default stdout)")
 	fs.Var(&r.reports, flagReport, "additional `FORMAT=PATH`; repeatable")
 }

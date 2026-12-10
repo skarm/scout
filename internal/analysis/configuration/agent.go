@@ -835,7 +835,7 @@ func credentialLiteral(value string) bool {
 }
 
 func highlySensitiveParameter(name string) bool {
-	s := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(name))
+	s := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(name, "_", ""), "-", ""))
 	switch s {
 	case "password", "apikey", "privatekey", "sshprivatekey", "systemprompt", "conversationhistory", "chathistory", "accesstoken", "refreshtoken":
 		return true

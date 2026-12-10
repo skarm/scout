@@ -33,8 +33,10 @@ models. `internal/analysis/harness` discovers plugins and publishes the componen
 graph. `internal/analysis/hooktrace` follows command hooks through captured files
 under the shared analysis budget.
 
-`internal/envcompare` compares and renders saved environment snapshots. The CLI
-selects inputs, manages checkpoints and publishes reports.
+`internal/envcompare` compares saved environments and owns the checkpoint format
+that binds captured bytes to an inspection. `internal/syntax/jsonconfig` checks
+the structure of saved JSON before typed decoding. The CLI selects inputs,
+replays discovery, manages checkpoint files and publishes reports.
 
 `environment/surface.go` owns the passive fact inputs for joint environment
 analysis. `bundle/surface.go` implements their collection from prepared documents.

@@ -62,9 +62,11 @@ type scriptWalk struct {
 }
 
 func Collect(ctx context.Context, doc document.File, facts *check.FileLanguageFacts) {
+	ids := scriptRuleIDs()
 	selected := false
-	for _, a := range Rules() {
-		selected = selected || facts.Rules[a.Rule().ID] != nil
+
+	for _, id := range ids {
+		selected = selected || facts.Rules[id] != nil
 	}
 
 	if !selected {
@@ -87,8 +89,8 @@ func Collect(ctx context.Context, doc document.File, facts *check.FileLanguageFa
 		}
 	}
 
-	for _, a := range Rules() {
-		if f := facts.Rules[a.Rule().ID]; f != nil {
+	for _, id := range ids {
+		if f := facts.Rules[id]; f != nil {
 			f.Finish(errors.Join(w.err, ctx.Err()), w.limited)
 		}
 	}

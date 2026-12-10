@@ -350,7 +350,7 @@ func TestCompareCLIBudgetAndChangedClean(t *testing.T) {
 	}
 	out.Reset()
 	stderr.Reset()
-	if code := cli.Run(context.Background(), compareCLIArgs("--max-changes", "1", "--format", "json", old, candidate), &out, &stderr); code != 2 || stderr.Len() == 0 {
+	if code := cli.Run(context.Background(), compareCLIArgs("--max-changes", "1", "--format", "json", old, candidate), &out, &stderr); code != 2 || stderr.Len() != 0 {
 		t.Fatal(code, stderr.String())
 	}
 	d = readCompareDocument(t, out.Bytes())

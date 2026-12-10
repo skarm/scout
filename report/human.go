@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,39 +166,111 @@ func writeHumanDiagnostics(b *strings.Builder, diagnostics []Diagnostic, md bool
 		quote, prefix = mdCode, "### "
 	}
 
-	for _, scope := range []bool{true, false} {
-		heading := "Coverage gaps"
-		if !scope {
-			heading = "Analysis notes"
+	if groups := groupCoverageDiagnostics(diagnostics); len(groups) > 0 {
+		_, _ = fmt.Fprintf(b, "%sCoverage gaps\n\n", prefix)
+
+		for _, group := range groups {
+			writeHumanDiagnostic(b, group, quote)
 		}
 
-		written := false
+		b.WriteString("\n")
+	}
 
-		for _, d := range diagnostics {
-			if d.AffectsScope != scope {
-				continue
-			}
+	written := false
 
-			if !written {
-				_, _ = fmt.Fprintf(b, "%s%s\n\n", prefix, heading)
-				written = true
-			}
-
-			_, _ = fmt.Fprintf(b, "- %s", quote(d.Code))
-			if d.Path != "" {
-				_, _ = fmt.Fprintf(b, " at %s", quote(d.Path))
-				if d.Line > 0 && d.Column > 0 {
-					_, _ = fmt.Fprintf(b, ":%d:%d", d.Line, d.Column)
-				}
-			}
-
-			_, _ = fmt.Fprintf(b, ": %s\n", quote(d.Message))
+	for _, diagnostic := range diagnostics {
+		if diagnostic.AffectsScope {
+			continue
 		}
 
-		if written {
-			b.WriteString("\n")
+		if !written {
+			_, _ = fmt.Fprintf(b, "%sAnalysis notes\n\n", prefix)
+			written = true
+		}
+
+		writeHumanDiagnostic(b, []Diagnostic{diagnostic}, quote)
+	}
+
+	if written {
+		b.WriteString("\n")
+	}
+}
+
+func groupCoverageDiagnostics(diagnostics []Diagnostic) [][]Diagnostic {
+	type key struct{ code, message string }
+
+	var groups [][]Diagnostic
+
+	indices := make(map[key]int)
+
+	for _, diagnostic := range diagnostics {
+		if !diagnostic.AffectsScope {
+			continue
+		}
+
+		warning := key{code: diagnostic.Code, message: diagnostic.Message}
+
+		index, exists := indices[warning]
+		if !exists {
+			index = len(groups)
+			indices[warning] = index
+
+			groups = append(groups, nil)
+		}
+
+		groups[index] = append(groups[index], diagnostic)
+	}
+
+	return groups
+}
+
+func writeHumanDiagnostic(b *strings.Builder, group []Diagnostic, quote func(string) string) {
+	first := group[0]
+	if len(group) == 1 {
+		location := ""
+		if first.Path != "" {
+			location = " at " + diagnosticLocation(first, quote)
+		}
+
+		_, _ = fmt.Fprintf(b, "- %s%s: %s\n", quote(first.Code), location, quote(first.Message))
+
+		return
+	}
+
+	_, _ = fmt.Fprintf(b, "- %s ×%d: %s\n", quote(first.Code), len(group), quote(first.Message))
+	writeDiagnosticLocations(b, group, "  - ", func(d Diagnostic) string {
+		return diagnosticLocation(d, quote)
+	})
+}
+
+func writeDiagnosticLocations(w io.Writer, group []Diagnostic, bullet string, format func(Diagnostic) string) {
+	locations := make(map[string]struct{})
+
+	for _, diagnostic := range group {
+		if diagnostic.Path == "" {
+			continue
+		}
+
+		location := format(diagnostic)
+		if _, seen := locations[location]; seen {
+			continue
+		}
+
+		locations[location] = struct{}{}
+		_, _ = fmt.Fprintf(w, "%s%s\n", bullet, location)
+	}
+}
+
+func diagnosticLocation(d Diagnostic, quote func(string) string) string {
+	path := quote(d.Path)
+	if d.Line > 0 {
+		path += ":" + strconv.Itoa(d.Line)
+		if d.Column > 0 {
+			path += ":" + strconv.Itoa(d.Column)
 		}
 	}
+
+	return path
 }
 
 func writeValidationSummary(b *strings.Builder, validation ValidationReport, md bool) {

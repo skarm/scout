@@ -28,6 +28,30 @@ func runCheckpoint(t *testing.T, args []string) (int, []byte) {
 	return code, out.Bytes()
 }
 
+func TestEnvironmentCheckpointReportsIncompleteStatusWithoutRepeatingIt(t *testing.T) {
+	snapshot := filepath.Join(t.TempDir(), "checkpoint.json")
+	target := filepath.Join("..", "..", "..", "testdata", "mvp-plugin")
+
+	var out, diagnostics bytes.Buffer
+	code := cli.Run(t.Context(), checkpointArgs("create", snapshot, "--root", "plugin="+target), &out, &diagnostics)
+	if code != 2 {
+		t.Fatalf("exit %d, want 2; stderr: %s", code, &diagnostics)
+	}
+
+	var doc report.Document
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("cannot read inspection report: %v; stderr: %s", err, &diagnostics)
+	}
+
+	if doc.Run.State != report.RunIncomplete || doc.Validate() != nil {
+		t.Fatalf("expected a valid incomplete inspection report, got state %q", doc.Run.State)
+	}
+
+	if diagnostics.Len() != 0 {
+		t.Errorf("stderr repeats status already in the report: %q", &diagnostics)
+	}
+}
+
 func TestEnvironmentCheckpointRoundTripAndChanges(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "skills")

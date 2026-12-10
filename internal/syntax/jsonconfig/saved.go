@@ -1,4 +1,4 @@
-package cli
+package jsonconfig
 
 import (
 	"bytes"
@@ -17,9 +17,10 @@ const (
 	maxSavedJSONDepth = 64
 )
 
-// uniqueJSON uses the standard library for syntax validation. On valid input
-// it walks the tokens in place, decoding only object keys that need unescaping.
-func uniqueJSON(data []byte) error {
+// ValidateSavedJSON rejects ambiguous object keys and enforces structural
+// limits before decoding saved data with encoding/json's field matching.
+// The caller supplies the byte limit and the destination schema.
+func ValidateSavedJSON(data []byte) error {
 	if !json.Valid(data) {
 		// Unmarshal reports the syntax error without copying an otherwise
 		// valid leading value out of a malformed input.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/skarm/scout"
@@ -280,7 +281,7 @@ func (r *request) validateComparison() error {
 }
 
 func executeRequest(ctx context.Context, r request, targets []scout.Target, operation report.Operation, stdout, stderr io.Writer) int {
-	outputs, err := r.outputs()
+	outputs, err := r.outputs(true)
 	if err != nil {
 		return usageError(stderr, err.Error())
 	}
@@ -317,9 +318,24 @@ func executeRequest(ctx context.Context, r request, targets []scout.Target, oper
 		run, err = scanner.ScanMany(ctx, targets)
 	}
 
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "inspection incomplete:", err)
-	}
+	writeInspectionFailure(stderr, err, run.Digest != "")
 
 	return r.publishRun(ctx, outputs, operation, run, gate, stdout, stderr)
+}
+
+func writeInspectionFailure(stderr io.Writer, err error, statusInReport bool) {
+	if err == nil {
+		return
+	}
+
+	if !statusInReport && errors.Is(err, scout.ErrIncomplete) {
+		_, _ = fmt.Fprintln(stderr, scout.ErrIncomplete)
+	}
+
+	// Joined scan errors can contain multiple copies of the status sentinel.
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		if line != scout.ErrIncomplete.Error() {
+			_, _ = fmt.Fprintln(stderr, line)
+		}
+	}
 }

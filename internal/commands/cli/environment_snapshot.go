@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,12 +29,6 @@ const (
 	flagSourceDiff    = "source-diff"
 )
 
-type environmentCheckpoint struct {
-	Snapshot   envsnapshot.Snapshot `json:"snapshot"`
-	Inspection report.Document      `json:"inspection"`
-	Discovery  *checkpointDiscovery `json:"discovery,omitempty"`
-}
-
 func environmentSnapshotCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "inspect" {
 		return inspectEnvironmentSnapshot(ctx, args[1:], stdout, stderr)
@@ -56,7 +48,7 @@ func environmentSnapshotCommand(ctx context.Context, args []string, stdout, stde
 	return executeEnvironmentSnapshot(ctx, mode, r, snapshotPath, inputs, nil, stdout, stderr)
 }
 
-func executeEnvironmentSnapshot(ctx context.Context, mode string, r request, snapshotPath string, inputs map[string]string, selection *checkpointDiscovery, stdout, stderr io.Writer) int {
+func executeEnvironmentSnapshot(ctx context.Context, mode string, r request, snapshotPath string, inputs map[string]string, selection *envcompare.CheckpointDiscovery, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, r.settings.Scanner.Limits.Timeout)
 	defer cancel()
 
@@ -114,7 +106,7 @@ func (r *request) snapshotDestinations(mode, snapshotPath string) (string, []des
 		r.publicationInputs = append(r.publicationInputs, checkpointOutput)
 	}
 
-	outputs, err := r.outputs()
+	outputs, err := r.outputs(false)
 
 	return checkpointOutput, outputs, err
 }
@@ -177,7 +169,7 @@ func (r *request) inspectSnapshotPair(ctx context.Context, mode string, selected
 	if checkpointOutput != "" {
 		// Reuse the joint candidate inspection from this run and the bytes that
 		// produced it. No rediscovery, filesystem capture or rescan is needed.
-		if err := writeEnvironmentCheckpoint(ctx, checkpointOutput, environmentCheckpoint{
+		if err := writeEnvironmentCheckpoint(ctx, checkpointOutput, envcompare.Checkpoint{
 			Snapshot: current, Inspection: *result.Environment, Discovery: selected.selection,
 		}); err != nil {
 			return usageError(stderr, err.Error())
@@ -194,49 +186,13 @@ func (r *request) inspectSnapshotPair(ctx context.Context, mode string, selected
 	return result.Code
 }
 
-func readEnvironmentCheckpoint(path string, inputs []string) (environmentCheckpoint, error) {
-	var checkpoint environmentCheckpoint
-
-	data, err := readTrusted(path, inputs, envsnapshot.MaxBytes)
+func readEnvironmentCheckpoint(path string, inputs []string) (envcompare.Checkpoint, error) {
+	data, err := readTrusted(path, inputs, envcompare.MaxCheckpointBytes)
 	if err != nil {
-		return checkpoint, fmt.Errorf("cannot read environment snapshot %q: %w", path, err)
+		return envcompare.Checkpoint{}, fmt.Errorf("cannot read environment snapshot %q: %w", path, err)
 	}
 
-	err = decodeCheckpoint(data, &checkpoint)
-
-	return checkpoint, err
-}
-
-func decodeCheckpoint(data []byte, dst *environmentCheckpoint) error {
-	// Token validation prevents duplicate keys from silently replacing evidence.
-	if err := uniqueJSON(data); err != nil {
-		return err
-	}
-
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-
-	if err := dec.Decode(dst); err != nil {
-		return errors.New("invalid environment snapshot JSON")
-	}
-
-	if err := dst.Snapshot.Validate(); err != nil {
-		return err
-	}
-
-	if len(dst.Snapshot.Roots) == 0 {
-		return errors.New("saved environment must contain at least one root")
-	}
-
-	if err := dst.Inspection.Validate(); err != nil {
-		return errors.New("invalid saved inspection report")
-	}
-
-	if err := envcompare.CheckInspection(dst.Snapshot, dst.Inspection); err != nil {
-		return fmt.Errorf("saved %w", err)
-	}
-
-	return nil
+	return envcompare.DecodeCheckpoint(data)
 }
 
 func parseSnapshotRequest(mode string, args []string, stderr io.Writer, snapshotPath string, discovered map[string]string) (request, string, map[string]string, error) {
@@ -329,11 +285,9 @@ func parseSnapshotRoots(r *request, roots []string) (map[string]string, error) {
 	return inputs, nil
 }
 
-func (r *request) createEnvironmentSnapshot(ctx context.Context, snapshotPath string, current envsnapshot.Snapshot, currentPaths map[string]string, scanner *scout.Scanner, gate *policy.Gate, outputs []destination, selection *checkpointDiscovery, stdout, stderr io.Writer) int {
+func (r *request) createEnvironmentSnapshot(ctx context.Context, snapshotPath string, current envsnapshot.Snapshot, currentPaths map[string]string, scanner *scout.Scanner, gate *policy.Gate, outputs []destination, selection *envcompare.CheckpointDiscovery, stdout, stderr io.Writer) int {
 	run, scanErr := scanner.ScanEnvironment(scout.WithoutSkillWorkflows(ctx), envcompare.NamedTargets(currentPaths))
-	if scanErr != nil {
-		_, _ = fmt.Fprintln(stderr, "inspection incomplete:", scanErr)
-	}
+	writeInspectionFailure(stderr, scanErr, run.Digest != "")
 
 	if run.Digest == "" {
 		return 2
@@ -344,7 +298,7 @@ func (r *request) createEnvironmentSnapshot(ctx context.Context, snapshotPath st
 		return usageError(stderr, "cannot prepare snapshot inspection")
 	}
 
-	if err := writeEnvironmentCheckpoint(ctx, snapshotPath, environmentCheckpoint{
+	if err := writeEnvironmentCheckpoint(ctx, snapshotPath, envcompare.Checkpoint{
 		Snapshot: current, Inspection: prepared.Snapshot(), Discovery: selection,
 	}); err != nil {
 		return usageError(stderr, err.Error())
@@ -361,20 +315,10 @@ func (r *request) createEnvironmentSnapshot(ctx context.Context, snapshotPath st
 	return policy.PreparedCode(prepared)
 }
 
-func writeEnvironmentCheckpoint(ctx context.Context, path string, checkpoint environmentCheckpoint) error {
-	data, err := json.Marshal(checkpoint)
+func writeEnvironmentCheckpoint(ctx context.Context, path string, checkpoint envcompare.Checkpoint) error {
+	data, err := envcompare.EncodeCheckpoint(checkpoint)
 	if err != nil {
-		return fmt.Errorf("cannot encode environment snapshot: %w", err)
-	}
-
-	if len(data) > envsnapshot.MaxBytes {
-		return fmt.Errorf("snapshot output is %d bytes, exceeding the %d-byte limit", len(data), envsnapshot.MaxBytes)
-	}
-
-	// Use the same reader for validation before publishing either kind of snapshot.
-	var reopened environmentCheckpoint
-	if err := decodeCheckpoint(data, &reopened); err != nil {
-		return fmt.Errorf("generated snapshot cannot be reopened: %w", err)
+		return err
 	}
 
 	publish, stop := context.WithTimeout(context.WithoutCancel(ctx), reportPublicationTimeout)

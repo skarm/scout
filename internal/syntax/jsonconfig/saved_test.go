@@ -1,4 +1,4 @@
-package cli
+package jsonconfig //nolint:testpackage // The saved format's private depth budget defines the boundary cases.
 
 import (
 	"strings"
@@ -31,7 +31,7 @@ func TestSavedJSONStructure(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := uniqueJSON([]byte(test.input))
+			err := ValidateSavedJSON([]byte(test.input))
 			if test.failure == "" {
 				if err != nil {
 					t.Fatal(err)

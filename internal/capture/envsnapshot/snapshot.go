@@ -21,10 +21,8 @@ import (
 )
 
 const (
-	// Schema identifies the checkpoint content format.
-	Schema = "scout.environment-snapshot/v1"
-	// MaxBytes bounds a serialized checkpoint including its inspection report.
-	MaxBytes   = 48 << 20
+	// Schema identifies the captured environment format.
+	Schema     = "scout.environment-snapshot/v1"
 	maxContent = 16 << 20
 	maxFile    = 4 << 20
 	maxEntries = 4096

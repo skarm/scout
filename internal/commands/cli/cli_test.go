@@ -55,7 +55,7 @@ func TestMachineOutputAndExitCodes(t *testing.T) {
 				}
 				var out, errOut bytes.Buffer
 				code := cli.Run(context.Background(), []string{"scan", "--format", format, "--", root}, &out, &errOut)
-				if code != tc.exit || !json.Valid(out.Bytes()) || (errOut.Len() != 0) != (tc.exit == 2) {
+				if code != tc.exit || !json.Valid(out.Bytes()) || errOut.Len() != 0 {
 					t.Fatalf("code=%d expected=%d stderr=%q stdoutBytes=%d", code, tc.exit, errOut.String(), out.Len())
 				}
 				assertMachineReport(t, format, out.Bytes(), code)

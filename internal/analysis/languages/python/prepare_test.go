@@ -2,6 +2,7 @@ package python //nolint:testpackage // Tests exercise private preparation state 
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ func TestPythonPrepareSharesCandidateQuotaAcrossDocuments(t *testing.T) {
 	files := []artifact.File{
 		artifact.NewFile("a.py", []byte("eval"), false),
 		artifact.NewFile("b.py", []byte("eval;exec"), false),
+		artifact.NewFile("b.txt", []byte("Plain text."), false),
 		artifact.NewFile("c.py", []byte("plain"), false),
 		artifact.NewFile("d.py", []byte("exec"), false),
 	}
@@ -35,6 +37,7 @@ func TestPythonPrepareSharesCandidateQuotaAcrossDocuments(t *testing.T) {
 		{path: "a.py", id: "AST2", count: 1, truncated: false},
 		{path: "b.py", id: "AST2", count: 0, truncated: true},
 		{path: "b.py", id: "AST1", count: 1, truncated: false},
+		{path: "b.txt", id: "AST2", count: 0, truncated: false},
 		{path: "c.py", id: "AST2", count: 0, truncated: false},
 		{path: "d.py", id: "AST1", count: 0, truncated: true},
 	} {
@@ -42,6 +45,19 @@ func TestPythonPrepareSharesCandidateQuotaAcrossDocuments(t *testing.T) {
 		if err != nil || len(got.Matches) != tc.count || got.Truncated != tc.truncated {
 			t.Fatalf("%s/%s: matches=%d truncated=%v err=%v", tc.path, tc.id, len(got.Matches), got.Truncated, err)
 		}
+	}
+}
+
+func TestPythonPrepareReportsCancellationForUnparsedDocuments(t *testing.T) {
+	file := artifact.NewFile("readme.txt", []byte("Plain text."), false)
+	docs := document.PrepareAllWithRegistry(context.Background(), []artifact.File{file}, parse.Registry{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	facts := Prepare(ctx, docs, []string{ruleAST2}, 1, 0)
+	got, err := facts["readme.txt"].result(ruleAST2, 1)
+	if !errors.Is(err, context.Canceled) || len(got.Matches) != 0 || got.Truncated {
+		t.Fatalf("matches=%d truncated=%v err=%v", len(got.Matches), got.Truncated, err)
 	}
 }
 

@@ -15,25 +15,18 @@ import (
 
 	"github.com/skarm/scout/internal/capture/envsnapshot"
 	"github.com/skarm/scout/internal/discovery"
+	"github.com/skarm/scout/internal/envcompare"
 	"github.com/skarm/scout/report"
 )
 
-// Discovery arguments contain the resolved operator context, never executable commands.
-// The inventory is informational; publication protection is rebuilt on each discovery.
-type checkpointDiscovery struct {
-	Arguments    []string                `json:"arguments"`
-	Inventory    discovery.Snapshot      `json:"inventory"`
-	RootBindings []discovery.RootBinding `json:"root_bindings,omitempty"`
-}
-
 type snapshotSelection struct {
-	checkpoint environmentCheckpoint
+	checkpoint envcompare.Checkpoint
 	inputs     map[string]string
-	selection  *checkpointDiscovery
+	selection  *envcompare.CheckpointDiscovery
 	candidate  *envsnapshot.Snapshot
 }
 
-func resolveSnapshotSelection(ctx context.Context, mode, path string, r *request, inputs map[string]string, selection *checkpointDiscovery) (snapshotSelection, error) {
+func resolveSnapshotSelection(ctx context.Context, mode, path string, r *request, inputs map[string]string, selection *envcompare.CheckpointDiscovery) (snapshotSelection, error) {
 	out := snapshotSelection{inputs: inputs, selection: selection}
 	if mode != "compare" {
 		return out, nil
@@ -78,7 +71,7 @@ func resolveSnapshotSelection(ctx context.Context, mode, path string, r *request
 				return out, err
 			}
 
-			out.selection = &checkpointDiscovery{Arguments: saved.Arguments, Inventory: inventory, RootBindings: bindings}
+			out.selection = &envcompare.CheckpointDiscovery{Arguments: saved.Arguments, Inventory: inventory, RootBindings: bindings}
 		} else {
 			out.inputs, err = savedRoots(out.checkpoint.Snapshot)
 			if err != nil {
@@ -122,7 +115,7 @@ func (s *snapshotSelection) selectArchivedCandidate(r *request) error {
 	return nil
 }
 
-func archivedDiscoveryHarness(before, after environmentCheckpoint) string {
+func archivedDiscoveryHarness(before, after envcompare.Checkpoint) string {
 	previous, current := capturedDiscoveryHarness(before), capturedDiscoveryHarness(after)
 	if previous != "" && previous != report.HostAuto && previous == current {
 		return previous
@@ -153,7 +146,7 @@ func archivedDiscoveryHarness(before, after environmentCheckpoint) string {
 	// Older discovery checkpoints recorded auto for Codex and Claude even
 	// when the selected roots included a standalone host configuration.
 	sources := make([]string, 0, len(before.Snapshot.Roots)+len(after.Snapshot.Roots))
-	for _, checkpoint := range []environmentCheckpoint{before, after} {
+	for _, checkpoint := range []envcompare.Checkpoint{before, after} {
 		for _, root := range checkpoint.Snapshot.Roots {
 			if !root.Directory {
 				sources = append(sources, root.Source)
@@ -164,7 +157,7 @@ func archivedDiscoveryHarness(before, after environmentCheckpoint) string {
 	return discoveryHarness(agent, sources)
 }
 
-func capturedDiscoveryHarness(checkpoint environmentCheckpoint) string {
+func capturedDiscoveryHarness(checkpoint envcompare.Checkpoint) string {
 	if checkpoint.Discovery == nil || len(checkpoint.Inspection.Run.Targets) == 0 {
 		return ""
 	}
@@ -289,7 +282,7 @@ func snapshotDiscovered(ctx context.Context, a discoveryArguments, inventory dis
 		return usageError(stderr, err.Error())
 	}
 
-	return executeEnvironmentSnapshot(ctx, "create", r, path, roots, &checkpointDiscovery{Arguments: plan, Inventory: inventory, RootBindings: bindings}, stdout, stderr)
+	return executeEnvironmentSnapshot(ctx, "create", r, path, roots, &envcompare.CheckpointDiscovery{Arguments: plan, Inventory: inventory, RootBindings: bindings}, stdout, stderr)
 }
 
 func (a *discoveryArguments) pinRoots(saved []discovery.RootBinding) ([]discovery.RootBinding, error) {

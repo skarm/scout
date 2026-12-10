@@ -7,14 +7,21 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/yamlout"
+	"github.com/skarm/scout/policy"
 	"github.com/skarm/scout/report"
+
+	"golang.org/x/term"
 )
 
-const yamlFormat report.Format = "yaml"
+const (
+	yamlFormat   report.Format = "yaml"
+	prettyFormat report.Format = "pretty"
+)
 
 func structuredFormat(format string) bool { return format == "json" || format == string(yamlFormat) }
 
@@ -47,9 +54,13 @@ type destination struct {
 	path   string
 }
 
-func cliFormat(value string) (report.Format, error) {
+func cliFormat(value string, allowPretty bool) (report.Format, error) {
 	if value == string(yamlFormat) {
 		return yamlFormat, nil
+	}
+
+	if allowPretty && value == string(prettyFormat) {
+		return prettyFormat, nil
 	}
 
 	if value == "terminal" {
@@ -72,8 +83,8 @@ func (r *request) protectedInputs() []string {
 	return inputs
 }
 
-func (r *request) outputs() ([]destination, error) {
-	format, err := cliFormat(r.format)
+func (r *request) outputs(allowPretty bool) ([]destination, error) {
+	format, err := cliFormat(r.format, allowPretty)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +96,7 @@ func (r *request) outputs() ([]destination, error) {
 			return nil, errors.New("report must be format=path")
 		}
 
-		format, err := cliFormat(kind)
+		format, err := cliFormat(kind, allowPretty)
 		if err != nil {
 			return nil, err
 		}
@@ -100,6 +111,10 @@ func (r *request) publish(ctx context.Context, outputs []destination, doc report
 	// The immutable document was validated before publication. Each destination
 	// is independently atomic; several files are not a filesystem transaction.
 	return r.publishOutputs(ctx, outputs, stdout, func(w io.Writer, format report.Format) error {
+		if format == prettyFormat {
+			return doc.WritePretty(w, prettyColorEnabled(w), policy.PreparedCode(doc))
+		}
+
 		if format == report.Markdown && r.compare.IncludeCapabilities {
 			return doc.WritePRSummary(w, r.pr)
 		}
@@ -110,8 +125,18 @@ func (r *request) publish(ctx context.Context, outputs []destination, doc report
 
 func (r *request) publishFailure(ctx context.Context, outputs []destination, operation report.Operation, problem report.Problem, stdout io.Writer) error {
 	return r.publishOutputs(ctx, outputs, stdout, func(w io.Writer, format report.Format) error {
+		if format == prettyFormat {
+			format = report.Text
+		}
+
 		return report.WriteFailure(w, format, operation, problem)
 	})
+}
+
+func prettyColorEnabled(w io.Writer) bool {
+	file, ok := w.(*os.File)
+
+	return ok && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" && term.IsTerminal(int(file.Fd()))
 }
 
 func (r *request) publishOutputs(ctx context.Context, outputs []destination, stdout io.Writer, render func(io.Writer, report.Format) error) error {

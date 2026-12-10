@@ -61,6 +61,63 @@ func TestPartialJSONAndExitCode(t *testing.T) {
 	}
 }
 
+func TestScanPrettyPublishesTreeWithoutColorToNonTerminalDestinations(t *testing.T) {
+	target := filepath.Join("..", "..", "..", "testdata", "mvp-plugin", "handler.go")
+	destination := filepath.Join(t.TempDir(), "scan.txt")
+
+	var out, diag bytes.Buffer
+	code := cli.Run(context.Background(), []string{
+		"scan", "--profile", "basic", "--fail-on", "high", "--format", "pretty",
+		"--report", "pretty=" + destination, target,
+	}, &out, &diag)
+	if code != 1 || diag.Len() != 0 {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, &out, &diag)
+	}
+
+	for _, want := range []string{
+		"BLOCK", "1 high finding · exit code 1", "└─ HIGH  rule GO004  ·  handler.go:13\n",
+		"Flow    handler.go:11 → 12 → 13\n", "\nCoverage\n  - CVE lookup disabled.\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, &out)
+		}
+	}
+	saved, err := os.ReadFile(destination)
+	if err != nil || !bytes.Equal(saved, out.Bytes()) || bytes.ContainsRune(saved, '\x1b') {
+		t.Fatalf("expected identical uncolored reports: %q (%v)", saved, err)
+	}
+}
+
+func TestPartialScanAvoidsRedundantStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		target      string
+		wantDetails string
+	}{
+		{name: "coverage gap", target: filepath.Join("..", "..", "..", "testdata", "mvp-plugin")},
+		{name: "capture error", target: filepath.Join(t.TempDir(), "missing"), wantDetails: "inspect input:"},
+	} {
+		for _, format := range []string{"pretty", "text", "markdown", "json", "yaml", "sarif"} {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				var out, diag bytes.Buffer
+				code := cli.Run(context.Background(), []string{
+					"scan", "--profile", "basic", "--format", format, "--", tc.target,
+				}, &out, &diag)
+				if code != 2 || !strings.Contains(out.String(), "incomplete") {
+					t.Fatalf("code=%d stdout=%s stderr=%s", code, &out, &diag)
+				}
+				if strings.Contains(diag.String(), "inspection incomplete") {
+					t.Errorf("stderr repeats status: %q", &diag)
+				}
+				if tc.wantDetails == "" && diag.Len() != 0 ||
+					tc.wantDetails != "" && !strings.Contains(diag.String(), tc.wantDetails) {
+					t.Errorf("unexpected stderr: %q", &diag)
+				}
+			})
+		}
+	}
+}
+
 func TestCLIReportDestinationsRespectFilesystemAliases(t *testing.T) {
 	dir := t.TempDir()
 	input, first, second := filepath.Join(dir, "input.txt"), filepath.Join(dir, "report.json"), filepath.Join(dir, "REPORT.json")

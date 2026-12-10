@@ -169,7 +169,10 @@ Copy a [ready-to-use config](../../examples/configs/README.md) for a common work
 
 ### Reports
 
-- `--format text|json|yaml|sarif|markdown` (`-f`): primary report format; default `text`.
+- `--format text|pretty|json|yaml|sarif|markdown` (`-f`): primary report format; default `text`.
+  For `scan` and `compare`, `pretty` prints a compact finding tree with color on
+  terminal stdout. Redirection, file reports, `TERM=dumb` and a non-empty
+  `NO_COLOR` disable color. Use `text` for full inspection details.
   YAML uses the same keys and values as the JSON report.
   `terminal` is an alias for `text`.
 - `--output FILE` (`-o`): primary report destination; default stdout. An existing regular

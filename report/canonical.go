@@ -274,7 +274,7 @@ func canonicalSet(out []byte, value reflect.Value, flush func([]byte) []byte) ([
 		out = append(out, ',')
 
 		if i == 0 {
-			const maxEstimatedGrowthBytes = 1 << 20
+			const maxEstimatedGrowthBytes = 4 << 20
 
 			// Similar-sized records are common in reports. Reserve from the
 			// first encoded item without a second reflective walk. Cap the

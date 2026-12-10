@@ -15,6 +15,10 @@ func TestHumanReportsExplainDecisionAndConcreteCoverageGaps(t *testing.T) {
 	a.Diagnostics = []report.Diagnostic{{
 		Code: "parser_failed", Path: "source.py", Message: "Python syntax could not be parsed.", AffectsScope: true, Line: 7, Column: 4,
 	}, {
+		Code: "parser_failed", Path: "different.py", Message: "Parser was unavailable.", AffectsScope: true, Line: 9,
+	}, {
+		Code: "parser_failed", Path: "other.py", Message: "Python syntax could not be parsed.", AffectsScope: true,
+	}, {
 		Code: "go_semantics_limited", Path: "handler.go", Message: "Cross-file flows are outside the selected analysis.",
 	}}
 	a.Validation = report.ValidationReport{
@@ -45,6 +49,15 @@ func TestHumanReportsExplainDecisionAndConcreteCoverageGaps(t *testing.T) {
 		}
 
 		text := out.String()
+		group := "- \"parser_failed\" ×2: \"Python syntax could not be parsed.\"\n  - \"source.py\":7:4\n  - \"other.py\"\n" +
+			"- \"parser_failed\" at \"different.py\":9: \"Parser was unavailable.\"\n"
+		if format == report.Markdown {
+			group = strings.ReplaceAll(group, "\"", "`")
+		}
+		if !strings.Contains(text, group) {
+			t.Errorf("%s omitted the grouped warning and its source locations", format)
+		}
+
 		for _, required := range []string{
 			"2 retained (2 critical", "1 complete, 1 incomplete", "Operator-approved occurrences: 1",
 			"meets the configured blocking threshold", "custom_policy_reason", "Operator approved",

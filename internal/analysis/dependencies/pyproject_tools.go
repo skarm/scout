@@ -2,6 +2,7 @@ package dependencies
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
@@ -197,13 +198,7 @@ func visitHatchOverrides(n *jsonconfig.Node, visit func(jsonconfig.Member)) bool
 
 func hatchInstallerOverride(n *jsonconfig.Node) bool {
 	if n.Kind == jsonconfig.KindArray {
-		for _, item := range n.Elements {
-			if hatchInstallerOverrideValue(item) {
-				return true
-			}
-		}
-
-		return false
+		return slices.ContainsFunc(n.Elements, hatchInstallerOverrideValue)
 	}
 
 	return hatchInstallerOverrideValue(n)
