@@ -29,6 +29,15 @@ const (
 )
 
 const (
+	// EnvironmentMCPCatalogMissing means no validated catalog matched a server alias.
+	EnvironmentMCPCatalogMissing = "mcp_catalog_missing"
+	// EnvironmentMCPCatalogUnverified means a candidate catalog could not be validated or retained.
+	EnvironmentMCPCatalogUnverified = "mcp_catalog_unverified"
+	// EnvironmentMCPCatalogAmbiguous means multiple catalogs or aliases share the same source label.
+	EnvironmentMCPCatalogAmbiguous = "mcp_catalog_ambiguous"
+)
+
+const (
 	// DescriptionSimilarityScale is the basis-point value for identical word sets.
 	DescriptionSimilarityScale  = 10_000
 	descriptionOverlapThreshold = DescriptionSimilarityScale / 2
@@ -42,8 +51,22 @@ type EnvironmentReport struct {
 	MaxObservations int                      `json:"max_observations"`
 	MaxOperations   uint64                   `json:"max_operations"`
 	Observations    []EnvironmentObservation `json:"observations"`
-	Issues          []string                 `json:"issues"`
-	Limitations     []string                 `json:"limitations"`
+	// MCPCatalogGaps locates unavailable or ambiguous MCP tool catalogs within the selected roots.
+	MCPCatalogGaps []EnvironmentMCPCatalogGap `json:"mcp_catalog_gaps,omitempty"`
+	Issues         []string                   `json:"issues"`
+	Limitations    []string                   `json:"limitations"`
+}
+
+// EnvironmentMCPCatalogGap locates an unavailable or ambiguous tool catalog.
+type EnvironmentMCPCatalogGap struct {
+	// Code classifies the gap and also appears in the environment issues.
+	Code string `json:"code"`
+	// TargetID identifies the selected root that contains the affected file.
+	TargetID string `json:"target_id"`
+	// Path locates the affected file in the target inventory.
+	Path string `json:"path"`
+	// Source locates the declaring alias, when the gap refers to a declaration.
+	Source *SourceRef `json:"source,omitempty"`
 }
 
 // EnvironmentObservation preserves evidence from both sides of a relationship.
@@ -83,11 +106,22 @@ func validateEnvironment(run Run) error {
 		return errors.New("complete run requires complete environment analysis")
 	}
 
+	if len(e.MCPCatalogGaps) > MaxEnvironmentObservations {
+		return errors.New("invalid environment MCP catalog gap count")
+	}
+
 	files := map[environmentFileKey]File{}
 
 	for _, target := range run.Targets {
 		for _, file := range target.Analysis.Artifact.Files {
 			files[environmentFileKey{target.ID, file.Path}] = file
+		}
+	}
+
+	for _, gap := range e.MCPCatalogGaps {
+		file, ok := files[environmentFileKey{gap.TargetID, gap.Path}]
+		if !ok || !slices.Contains(e.Issues, gap.Code) || !validMCPCatalogGap(gap, file) {
+			return errors.New("invalid environment MCP catalog gap")
 		}
 	}
 
@@ -104,6 +138,19 @@ func validateEnvironment(run Run) error {
 	}
 
 	return nil
+}
+
+func validMCPCatalogGap(gap EnvironmentMCPCatalogGap, file File) bool {
+	switch gap.Code {
+	case EnvironmentMCPCatalogMissing:
+		return gap.Source != nil && validEnvironmentSource(*gap.Source, file)
+	case EnvironmentMCPCatalogAmbiguous:
+		return gap.Source == nil || validEnvironmentSource(*gap.Source, file)
+	case EnvironmentMCPCatalogUnverified:
+		return gap.Source == nil
+	default:
+		return false
+	}
 }
 
 func validateEnvironmentObservation(o EnvironmentObservation, files map[environmentFileKey]File) error {
@@ -131,13 +178,17 @@ func validateEnvironmentObservation(o EnvironmentObservation, files map[environm
 
 	for _, ref := range o.Evidence {
 		file, ok := files[environmentFileKey{ref.TargetID, ref.Source.Path}]
-		if !ok || file.SHA256 != ref.Source.SHA256 || file.Status != CaptureCaptured ||
-			ref.Source.ByteStart < 0 || ref.Source.ByteEnd <= ref.Source.ByteStart || int64(ref.Source.ByteEnd) > file.Size || !environmentSpanHash(ref.Source.SpanSHA256) {
+		if !ok || !validEnvironmentSource(ref.Source, file) {
 			return errors.New("environment evidence is not bound to a captured target")
 		}
 	}
 
 	return nil
+}
+
+func validEnvironmentSource(ref SourceRef, file File) bool {
+	return file.Path == ref.Path && file.SHA256 == ref.SHA256 && file.Status == CaptureCaptured &&
+		ref.ByteStart >= 0 && ref.ByteEnd > ref.ByteStart && int64(ref.ByteEnd) <= file.Size && environmentSpanHash(ref.SpanSHA256)
 }
 
 func environmentSpanHash(hash string) bool {

@@ -30,6 +30,7 @@ type builder struct {
 
 type factIndex struct {
 	identifiers         map[string][]fact
+	mcpAliases          map[string][]fact
 	capabilities        map[string][]fact
 	links               []fact
 	skills              map[string]fact
@@ -46,7 +47,8 @@ func Build(ctx context.Context, surfaces []Surface, targets []report.TargetResul
 		Observations: []report.EnvironmentObservation{}, Issues: []string{},
 		Limitations: []string{
 			"Only explicitly grouped local roots share this declaration space; ScanMany never groups targets automatically.",
-			"Identifiers cover root-level mcpServers/mcp_servers aliases and captured root tools or result.tools arrays. Saved project maps are not merged; server alias collisions and unqualified tool-name collisions are distinct observations. MCP tool schemas are never fetched.",
+			"Identifiers cover root-level mcpServers/mcp_servers aliases, captured root tools or result.tools arrays, and validated local MCP snapshots. Saved project maps are outside this scope. Catalog analysis uses local metadata.",
+			"Within the selected environment, an exact, unique snapshot source label can match a unique server alias for catalog coverage. The association describes captured declarations. Server identity and catalog freshness remain unverified.",
 			"Captured identifiers and capabilities are syntactic candidates, not effective runtime names, permissions, activation or proven cross-component data flow. All cached versions and disabled declarations remain visible.",
 			"Capability observers cover selected Go/JS/TS/Python/Shell/SQL syntax. Literal relative Markdown links to captured SKILL.md files are recorded as references, not calls. Archive and other derived-object relationships are outside this environment scope.",
 			"Description overlap compares parsed top-level SKILL.md descriptions using word-set similarity. It indicates possible competition between skills for the same request.",
@@ -64,7 +66,7 @@ func Build(ctx context.Context, surfaces []Surface, targets []report.TargetResul
 		return b.result()
 	}
 
-	index := factIndex{identifiers: map[string][]fact{}, capabilities: map[string][]fact{}, skills: map[string]fact{}}
+	index := factIndex{identifiers: map[string][]fact{}, mcpAliases: map[string][]fact{}, capabilities: map[string][]fact{}, skills: map[string]fact{}}
 
 	for i, surface := range surfaces {
 		index.unknownDescriptions += surface.UnknownSkillDescriptions
@@ -77,7 +79,9 @@ func Build(ctx context.Context, surfaces []Surface, targets []report.TargetResul
 		}
 	}
 
-	b.relate(index)
+	if b.relateMCPCatalogs(targets, surfaces, &index) {
+		b.relate(index)
+	}
 
 	return b.result()
 }
@@ -90,7 +94,16 @@ func (b *builder) collect(facts []SurfaceFact, target string, index *factIndex) 
 
 		item := fact{SurfaceFact: f, target: target}
 		switch f.Kind {
-		case report.EnvironmentToolIdentifier, report.EnvironmentMCPIdentifier:
+		case report.EnvironmentToolIdentifier:
+			item.Value = artifact.Hash([]byte(item.Value))
+			if !b.identifiers(item, index) {
+				return false
+			}
+		case report.EnvironmentMCPIdentifier:
+			if item.MCPSourceID != "" {
+				index.mcpAliases[item.MCPSourceID] = append(index.mcpAliases[item.MCPSourceID], item)
+			}
+
 			if !b.identifiers(item, index) {
 				return false
 			}

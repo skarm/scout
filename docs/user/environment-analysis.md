@@ -34,9 +34,10 @@ using `scout.environment-analysis/v1`. It records:
   appears in different captured files or targets. These are server aliases,
   not fetched runtime tool names. Saved project maps are not merged into this
   namespace.
-- `tool_name_collision`: captured root `tools` or `result.tools` arrays declare
-  the same unqualified name in different files or targets. Host qualification
-  and precedence remain unknown. Arbitrary nested examples are not joined.
+- `tool_name_collision` records the same unqualified tool name in different
+  validated MCP snapshots or captured root `tools` or `result.tools` arrays.
+  The report locates both names. Host qualification and precedence remain unknown.
+  Arbitrary nested examples are outside this scope.
 - `capability_combination`: selected code observers find sensitive-data access
   plus a network operation, or untrusted input plus command execution, file
   mutation or infrastructure mutation, in different skill scopes or roots.
@@ -107,11 +108,36 @@ Exit codes retain their meaning: 0 for policy allow after complete inspection,
 or operational failure. Existing per-target gaps, including extraction limits,
 remain visible and still produce code 2.
 
+## MCP catalog coverage
+
+Include imported `scout.mcp-snapshot/v1` files in the same selected roots as
+the MCP configurations. For example, scan `./.mcp.json` and `./catalogs` together
+with `scout scan --environment ./.mcp.json ./catalogs`. To associate an import
+with a root-level `mcpServers` or `mcp_servers` declaration, use that server's
+exact, case-sensitive alias as `scout mcp snapshot --source-id`. Both the alias
+and source ID must be unique in the selected environment. Catalogs with distinct
+source IDs also participate in collision checks when selected without a config.
+An association describes the selected files. Server identity, authorization
+context and catalog freshness depend on the capture supplied by the operator.
+
+`run.environment.mcp_catalog_gaps` locates gaps by target and file, with source
+coordinates for an affected alias. `mcp_catalog_missing` means no valid catalog
+matched a declaration. `mcp_catalog_unverified` means a snapshot was unavailable
+or invalid. `mcp_catalog_ambiguous` means a source ID was repeated or a matching
+alias was ambiguous. Collision checks use catalogs with unique source IDs.
+The report retains verified observations from other inputs and reports
+partial coverage with exit code 2. Snapshot comparison preserves these gaps and
+marks a relationship missing from an incomplete side as `unverified`.
+
+[Import and compare MCP declarations](update-review.md#mcp-reference-snapshots)
+
 ## Bounds and API
 
-At most 4096 facts are retained per root. Each root reserves a quarter of its
-remaining analysis operations for collection. An eighth of the run's operation
-budget is reserved for joining facts, capped at 100,000 operations. Retained
+Each root retains up to 4096 collected facts and MCP snapshot candidate paths
+combined. It reserves a quarter of its remaining analysis operations for
+collection. Imported tool declarations come from the retained scan metadata.
+An eighth of the run's operation budget is reserved for joining facts and
+imported tools, capped at 100,000 operations. Retained
 observations are capped by `--max-findings` and a hard ceiling of 4096. Omitted
 observations or work produce explicit issues and a partial result; previously
 retained evidence remains available.

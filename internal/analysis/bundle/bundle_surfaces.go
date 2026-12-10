@@ -166,7 +166,10 @@ func (b *bundleAnalysis) resolveLocal(file, relative string) *document.File {
 }
 
 func (b *bundleAnalysis) toolCollisions(d document.File) {
-	for _, u := range d.Units() {
+	units := d.Units()
+	snapshot := b.observeMCPSnapshot(d.Artifact().Metadata().Path, units)
+
+	for _, u := range units {
 		t, ok := u.Tree.(parse.JSONTree)
 		if !ok || t.Root == nil {
 			continue
@@ -188,11 +191,11 @@ func (b *bundleAnalysis) toolCollisions(d document.File) {
 
 			b.observeTools(d, u, n.Get("tools"), seen)
 
-			if depth == 0 {
+			if !snapshot && depth == 0 {
 				b.observeServerNames(d, u, n)
 			}
 
-			if depth == 0 || n == t.Root.Get("result") {
+			if !snapshot && (depth == 0 || n == t.Root.Get("result")) {
 				b.observeSurfaceTools(d, u, n.Get("tools"))
 			}
 

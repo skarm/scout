@@ -152,6 +152,11 @@ func GeminiSettingsRoot(name, host string) (string, bool) {
 	return dir, dir == "." && host == report.HostGeminiCLI && (file == GeminiSettings || file == GeminiSystemDefaults)
 }
 
+// MCPSnapshotPath identifies a conventional imported MCP snapshot filename.
+func MCPSnapshotPath(name string) bool {
+	return strings.HasSuffix(strings.ToLower(name), ".mcp-snapshot.json")
+}
+
 // RootNamespace identifies top-level captures independently of archive parents.
 const RootNamespace = "snapshot"
 

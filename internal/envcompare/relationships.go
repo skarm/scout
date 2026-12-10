@@ -26,6 +26,13 @@ type environmentRelationshipDelta struct {
 	Changes      []environmentRelationshipChange `json:"changes"`
 }
 
+type catalogToolEvidence struct {
+	target string
+	ref    report.SourceRef
+}
+
+type catalogToolIdentity struct{ source, name string }
+
 // Observation IDs and target indexes are run-local. Compare evidence under
 // stable root IDs. Description overlaps belong to the pair of manifest paths.
 func relationshipIndex(doc *report.Document, paths map[string]string) map[string]report.EnvironmentObservation {
@@ -45,11 +52,22 @@ func relationshipIndex(doc *report.Document, paths map[string]string) map[string
 
 	counts := map[string]int{}
 
+	var catalogTools map[catalogToolEvidence]catalogToolIdentity
+
 	for _, observation := range doc.Run.Environment.Observations {
+		if observation.Kind == report.EnvironmentToolNameCollision && catalogTools == nil {
+			catalogTools = catalogToolIndex(doc.Run.Targets)
+		}
+
 		refs := make([]string, 0, len(observation.Evidence))
 		for _, e := range observation.Evidence {
 			identity := []string{targets[e.TargetID], e.Role, e.Source.Path}
-			if observation.Kind != report.EnvironmentSkillDescriptionOverlap {
+			tool, imported := catalogTools[catalogToolEvidence{e.TargetID, e.Source}]
+
+			switch {
+			case observation.Kind == report.EnvironmentToolNameCollision && imported:
+				identity = append(identity, tool.source, tool.name)
+			case observation.Kind != report.EnvironmentSkillDescriptionOverlap:
 				identity = append(identity, e.Source.SpanSHA256)
 			}
 
@@ -65,6 +83,30 @@ func relationshipIndex(doc *report.Document, paths map[string]string) map[string
 		key := string(data)
 		indexed[fmt.Sprintf("%s/%d", key, counts[key])] = observation
 		counts[key]++
+	}
+
+	return indexed
+}
+
+// Imported tools are identified by their catalog source and decoded name. The
+// original name span remains evidence, including any JSON escape sequences.
+func catalogToolIndex(targets []report.TargetResult) map[catalogToolEvidence]catalogToolIdentity {
+	indexed := map[catalogToolEvidence]catalogToolIdentity{}
+
+	for _, target := range targets {
+		for _, file := range target.Analysis.Metadata.Files {
+			if file.MCP == nil {
+				continue
+			}
+
+			for _, tool := range file.MCP.Tools {
+				i := slices.IndexFunc(tool.Fields, func(field report.MetadataField) bool { return field.Name == "name" })
+				if i >= 0 {
+					evidence := catalogToolEvidence{target.ID, tool.Fields[i].Source}
+					indexed[evidence] = catalogToolIdentity{file.MCP.Identity.ValueSHA256, tool.NameSHA256}
+				}
+			}
+		}
 	}
 
 	return indexed

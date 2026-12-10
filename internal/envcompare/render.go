@@ -32,6 +32,7 @@ func (r Comparison) Write(w io.Writer, format report.Format) error {
 
 	r.writeRootSummary(&b, format)
 	r.writeRelationshipSummary(&b, format)
+	r.writeSavedMCPCatalogGaps(&b, format)
 
 	b.WriteString("Root identifiers are operator-selected boundaries; activation is not inferred. Both versions were rescanned with the current configuration.\n\n")
 
@@ -63,6 +64,24 @@ func (r Comparison) Write(w io.Writer, format report.Format) error {
 	_, err := w.Write(b.Bytes())
 
 	return err
+}
+
+func (r Comparison) writeSavedMCPCatalogGaps(b *bytes.Buffer, format report.Format) {
+	prior := r.PreviousEnvironment
+	if prior == nil || prior.Run.Environment == nil {
+		return
+	}
+
+	for _, gap := range prior.Run.Environment.MCPCatalogGaps {
+		root := evidenceRoot(prior, gap.TargetID, r.Roots, true)
+		fmt.Fprintf(b, "Saved environment MCP catalog gap %s: %s, %s", gap.Code, quoteSnapshotPath(root, format), quoteSnapshotPath(gap.Path, format))
+
+		if gap.Source != nil {
+			fmt.Fprintf(b, ", bytes %d..%d", gap.Source.ByteStart, gap.Source.ByteEnd)
+		}
+
+		b.WriteString(".\n\n")
+	}
 }
 
 // Quote source-owned paths as Markdown code spans, including embedded backticks.

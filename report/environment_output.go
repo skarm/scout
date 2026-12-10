@@ -40,6 +40,19 @@ func writeEnvironment(out *bytes.Buffer, environment *EnvironmentReport, md bool
 		_, _ = fmt.Fprintf(out, "Environment gap: %s.\n", quote(issue))
 	}
 
+	for _, gap := range environment.MCPCatalogGaps {
+		_, _ = fmt.Fprintf(out, "- MCP catalog gap %s: target %s, %s", quote(gap.Code), quote(gap.TargetID), quote(gap.Path))
+		if gap.Source != nil {
+			_, _ = fmt.Fprintf(out, ", bytes %d..%d", gap.Source.ByteStart, gap.Source.ByteEnd)
+		}
+
+		out.WriteString(".\n")
+	}
+
+	if len(environment.MCPCatalogGaps) > 0 {
+		out.WriteByte('\n')
+	}
+
 	for _, limitation := range environment.Limitations {
 		_, _ = fmt.Fprintf(out, "%s\n\n", quote(limitation))
 	}

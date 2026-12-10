@@ -86,6 +86,13 @@ root cannot create a new relationship merely by changing a target index.
 Capability combinations do not prove invocation or data flow; `not_observed` is
 not proof of remediation.
 
+Include imported MCP catalogs in the saved and current roots to compare tool
+name collisions. Comparison matches imported tools by catalog source ID and
+decoded tool name within their stable root and path. Each environment report
+records gaps in its own MCP catalog coverage. A collision missing from a side
+with incomplete coverage is `unverified`.
+[MCP catalog coverage](environment-analysis.md#mcp-catalog-coverage)
+
 Skill description overlaps are saved as `skill_description_overlap` observations.
 Scout compares the top-level YAML `description` values from captured `SKILL.md`
 files, including skills under the same root. It reports pairs with Jaccard

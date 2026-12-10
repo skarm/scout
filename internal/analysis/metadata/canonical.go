@@ -16,6 +16,11 @@ const (
 	maxCanonicalExponent    = 4096
 )
 
+// StringValueSHA256 hashes a string using the MetadataField value encoding.
+func StringValueSHA256(value string) string {
+	return canonicalHash(&jsonconfig.Node{Kind: jsonconfig.KindString, String: value})
+}
+
 // Discard token positions but retain values and types, including numbers.
 // Parser depth/node budgets bound this traversal. Object member order is not
 // a semantic parameter change; array order remains meaningful by default.

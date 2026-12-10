@@ -4,13 +4,17 @@ import (
 	"context"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/environment"
+	"github.com/skarm/scout/internal/analysis/metadata"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
+	"github.com/skarm/scout/internal/syntax/language"
+	"github.com/skarm/scout/internal/syntax/mcpsnapshot"
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/report"
 )
@@ -53,11 +57,15 @@ func surfaceParsedConfig(d document.File) bool {
 }
 
 func (b *bundleAnalysis) surfaceFact(kind, value, file string, ref report.SourceRef) {
-	if b.surface == nil || ref.Path == "" || ref.ByteEnd <= ref.ByteStart {
+	b.addSurfaceFact(file, environment.SurfaceFact{Kind: kind, Value: value, Source: ref})
+}
+
+func (b *bundleAnalysis) addSurfaceFact(file string, fact environment.SurfaceFact) {
+	if b.surface == nil || fact.Source.Path == "" || fact.Source.ByteEnd <= fact.Source.ByteStart {
 		return
 	}
 
-	if b.surface.IncludeCapabilityDetails && !report.IsComparedCapability(kind) {
+	if b.surface.IncludeCapabilityDetails && !report.IsComparedCapability(fact.Kind) {
 		return
 	}
 
@@ -67,14 +75,13 @@ func (b *bundleAnalysis) surfaceFact(kind, value, file string, ref report.Source
 		return
 	}
 
-	if len(value) > maxSurfaceFactBytes {
+	if len(fact.Value) > maxSurfaceFactBytes {
 		b.surface.Limited = true
 		return
 	}
 
-	fact := environment.SurfaceFact{Kind: kind, Value: value, Source: ref}
 	if b.surface.IncludeCapabilityDetails {
-		line, _, err := b.docs[file].Index().Position(ref.ByteStart)
+		line, _, err := b.docs[file].Index().Position(fact.Source.ByteStart)
 		if err != nil {
 			b.surface.Limited = true
 			return
@@ -91,7 +98,7 @@ func (b *bundleAnalysis) surfaceFact(kind, value, file string, ref report.Source
 		return
 	}
 
-	if len(b.surface.Facts) >= maxSurfaceFacts {
+	if !b.surfaceHasRoom() {
 		b.surface.Limited = true
 		return
 	}
@@ -102,6 +109,35 @@ func (b *bundleAnalysis) surfaceFact(kind, value, file string, ref report.Source
 
 	b.surfaceSeen[fact] = struct{}{}
 	b.surface.Facts = append(b.surface.Facts, fact)
+}
+
+func (b *bundleAnalysis) surfaceHasRoom() bool {
+	return len(b.surface.Facts)+len(b.surface.MCPSnapshotPaths) < maxSurfaceFacts
+}
+
+// Whole-file snapshot candidates contribute tools through validated metadata.
+// Keep their paths when that metadata could not be collected or retained.
+func (b *bundleAnalysis) observeMCPSnapshot(name string, units []document.Unit) bool {
+	if b.surface == nil || b.surface.IncludeCapabilityDetails {
+		return false
+	}
+
+	if !artifact.MCPSnapshotPath(name) && !slices.ContainsFunc(units, func(unit document.Unit) bool {
+		tree, ok := unit.Tree.(parse.JSONTree)
+		return ok && unit.Origin == "file" && unit.Language == language.JSON && mcpsnapshot.HasSchema(tree.Root)
+	}) {
+		return false
+	}
+
+	if b.addresses[name].Namespace == artifact.RootNamespace {
+		if b.surfaceHasRoom() && b.step() {
+			b.surface.MCPSnapshotPaths = append(b.surface.MCPSnapshotPaths, name)
+		} else {
+			b.surface.Limited = true
+		}
+	}
+
+	return true
 }
 
 func (b *bundleAnalysis) observeServerNames(d document.File, u document.Unit, n *jsonconfig.Node) {
@@ -130,8 +166,12 @@ func (b *bundleAnalysis) observeServerNames(d document.File, u document.Unit, n 
 				continue
 			}
 
-			ref := b.unitRef(d, u, member.KeySpan)
-			b.surfaceFact("mcp_identifier", member.Key, ref.Path, ref)
+			fact := environment.SurfaceFact{Kind: report.EnvironmentMCPIdentifier, Value: member.Key, Source: b.unitRef(d, u, member.KeySpan)}
+			if u.Origin == "file" && !b.surface.IncludeCapabilityDetails && len(member.Key) <= maxSurfaceFactBytes {
+				fact.MCPSourceID = metadata.StringValueSHA256(member.Key)
+			}
+
+			b.addSurfaceFact(fact.Source.Path, fact)
 		}
 	}
 }

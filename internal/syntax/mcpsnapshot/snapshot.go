@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
@@ -34,6 +35,12 @@ const (
 // Document retains nodes in one bounded parsed snapshot, with original spans.
 type Document struct {
 	Root, Source, Initialize, List *jsonconfig.Node
+}
+
+// HasSchema identifies versioned snapshot envelopes, including unsupported versions.
+func HasSchema(root *jsonconfig.Node) bool {
+	schema, _ := root.Get(fieldSchema).Text()
+	return strings.HasPrefix(schema, "scout.mcp-snapshot/")
 }
 
 // Create wraps an imported {initialize: InitializeResult, tools: ListToolsResult}

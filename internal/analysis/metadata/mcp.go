@@ -3,7 +3,6 @@ package metadata
 import (
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/capture/artifact"
@@ -15,15 +14,16 @@ import (
 )
 
 func collectMCPSnapshot(d document.File, r *report.MetadataReport) (bool, bool) {
-	candidate := strings.HasSuffix(strings.ToLower(d.Artifact().Metadata().Path), ".mcp-snapshot.json")
+	path := d.Artifact().Metadata().Path
+	candidate := artifact.MCPSnapshotPath(path)
+
 	for _, u := range d.Units() {
 		tree, ok := u.Tree.(parse.JSONTree)
 		if !ok || u.Origin != "file" || u.Language != language.JSON {
 			continue
 		}
 
-		schema, _ := tree.Root.Get("schema").Text()
-		if !candidate && !strings.HasPrefix(schema, "scout.mcp-snapshot/") {
+		if !candidate && !mcpsnapshot.HasSchema(tree.Root) {
 			continue
 		}
 
