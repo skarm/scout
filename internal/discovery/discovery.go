@@ -64,6 +64,8 @@ type Snapshot struct {
 	Issues      []Issue      `json:"issues"`
 	Limitations []string     `json:"limitations"`
 	Selection   *Selection   `json:"selection,omitempty"`
+	// Coverage describes this live run and is published by discover outside strict checkpoint JSON.
+	Coverage *Coverage `json:"-"`
 
 	protectedInputs []string
 	boundRoots      map[string]string
@@ -130,6 +132,8 @@ type builder struct {
 	sourcePaths                sourcePathAliases
 	protected                  map[string]bool
 	projectRoots, projectNames []string
+	coverageKeys               []coverageKey
+	coverageGaps               map[coverageKey][]string
 }
 
 // Discover reads only selected homes, selected project ancestors and fixed system
@@ -154,6 +158,7 @@ func Discover(ctx context.Context, options Options) (Snapshot, error) {
 			"Scan targets are configuration files and skill/plugin roots, including disabled declarations; discovery is not a transactional filesystem snapshot.",
 		},
 	}}
+	b.coverageGaps = make(map[coverageKey][]string)
 	b.protectLocations()
 	b.prepareProjects()
 	b.user()
@@ -163,11 +168,14 @@ func Discover(ctx context.Context, options Options) (Snapshot, error) {
 		b.system()
 	}
 
+	b.out.Coverage = b.summarizeCoverage()
+
 	return b.finish()
 }
 
 func (b *builder) issue(code, name string) {
 	b.out.Complete = false
+	b.coverageGap(code)
 
 	issue := Issue{Code: code, Path: name}
 	if !slices.Contains(b.out.Issues, issue) {

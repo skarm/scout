@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -49,6 +50,43 @@ func TestDiscoverInventoryAndOrdinaryScan(t *testing.T) {
 	var ordinary report.Document
 	if json.Unmarshal(direct.Bytes(), &ordinary) != nil || directCode != code || ordinary.Run.Digest != document.Run.Digest {
 		t.Fatal("discovery changed the ordinary scan or its policy result")
+	}
+}
+
+func TestDiscoverPublishesCoverageAcrossInventoryFormats(t *testing.T) {
+	home := t.TempDir()
+	discoverySkill(t, home, "helper", "Summarize notes.")
+	args := []string{"discover", "--agent", "codex", "--home", home, "--system=false", "--no-project", "--kind", "mcp-server"}
+	var out, diagnostics bytes.Buffer
+	if code := cli.Run(context.Background(), append(args, "--format", "json"), &out, &diagnostics); code != 0 {
+		t.Fatalf("JSON inventory failed: code=%d diagnostics=%s", code, &diagnostics)
+	}
+
+	var inventory struct {
+		discovery.Snapshot
+		Coverage *discovery.Coverage `json:"coverage"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &inventory); err != nil || inventory.Coverage == nil || inventory.Coverage.OS != runtime.GOOS ||
+		len(inventory.Coverage.Clients) != 1 || inventory.Coverage.Clients[0].Agent != report.HostCodex || len(inventory.Targets) != 0 {
+		t.Fatalf("coverage was missing or selection altered: %v, %s", err, &out)
+	}
+	for _, format := range []struct {
+		name  string
+		lines []string
+	}{
+		{"text", []string{"Discovery coverage (OS: " + runtime.GOOS + ")", "state=declared_only, configuration_precedence=unresolved, runtime_tools=not_checked", "skill: checked (declarations=1, settings=0)", "origin system: skipped (system_disabled)", "origin project: skipped (no_project_selected)"}},
+		{"yaml", []string{"coverage:", `os: "` + runtime.GOOS + `"`, `state_basis: "declared_only"`, `configuration_precedence: "unresolved"`, `runtime_tools: "not_checked"`, "skipped_origins:", "system_disabled", "no_project_selected"}},
+	} {
+		out.Reset()
+		diagnostics.Reset()
+		if code := cli.Run(context.Background(), append(args, "--format", format.name), &out, &diagnostics); code != 0 {
+			t.Fatalf("%s inventory failed: code=%d diagnostics=%s", format.name, code, &diagnostics)
+		}
+		for _, expected := range format.lines {
+			if !strings.Contains(out.String(), expected) {
+				t.Errorf("%s inventory missing %q in %s", format.name, expected, &out)
+			}
+		}
 	}
 }
 

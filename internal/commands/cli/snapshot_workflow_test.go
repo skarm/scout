@@ -57,6 +57,18 @@ func TestSnapshotDiscoverRepeatDetectsNewAndRemovedComponents(t *testing.T) {
 	if code, _ := runCheckpoint(t, args); code != 0 {
 		t.Fatal("discovery snapshot failed", code)
 	}
+	saved, err := os.ReadFile(checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive struct {
+		Discovery struct {
+			Inventory map[string]json.RawMessage `json:"inventory"`
+		} `json:"discovery"`
+	}
+	if err := json.Unmarshal(saved, &archive); err != nil || len(archive.Discovery.Inventory) == 0 || archive.Discovery.Inventory["coverage"] != nil {
+		t.Fatalf("discovery archive must retain its checkpoint schema: %v", err)
+	}
 	// A later command must not inherit new process home overrides or cwd.
 	other := t.TempDir()
 	discoverySkill(t, other, "unrelated", "Private unrelated source")

@@ -72,6 +72,8 @@ func (t *tree) serverDeclarations(n *jsonconfig.Node, source, key, kind, invalid
 		return
 	}
 
+	defer t.trackKinds(kind)()
+
 	if n.Kind != jsonconfig.KindObject {
 		t.b.issue(invalid, t.absolute(source))
 		return
@@ -106,24 +108,39 @@ func (t *tree) serverDeclarations(n *jsonconfig.Node, source, key, kind, invalid
 }
 
 func (t *tree) mcpFile(name string) {
+	defer t.trackKinds(kindMCPServer)()
+
 	if n := t.config(name, false); n != nil {
 		t.servers(n.Get(mcpServersField), name, mcpServersPointer)
 	}
 }
 
 func (t *tree) codexConfig(name string) {
+	defer t.trackKinds(kindMCPServer, "plugin", "skill")()
+
 	n := t.config(name, false)
 	if n == nil {
 		return
 	}
 
 	t.servers(n.Get(fieldMCPServersSnake), name, "/"+fieldMCPServersSnake)
+	t.codexPluginSettings(n.Get(fieldPlugins), name)
+	t.codexSkillSettings(n.Get(fieldSkills), name)
+}
 
-	if plugins := n.Get(fieldPlugins); plugins != nil && plugins.Kind != jsonconfig.KindObject {
-		t.b.issue(codeInvalidEnablement, t.absolute(name))
+func (t *tree) codexPluginSettings(plugins *jsonconfig.Node, name string) {
+	if plugins == nil {
+		return
 	}
 
-	for _, entry := range n.GetOrEmpty(fieldPlugins).Members {
+	defer t.trackKinds("plugin")()
+
+	if plugins.Kind != jsonconfig.KindObject {
+		t.b.issue(codeInvalidEnablement, t.absolute(name))
+		return
+	}
+
+	for _, entry := range plugins.Members {
 		enabled := entry.Value.Get(fieldEnabled)
 		if entry.Value.Kind != jsonconfig.KindObject || enabled != nil && enabled.Kind != jsonconfig.KindBool {
 			t.b.issue(codeInvalidEnablement, t.absolute(name))
@@ -131,11 +148,17 @@ func (t *tree) codexConfig(name string) {
 			t.setting("plugin", entry.Key, declaredState(enabled.Bool), name, "/plugins/"+pointer(entry.Key)+"/enabled")
 		}
 	}
+}
 
-	skills := n.Get(fieldSkills)
+func (t *tree) codexSkillSettings(skills *jsonconfig.Node, name string) {
+	if skills == nil {
+		return
+	}
+
+	defer t.trackKinds("skill")()
 
 	config := skills.Get(fieldConfig)
-	if skills != nil && skills.Kind != jsonconfig.KindObject || config != nil && config.Kind != jsonconfig.KindArray {
+	if skills.Kind != jsonconfig.KindObject || config != nil && config.Kind != jsonconfig.KindArray {
 		t.b.issue(codeInvalidEnablement, t.absolute(name))
 	}
 
@@ -152,6 +175,8 @@ func (t *tree) codexConfig(name string) {
 }
 
 func (t *tree) plugins(root string) {
+	defer t.b.trackCoverage(coverageKey{t.agent, "plugin", ""})()
+
 	// Scan every nonempty known cache, even when a package has no manifest or
 	// only components outside the metadata inventory's skill/MCP subset.
 	if t.walk(root, 0, func(dir string) bool { return t.pluginAt(dir) || t.manifestlessPluginAt(dir, root) }) {
@@ -160,6 +185,8 @@ func (t *tree) plugins(root string) {
 }
 
 func (t *tree) pluginAt(dir string) bool {
+	defer t.b.trackCoverage(coverageKey{t.agent, "plugin", ""})()
+
 	var plain *jsonconfig.Node
 
 	for i, relative := range pluginManifests(t.agent) {
@@ -229,6 +256,8 @@ func pluginManifests(host string) []string {
 }
 
 func (t *tree) pluginSkills(dir string, declared *jsonconfig.Node) {
+	defer t.trackKinds("skill")()
+
 	root := path.Join(dir, "skills")
 	if t.agent == report.HostZCode {
 		t.geminiSkills(root)
@@ -266,6 +295,7 @@ func (t *tree) manifestlessPluginAt(dir, root string) bool {
 
 	plugin := *t
 	plugin.scope, plugin.plugin = "plugin", name
+	plugin.infersPlugin = true
 	before := len(t.b.out.Components)
 
 	plugin.pluginSkills(dir, nil)
@@ -291,10 +321,21 @@ func (t *tree) pluginPaths(n *jsonconfig.Node, dir, source, key string, skills b
 		return
 	}
 
+	kind := kindMCPServer
+	if skills {
+		kind = "skill"
+	}
+
+	defer t.trackKinds(kind)()
+
+	t.pluginPathEntries(n, dir, source, key, skills)
+}
+
+func (t *tree) pluginPathEntries(n *jsonconfig.Node, dir, source, key string, skills bool) {
 	switch n.Kind {
 	case jsonconfig.KindArray:
 		for i, item := range n.Elements {
-			t.pluginPaths(item, dir, source, key+"/"+strconv.Itoa(i), skills)
+			t.pluginPathEntries(item, dir, source, key+"/"+strconv.Itoa(i), skills)
 		}
 	case jsonconfig.KindObject:
 		if skills {

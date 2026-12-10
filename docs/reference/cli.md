@@ -126,6 +126,8 @@ roots to the existing Scanner. See [locations, format and limits](../user/discov
 
 Inventory uses `scout.environment/v1`; exit 0 means complete within the documented
 surface, and 2 means error or incomplete discovery. It is not a policy decision.
+It includes [discovery coverage](../user/discovery.md#discovery-coverage) for the
+current OS, with scope and component detail for Codex and Claude Code.
 `--scan` requires complete discovery and 1..32 roots; it returns the ordinary scan
 report and exit code. Declaration states do not establish component activation.
 

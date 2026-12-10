@@ -15,6 +15,8 @@ func (t *tree) claudeHookGroups(hooks *jsonconfig.Node, location, file, key stri
 		return
 	}
 
+	defer t.trackKinds(kindHook)()
+
 	if hooks.Kind != jsonconfig.KindObject {
 		t.b.issue(codeInvalidPluginHooks, t.absolute(file))
 		return

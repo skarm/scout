@@ -10,6 +10,7 @@ import (
 
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
+	"github.com/skarm/scout/report"
 )
 
 const (
@@ -40,18 +41,23 @@ const codeInvalidRoot = "invalid_root"
 
 func (b *builder) user() {
 	for _, agent := range b.agents {
-		override := *agent.homeOverride(&b.options)
-		b.open(b.options.Home, agent.id, "user", true, func(t *tree) {
-			t.readLocations(agent.user)
+		b.userRoots(agent)
+	}
+}
 
-			if override == "" {
-				t.readLocations(agent.defaultHome)
-			}
-		})
+func (b *builder) userRoots(agent agentLayout) {
+	override := *agent.homeOverride(&b.options)
 
-		if override != "" {
-			b.open(override, agent.id, "user", false, func(t *tree) { t.readLocations(agent.relocated) })
+	b.openUser(b.options.Home, agent.id, true, override == "", func(t *tree) {
+		t.readLocations(agent.user)
+
+		if override == "" {
+			t.readLocations(agent.defaultHome)
 		}
+	})
+
+	if override != "" {
+		b.openUser(override, agent.id, false, true, func(t *tree) { t.readLocations(agent.relocated) })
 	}
 }
 
@@ -81,6 +87,8 @@ func (t *tree) claude(base string) {
 }
 
 func (t *tree) claudeGlobal(name string) {
+	defer t.b.trackCoverage(coverageKey{t.agent, "user", kindMCPServer}, coverageKey{t.agent, "project", kindMCPServer})()
+
 	// The ordinary and explicit agent homes can refer to the same root.
 	if _, found := t.b.sources[t.absolute(name)]; found {
 		return
@@ -92,9 +100,28 @@ func (t *tree) claudeGlobal(name string) {
 	}
 
 	t.servers(n.Get(mcpServersField), name, mcpServersPointer)
+	t.claudeProjectRegistrations(name, n.Get(fieldProjects))
+}
 
-	for _, project := range n.GetOrEmpty(fieldProjects).Members {
+func (t *tree) claudeProjectRegistrations(name string, projects *jsonconfig.Node) {
+	if projects == nil || len(t.b.options.Projects) == 0 {
+		return
+	}
+
+	defer t.b.trackCoverage(coverageKey{t.agent, "project", kindMCPServer})()
+
+	if projects.Kind != jsonconfig.KindObject {
+		t.b.issue(codeInvalidMCPConfig, t.absolute(name))
+		return
+	}
+
+	for _, project := range projects.Members {
 		if !filepath.IsAbs(project.Key) || !t.b.selectedProject(project.Key) {
+			continue
+		}
+
+		if project.Value.Kind != jsonconfig.KindObject {
+			t.b.issue(codeInvalidMCPConfig, t.absolute(name))
 			continue
 		}
 
@@ -122,6 +149,8 @@ func (b *builder) selectedProject(name string) bool {
 // Resolve only caller-selected paths, before reading registrations. Configuration
 // keys remain data: they never cause filesystem access outside these roots.
 func (b *builder) prepareProjects() {
+	defer b.trackProjectCoverage()()
+
 	for _, selected := range b.options.Projects {
 		absolute, err := filepath.Abs(selected)
 		if err != nil {
@@ -158,6 +187,8 @@ func (b *builder) prepareProjects() {
 }
 
 func (b *builder) projects() {
+	defer b.trackProjectCoverage()()
+
 	for _, root := range b.projectRoots {
 		if b.stopped || b.ctx.Err() != nil {
 			return
@@ -170,10 +201,7 @@ func (b *builder) projects() {
 func (b *builder) ancestors(dir, boundary string) {
 	for depth := 0; depth < maxDiscoveryAncestorDepth && !b.stopped && b.ctx.Err() == nil; depth++ {
 		for _, agent := range b.agents {
-			b.open(dir, agent.id, "project", true, func(t *tree) {
-				t.project = t.base
-				t.readLocations(agent.project)
-			})
+			b.projectLocations(dir, agent)
 		}
 
 		if dir == boundary {
@@ -189,6 +217,15 @@ func (b *builder) ancestors(dir, boundary string) {
 	if !b.stopped && b.ctx.Err() == nil {
 		b.issue(codeAncestorLimit, dir)
 	}
+}
+
+func (b *builder) projectLocations(dir string, agent agentLayout) {
+	defer b.trackCoverage(coverageKey{agent.id, "project", ""}, coverageKey{agent.id, "plugin", ""})()
+
+	b.open(dir, agent.id, "project", true, func(t *tree) {
+		t.project = t.base
+		t.readLocations(agent.project)
+	})
 }
 
 func projectParent(dir, home string) string {
@@ -219,12 +256,25 @@ func (t *tree) claudeProject(base string) {
 func (b *builder) system() {
 	for _, agent := range b.agents {
 		if root := agent.systemRoot(); root != "" {
-			b.open(root, agent.id, "system", false, func(t *tree) { t.readLocations(agent.system) })
+			b.systemLocations(root, agent)
 		}
 	}
 }
 
+func (b *builder) systemLocations(root string, agent agentLayout) {
+	keys := []coverageKey{{agent.id, "system", ""}}
+	if agent.id == report.HostCodex {
+		keys = append(keys, coverageKey{agent.id, "plugin", ""})
+	}
+
+	defer b.trackCoverage(keys...)()
+
+	b.open(root, agent.id, "system", false, func(t *tree) { t.readLocations(agent.system) })
+}
+
 func (t *tree) commands(root string) {
+	defer t.trackKinds("command")()
+
 	before := len(t.b.out.Components)
 	t.walk(root, 0, func(dir string) bool {
 		for _, entry := range t.entries(dir) {
@@ -247,6 +297,8 @@ func (t *tree) commands(root string) {
 }
 
 func (t *tree) settings(source string) {
+	defer t.trackKinds(kindHook, "plugin", kindMCPServer)()
+
 	if n := t.config(source, false); n != nil {
 		t.claudeHooks(n.Get("hooks"), source)
 		t.enablement(n.Get(fieldEnabledPlugins), source, "/"+fieldEnabledPlugins, "plugin")
@@ -261,6 +313,8 @@ func (t *tree) enablementList(n *jsonconfig.Node, source, key, kind string, enab
 	if n == nil {
 		return
 	}
+
+	defer t.trackKinds(kind)()
 
 	if n.Kind != jsonconfig.KindArray {
 		t.b.issue(codeInvalidEnablement, t.absolute(source))
@@ -284,6 +338,8 @@ func (t *tree) enablement(n *jsonconfig.Node, source, key, kind string) {
 	if n == nil {
 		return
 	}
+
+	defer t.trackKinds(kind)()
 
 	if n.Kind != jsonconfig.KindObject {
 		t.b.issue(codeInvalidEnablement, t.absolute(source))

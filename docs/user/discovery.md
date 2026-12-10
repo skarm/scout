@@ -246,6 +246,7 @@ plugin, skill and MCP settings separately from component declarations.
 Claude's per-project `disabledMcpServers` and `enabledMcpServers` lists come from
 `projects.<path>` in `.claude.json` for selected projects. Their source keys remain
 distinct from the `enabledMcpjsonServers` / `disabledMcpjsonServers` approval settings.
+Malformed registration data for a selected project marks discovery incomplete.
 
 Names and paths are untrusted metadata. Configuration values such as commands,
 arguments, headers, credentials, URLs and skill bodies are not copied to the
@@ -259,6 +260,35 @@ Inventory exit code 0 means discovery of the documented surface completed. Code 
 means invalid input, an unreadable/unsupported part, a limit, cancellation or an
 output failure. A partial inventory retains components and explicit `issues`.
 It is not a security verdict.
+
+### Discovery coverage
+
+Text, JSON and YAML inventories report the running OS (`coverage.os`) and the
+selected clients (`coverage.clients`). Codex and Claude Code break coverage down
+by `system`, `user`, `project` and `plugin` for skills, plugins, MCP servers,
+hooks and commands. The system row includes the platform-specific search root.
+The plugin row lists `skipped_origins` when an omitted scope can contain plugins.
+Other clients report `detailed_coverage_unavailable` alongside their regular inventory.
+
+- `checked` means the supported locations yielded a declaration or setting.
+- `empty` with `no_declarations` means the known optional locations were absent
+  or yielded no matching declarations or settings.
+- `skipped` reports an omitted scope, with `system_disabled` or `no_project_selected`.
+- `unsupported` with `kind_not_in_scope` marks a scope and kind outside the discovery layout.
+- `partial` lists the applicable `issues` codes, such as `invalid_config`,
+  `symlink_refused`, `byte_limit`, `entry_limit` or `cancelled`. See `issues` for
+  affected paths. A failure at a shared file, root or traversal can affect several rows.
+
+`declarations` counts components and `settings` counts separately inventoried
+enablement entries. Scan selection filters leave both counts and coverage intact.
+`state_basis: declared_only` describes the source of state and
+`runtime_tools: not_checked` means tool availability is unknown to discovery.
+`configuration_precedence: unresolved` preserves all captured declarations.
+`precedence_reasons` identifies missing context. Codex loads project overrides
+only for trusted projects. For same-name registrations in Claude Code, local
+registrations take precedence over project and then user registrations, subject
+to managed configuration and project approvals. Managed sources and session
+overrides can also change the effective configuration. [Codex configuration precedence](https://developers.openai.com/codex/config-basic#configuration-precedence) · [Claude Code MCP precedence](https://code.claude.com/docs/en/mcp#scope-hierarchy-and-precedence)
 
 Inventory `--output` must be outside selected agent configuration directories,
 skill roots and configuration files, including locations skipped because of limits,

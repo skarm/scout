@@ -35,6 +35,7 @@ type tree struct {
 	root               *rootfs.Root
 	base, agent, scope string
 	plugin, project    string
+	infersPlugin       bool
 }
 
 // Only caller-selected roots are canonicalized. Every descendant is opened
@@ -257,6 +258,8 @@ func (t *tree) component(kind, name, location, source, key, state string) {
 }
 
 func (t *tree) skills(root string) {
+	defer t.trackSkillSearch()()
+
 	before := len(t.b.out.Components)
 	t.walk(root, 0, func(dir string) bool { return t.skill(dir, path.Base(dir)) })
 

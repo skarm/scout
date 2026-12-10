@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -287,11 +288,20 @@ func discoveryHarness(agent string, targets []string) string {
 
 func writeInventory(w io.Writer, snapshot discovery.Snapshot, format string) error {
 	if structuredFormat(format) {
-		return writeStructured(w, format, snapshot)
+		return writeStructured(w, format, struct {
+			discovery.Snapshot
+			Coverage *discovery.Coverage `json:"coverage,omitempty"`
+		}{Snapshot: snapshot, Coverage: snapshot.Coverage})
 	}
 
 	if _, err := fmt.Fprintf(w, "Environment: complete=%t, components=%d, scan roots=%d\n", snapshot.Complete, len(snapshot.Components), len(snapshot.Targets)); err != nil {
 		return err
+	}
+
+	if snapshot.Coverage != nil {
+		if err := writeDiscoveryCoverage(w, snapshot.Coverage); err != nil {
+			return err
+		}
 	}
 
 	if snapshot.Selection != nil {
@@ -326,6 +336,67 @@ func writeInventory(w io.Writer, snapshot discovery.Snapshot, format string) err
 
 	for _, limitation := range snapshot.Limitations {
 		if _, err := fmt.Fprintln(w, limitation); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func writeDiscoveryCoverage(w io.Writer, coverage *discovery.Coverage) error {
+	if _, err := fmt.Fprintf(w, "Discovery coverage (OS: %s)\n", coverage.OS); err != nil {
+		return err
+	}
+
+	for _, client := range coverage.Clients {
+		line := fmt.Sprintf("  %s [state=%s, configuration_precedence=%s, runtime_tools=%s]", client.Agent, client.StateBasis, client.ConfigurationPrecedence, client.RuntimeTools)
+		if client.Reason != "" {
+			line += " " + client.Reason
+		}
+
+		if _, err := fmt.Fprintln(w, line); err != nil {
+			return err
+		}
+
+		if len(client.PrecedenceReasons) > 0 {
+			if _, err := fmt.Fprintf(w, "    Configuration precedence: %s\n", strings.Join(client.PrecedenceReasons, ", ")); err != nil {
+				return err
+			}
+		}
+
+		for _, scope := range client.Scopes {
+			if err := writeDiscoveryScopeCoverage(w, scope); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func writeDiscoveryScopeCoverage(w io.Writer, scope discovery.ScopeCoverage) error {
+	label := scope.Scope
+	if scope.Root != "" {
+		label += " (" + strconv.Quote(scope.Root) + ")"
+	}
+
+	if _, err := fmt.Fprintf(w, "    %s\n", label); err != nil {
+		return err
+	}
+
+	for _, origin := range scope.SkippedOrigins {
+		if _, err := fmt.Fprintf(w, "      origin %s: skipped (%s)\n", origin.Scope, origin.Reason); err != nil {
+			return err
+		}
+	}
+
+	for _, kind := range scope.Kinds {
+		line := fmt.Sprintf("      %s: %s (declarations=%d, settings=%d)", kind.Kind, kind.Status, kind.Declarations, kind.Settings)
+		if len(kind.Reasons) > 0 {
+			line += " " + strings.Join(kind.Reasons, ", ")
+		}
+
+		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}
 	}

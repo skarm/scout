@@ -37,16 +37,7 @@ func (t *tree) portablePlugin(dir, file string, manifest *jsonconfig.Node, versi
 	plugin := *t
 	plugin.scope, plugin.plugin = "plugin", metadata.Name
 	plugin.component("plugin", metadata.Name, dir, file, "", "unknown")
-
-	for _, entry := range plugin.entries(path.Join(dir, agentplugins.SkillsDir)) {
-		base := path.Join(dir, agentplugins.SkillsDir, entry.Name())
-		if entry.Type()&os.ModeSymlink != 0 {
-			plugin.b.issue(codeSymlinkRefused, plugin.absolute(base))
-		} else if entry.IsDir() {
-			plugin.skill(base, entry.Name())
-		}
-	}
-
+	plugin.portableSkills(path.Join(dir, agentplugins.SkillsDir))
 	plugin.portableMCP(path.Join(dir, agentplugins.MCPFile), version)
 
 	if version == agentplugins.V1_1 && t.agent != report.HostQwenCode {
@@ -62,7 +53,22 @@ func (t *tree) portablePlugin(dir, file string, manifest *jsonconfig.Node, versi
 	}
 }
 
+func (t *tree) portableSkills(dir string) {
+	defer t.trackKinds("skill")()
+
+	for _, entry := range t.entries(dir) {
+		base := path.Join(dir, entry.Name())
+		if entry.Type()&os.ModeSymlink != 0 {
+			t.b.issue(codeSymlinkRefused, t.absolute(base))
+		} else if entry.IsDir() {
+			t.skill(base, entry.Name())
+		}
+	}
+}
+
 func (t *tree) portableCodexHooks(dir, file string, manifest *jsonconfig.Node) {
+	defer t.trackKinds(kindHook)()
+
 	settings := agentplugins.OpenAISettings(manifest)
 	key := "/extensions/com.openai/hooks"
 
@@ -93,6 +99,8 @@ func (t *tree) portableCodexHooks(dir, file string, manifest *jsonconfig.Node) {
 }
 
 func (t *tree) portableMCP(file string, version agentplugins.Version) {
+	defer t.trackKinds(kindMCPServer)()
+
 	n := t.config(file, false)
 	if n == nil {
 		return
@@ -123,6 +131,8 @@ func (t *tree) portableMCP(file string, version agentplugins.Version) {
 }
 
 func (t *tree) portableHooks(dir string, version agentplugins.Version) {
+	defer t.trackKinds(kindHook)()
+
 	file := path.Join(dir, agentplugins.HooksFile)
 
 	n := t.config(file, false)
