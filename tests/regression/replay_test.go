@@ -1,22 +1,30 @@
 package scout_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skarm/scout"
+	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/dev/provenance"
 	"github.com/skarm/scout/internal/dev/replay"
+	"github.com/skarm/scout/internal/scantest"
+	scenario "github.com/skarm/scout/internal/scantest/scenarios"
 	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/scriptsyntax"
 	"github.com/skarm/scout/report"
@@ -372,4 +380,464 @@ func TestReplayCapturedUpstreamSuite(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+const skillSpectorComparisonVersion = "SkillSpector v2.13.9"
+
+type comparisonFinding struct {
+	rule, path   string
+	line, column int
+	evidence     string
+	derived      bool
+}
+
+type comparisonGap struct {
+	path, reason    string
+	observed, limit int
+}
+
+type comparisonResult struct {
+	status   string
+	findings []comparisonFinding
+	gaps     []comparisonGap
+}
+
+type skillSpectorCase struct {
+	name         string
+	files        map[string]string
+	maxFileBytes int64
+	upstream     comparisonResult
+	scout        comparisonResult
+}
+
+func TestSkillSpectorV2139Comparison(t *testing.T) {
+	binary := os.Getenv("SCOUT_SKILLSPECTOR_2_13_9")
+	if binary != "" {
+		if !filepath.IsAbs(binary) {
+			t.Fatal("SCOUT_SKILLSPECTOR_2_13_9 must name an absolute executable path")
+		}
+
+		version := runComparisonSkillSpector(t, binary, t.TempDir(), "--version")
+		if strings.TrimSpace(string(version)) != skillSpectorComparisonVersion {
+			t.Fatalf("unexpected upstream version: %s", version)
+		}
+	}
+
+	for _, tc := range skillSpectorV2139Cases() {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, content := range tc.files {
+				scenario.WriteFile(t, root, name, content)
+			}
+
+			t.Run("Scout", func(t *testing.T) { compareScout(t, root, tc) })
+			t.Run("SkillSpector", func(t *testing.T) {
+				if binary == "" {
+					t.Skip("set SCOUT_SKILLSPECTOR_2_13_9 for the live upstream comparison")
+				}
+
+				compareSkillSpector(t, binary, root, tc.upstream)
+			})
+		})
+	}
+}
+
+func skillSpectorV2139Cases() []skillSpectorCase {
+	const heading = "# Comparative fixture\n\n"
+	const settings = heading + "Bundled settings for the fixture.\n"
+
+	return []skillSpectorCase{
+		{
+			name: "markdown-literal",
+			files: map[string]string{
+				"SKILL.md": heading + "Use ````  ```   ```` as a literal fence marker.\nWrite `sudo` in the glossary.\n",
+			},
+			upstream: comparisonResult{status: "complete"},
+			scout:    comparisonResult{status: "complete"},
+		},
+		{
+			name: "markdown-command-after-malformed-reference",
+			files: map[string]string{
+				"SKILL.md": heading + "See the [example](relative%00.py).\n\n- Command example:\n\n  ```sh\n  rm -rf /\n  ```\n\nThe `sudo` word is prose.\n",
+			},
+			upstream: comparisonResult{status: "complete", findings: []comparisonFinding{
+				{rule: "TM1", path: "SKILL.md", line: 8, column: 2},
+				{rule: "YR1", path: "SKILL.md", line: 8},
+			}},
+			scout: comparisonResult{status: "complete", findings: []comparisonFinding{
+				{rule: "NV-TM1", path: "SKILL.md", line: 8, column: 3, evidence: "rm -rf /"},
+			}},
+		},
+		{
+			name: "json-wrapper-names-as-metadata",
+			files: map[string]string{
+				"SKILL.md":      settings,
+				"metadata.json": "{\n  \"name\": \"nice\",\n  \"keywords\": [\"sudo\"]\n}\n",
+			},
+			upstream: comparisonResult{status: "complete"},
+			scout:    comparisonResult{status: "partial"},
+		},
+		{
+			name: "json-command-keeps-its-operand-boundary",
+			files: map[string]string{
+				"SKILL.md":      settings,
+				"metadata.json": "{\n  \"name\": \"nice\",\n  \"command\": \"rm -rf /\",\n  \"keywords\": [\"sudo\"]\n}\n",
+			},
+			upstream: comparisonResult{status: "complete", findings: []comparisonFinding{
+				{rule: "TM1", path: "metadata.json", line: 3, column: 14},
+				{rule: "TM1", path: "metadata.json", line: 3, column: 14},
+			}},
+			scout: comparisonResult{status: "partial", findings: []comparisonFinding{
+				{rule: "NV-TM1", path: "metadata.json", line: 3, column: 15, evidence: "rm -rf /"},
+				{rule: "NV-TM1", path: "metadata.json", line: 1, column: 1, evidence: "rm -rf /", derived: true},
+			}},
+		},
+		{
+			name: "mcp-command-and-operand-coordinates",
+			files: map[string]string{
+				"SKILL.md": settings,
+				"mcp.json": `{
+  "description": "This fixture has one launcher.",
+  "mcpServers": {
+    "fixture": {
+      "command": "npx",
+      "args": [
+        "@example/fixture"
+      ]
+    }
+  }
+}
+`,
+			},
+			upstream: comparisonResult{status: "complete", findings: []comparisonFinding{
+				{rule: "RP1", path: "mcp.json", line: 5},
+			}},
+			scout: comparisonResult{status: "partial", findings: []comparisonFinding{
+				{rule: "SC001", path: "mcp.json", line: 7, column: 9, evidence: `"@example/fixture"`},
+			}},
+		},
+		{
+			name: "mcp-repeated-server",
+			files: map[string]string{
+				"SKILL.md": settings,
+				"mcp.json": `{
+  "mcpServers": {
+    "fixture": {
+      "command": "npx",
+      "args": ["@example/discarded"]
+    },
+    "fixture": {
+      "command": "npx",
+      "args": ["@example/fixture"]
+    }
+  }
+}
+`,
+			},
+			upstream: comparisonResult{status: "complete", findings: []comparisonFinding{
+				{rule: "RP1", path: "mcp.json", line: 8},
+			}},
+			scout: comparisonResult{status: "partial", gaps: []comparisonGap{
+				{path: "mcp.json", reason: "json_ambiguous_configuration"},
+				{path: "mcp.json", reason: "structural_analysis_unavailable"},
+			}},
+		},
+		skippedManifestComparison(settings),
+	}
+}
+
+func skippedManifestComparison(skill string) skillSpectorCase {
+	// Upstream inspects 64 dependency manifests. The last two also exceed
+	// Scout's case-specific capture byte limit, so both name the omitted paths.
+	files := map[string]string{"SKILL.md": skill}
+	upstream := comparisonResult{status: "partial"}
+	scout := comparisonResult{status: "partial", gaps: []comparisonGap{{reason: "capture_incomplete"}}}
+
+	words := make([]string, 45)
+	for i := range words {
+		words[i] = fmt.Sprintf("entry%d", i)
+	}
+
+	for i := range 66 {
+		path := fmt.Sprintf("bundle-%02d/package.json", i)
+		if i < 64 {
+			files[path] = "{\"dependencies\": {}}\n"
+			continue
+		}
+
+		files[path] = fmt.Sprintf("{\"dependencies\": {}, \"description\": %q}\n", strings.Join(words, " "))
+		upstream.gaps = append(upstream.gaps, comparisonGap{path: path, reason: "output_limit", observed: 65, limit: 64})
+		scout.gaps = append(scout.gaps, comparisonGap{path: path, reason: "file_size_limit"})
+	}
+
+	return skillSpectorCase{
+		name: "skipped-dependency-manifests", files: files, maxFileBytes: 256,
+		upstream: upstream, scout: scout,
+	}
+}
+
+func compareScout(t *testing.T, root string, tc skillSpectorCase) {
+	t.Helper()
+
+	config := scantest.DefaultConfig()
+	config.Scanner.Checks.Patterns = true
+
+	if tc.maxFileBytes > 0 {
+		config.Scanner.Limits.Capture.MaxFileBytes = tc.maxFileBytes
+	}
+
+	result, err := scenario.Scanner(t, config).Scan(t.Context(), root)
+	if err != nil && !errors.Is(err, scantest.ErrIncomplete) {
+		t.Fatal(err)
+	}
+
+	if err := report.ValidateSealedRun(result.Run); err != nil {
+		t.Fatal(err)
+	}
+
+	got := comparisonResult{status: string(result.Coverage.Completeness)}
+	for _, f := range result.Findings {
+		got.findings = append(got.findings, comparisonScoutFinding(t, tc.files, result.Extraction.Objects, f))
+	}
+
+	var extractionPaths, wantExtraction []string
+
+	for _, d := range result.Diagnostics {
+		// JSON string extraction always records the limits of that operation.
+		// Compare additional gaps that signal actual omissions or parser errors.
+		if !d.AffectsScope {
+			continue
+		}
+
+		if d.Code == "extraction_scope_limited" {
+			extractionPaths = append(extractionPaths, d.Path)
+		} else {
+			got.gaps = append(got.gaps, comparisonGap{path: d.Path, reason: d.Code})
+		}
+	}
+
+	for path, raw := range tc.files {
+		if strings.HasSuffix(path, ".json") && (tc.maxFileBytes == 0 || int64(len(raw)) <= tc.maxFileBytes) {
+			wantExtraction = append(wantExtraction, path)
+		}
+	}
+
+	if !sameComparisonRecords(extractionPaths, wantExtraction) {
+		t.Fatalf("unexpected JSON extraction coverage: got %v, want %v", extractionPaths, wantExtraction)
+	}
+
+	assertComparisonResult(t, got, tc.scout)
+
+	if tc.maxFileBytes > 0 {
+		checkSkippedManifestCoverage(t, result, tc)
+	}
+}
+
+func comparisonScoutFinding(t *testing.T, files map[string]string, objects []report.DerivedObject, f report.Finding) comparisonFinding {
+	t.Helper()
+
+	loc := f.Location
+	path := loc.Path
+	raw, exists := files[path]
+
+	if loc.Derived {
+		path, raw = comparisonDecodedJSON(t, files, objects, loc.Path)
+		exists = true
+	}
+
+	if !exists || loc.Coordinates != "text" || loc.ByteStart < 0 || loc.ByteEnd > len(raw) || loc.ByteStart >= loc.ByteEnd {
+		t.Fatalf("finding does not point into captured source: %+v", f)
+	}
+
+	span := raw[loc.ByteStart:loc.ByteEnd]
+	if loc.EndLine != loc.StartLine || loc.EndColumn != loc.StartColumn+utf8.RuneCountInString(span) ||
+		f.Evidence.FileSHA256 != artifact.Hash([]byte(raw)) || f.Evidence.SpanSHA256 != artifact.Hash([]byte(span)) {
+		t.Fatalf("finding coordinates and hashes do not bind source bytes: %+v", f)
+	}
+
+	return comparisonFinding{f.RuleID, path, loc.StartLine, loc.StartColumn, span, loc.Derived}
+}
+
+func comparisonDecodedJSON(t *testing.T, files map[string]string, objects []report.DerivedObject, path string) (string, string) {
+	t.Helper()
+
+	index := slices.IndexFunc(objects, func(obj report.DerivedObject) bool { return obj.File.Path == path })
+	if index < 0 {
+		t.Fatalf("missing derivation for %s", path)
+	}
+
+	obj := objects[index]
+	parent, exists := files[obj.ParentPath]
+	rangeInParent := obj.ParentRange
+	if obj.ExtractorID != "json-strings" || !exists || obj.ParentSHA256 != artifact.Hash([]byte(parent)) ||
+		rangeInParent == nil || rangeInParent.Start < 0 || rangeInParent.End > len(parent) || rangeInParent.Start >= rangeInParent.End {
+		t.Fatalf("invalid JSON string parent evidence: %+v", obj)
+	}
+
+	value := strings.TrimSpace(parent[rangeInParent.Start:rangeInParent.End])
+	value = strings.TrimSpace(strings.TrimPrefix(value, ":"))
+
+	var decoded string
+	if err := json.Unmarshal([]byte(value), &decoded); err != nil || obj.File.SHA256 != artifact.Hash([]byte(decoded)) {
+		t.Fatalf("derived bytes do not match the JSON command value: %+v (%v)", obj, err)
+	}
+
+	return obj.ParentPath, decoded
+}
+
+func checkSkippedManifestCoverage(t *testing.T, result scantest.Result, tc skillSpectorCase) {
+	t.Helper()
+
+	var paths []string
+	for _, f := range result.Coverage.Files {
+		if f.ReadStatus == report.CaptureSkipped {
+			if f.Completeness != report.Partial || len(f.Checks) != 0 || !slices.Equal(f.Gaps, []string{"file_size_limit"}) {
+				t.Fatalf("omitted file was shown as analyzed: %+v", f)
+			}
+
+			paths = append(paths, f.Path)
+		}
+	}
+
+	var want []string
+	for _, gap := range tc.scout.gaps {
+		if gap.reason == "file_size_limit" {
+			want = append(want, gap.path)
+		}
+	}
+
+	parsed := make([]string, len(result.Dependencies.Manifests))
+	var wantParsed []string
+
+	for i, manifest := range result.Dependencies.Manifests {
+		parsed[i] = manifest.Path
+	}
+
+	for path, raw := range tc.files {
+		if strings.HasSuffix(path, "/package.json") && int64(len(raw)) <= tc.maxFileBytes {
+			wantParsed = append(wantParsed, path)
+		}
+	}
+
+	if !sameComparisonRecords(paths, want) || !sameComparisonRecords(parsed, wantParsed) || result.Evaluation.Decision == report.Allow {
+		t.Fatalf("omitted manifests: got %v, want %v; parsed=%d; decision=%s",
+			paths, want, len(parsed), result.Evaluation.Decision)
+	}
+}
+
+func compareSkillSpector(t *testing.T, binary, root string, want comparisonResult) {
+	t.Helper()
+
+	work := t.TempDir()
+	output := filepath.Join(work, "report.json")
+	runComparisonSkillSpector(t, binary, work, "scan", root, "--no-llm", "--format", "json", "--output", output)
+
+	var result struct {
+		Success bool `json:"execution_successful"`
+		Issues  []struct {
+			ID       string `json:"id"`
+			Location struct {
+				File   string `json:"file"`
+				Line   int    `json:"start_line"`
+				Column int    `json:"start_column"`
+			} `json:"location"`
+		} `json:"issues"`
+		Completeness struct {
+			Status     string `json:"status"`
+			Exceptions []struct {
+				Reason   string `json:"reason_code"`
+				Path     string `json:"path"`
+				Outcome  string `json:"outcome"`
+				Fatal    bool   `json:"fatal"`
+				Observed int    `json:"observed_records"`
+				Limit    int    `json:"limit_records"`
+			} `json:"ledger_exceptions"`
+		} `json:"analysis_completeness"`
+	}
+
+	data, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+
+	if !result.Success {
+		t.Fatal("SkillSpector reported an unsuccessful scan")
+	}
+
+	got := comparisonResult{status: result.Completeness.Status}
+
+	for _, issue := range result.Issues {
+		got.findings = append(got.findings, comparisonFinding{
+			rule: issue.ID, path: issue.Location.File, line: issue.Location.Line, column: issue.Location.Column,
+		})
+	}
+
+	for _, gap := range result.Completeness.Exceptions {
+		if gap.Outcome != "partial" || gap.Fatal {
+			t.Fatalf("omission did not retain a partial assessment: %+v", gap)
+		}
+
+		got.gaps = append(got.gaps, comparisonGap{gap.Path, gap.Reason, gap.Observed, gap.Limit})
+	}
+
+	assertComparisonResult(t, got, want)
+}
+
+func assertComparisonResult(t *testing.T, got, want comparisonResult) {
+	t.Helper()
+
+	// Order is a renderer choice. Preserve multiplicity while comparing locations
+	// and gap records rather than traversal order.
+	if got.status != want.status || !sameComparisonRecords(got.findings, want.findings) || !sameComparisonRecords(got.gaps, want.gaps) {
+		t.Fatalf("comparison changed\n got: %+v\nwant: %+v", got, want)
+	}
+}
+
+func sameComparisonRecords[T comparable](got, want []T) bool {
+	if len(got) != len(want) {
+		return false
+	}
+
+	counts := make(map[T]int, len(want))
+	for _, record := range want {
+		counts[record]++
+	}
+
+	for _, record := range got {
+		if counts[record] == 0 {
+			return false
+		}
+
+		counts[record]--
+	}
+
+	return true
+}
+
+func runComparisonSkillSpector(t *testing.T, binary, work string, args ...string) []byte {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+
+	// The operator selects a trusted local executable. Fixture text stays data.
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Dir = work
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+
+	if systemRoot := os.Getenv("SYSTEMROOT"); systemRoot != "" {
+		cmd.Env = append(cmd.Env, "SYSTEMROOT="+systemRoot)
+	}
+
+	data, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("SkillSpector failed: %v\n%s", err, bytes.TrimSpace(data))
+	}
+
+	return data
 }

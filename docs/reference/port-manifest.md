@@ -13,6 +13,34 @@ prompts, guidance and the Skill Inspector workflow. Attribution is preserved in
 
 See the [source notes](../../knowledge/sources/skillspector.md), [transfer manifest](../../internal/distribution/integrations/sources/transfer-manifest.json) and [comparison inventory](../../testdata/provenance/upstream-inventory.json) for provenance. Pinned entries identify specific upstream revisions.
 
+### SkillSpector v2.13.9 comparison
+
+[`TestSkillSpectorV2139Comparison`](../../tests/regression/replay_test.go)
+records seven static comparisons against [v2.13.9](https://github.com/NVIDIA/SkillSpector/releases/tag/v2.13.9)
+at commit `9af01233e8f77a83c230829787e243e56d5c24e7`. The reference run used
+CPython 3.13.12, lockfile SHA-256 `ca01669235640b076e85c32cfbc0960fcb85af51807ef52f382d9a39267602d3`,
+and `scan --no-llm` with sandboxed network access. The earlier comparison inventories remain historical measurements.
+
+- Markdown literal fences and JSON wrapper names are benign controls. A shell
+  fence yields a finding after a malformed Markdown link. Both scanners locate
+  JSON findings at the command value, and Scout checks the exact source and
+  decoded byte spans.
+- SkillSpector locates the MCP launcher on the line with the JSON `command` field. Scout locates the
+  unpinned package argument with byte evidence. With duplicate keys, SkillSpector
+  reports the last command and Scout reports the configuration as ambiguous.
+- SkillSpector reports both skipped manifests at its 64-manifest dependency limit.
+  Scout reports the same paths when the fixture exceeds its configured capture
+  byte limit. Both retain incomplete coverage.
+
+The Scout cases run in normal regression tests. To replay the upstream cases,
+point `SCOUT_SKILLSPECTOR_2_13_9` to the absolute path of a trusted v2.13.9 installation
+from the pinned source and run the test in a network-restricted environment.
+
+```sh
+SCOUT_SKILLSPECTOR_2_13_9=/absolute/path/to/skillspector \
+  go test -tags=coreonly ./tests/regression -run '^TestSkillSpectorV2139Comparison$' -count=1
+```
+
 ## Cisco
 
 Eight YARA rules were adapted from
