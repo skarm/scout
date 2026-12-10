@@ -73,7 +73,7 @@ func (c *tomlCollector) requirement(n *jsonconfig.Node, sources pyprojectSources
 	s = strings.TrimSpace(s)
 
 	m := requirement.FindStringSubmatch(s)
-	if m == nil || m[1] == "" {
+	if m == nil || !pythonDependencyName(m[1]) {
 		c.partial = true
 		return
 	}
@@ -89,6 +89,10 @@ func (c *tomlCollector) requirement(n *jsonconfig.Node, sources pyprojectSources
 }
 
 func (c *tomlCollector) list(n *jsonconfig.Node, sources pyprojectSources) {
+	c.requirementsList(n, func(item *jsonconfig.Node) { c.requirement(item, sources) })
+}
+
+func (c *tomlCollector) requirementsList(n *jsonconfig.Node, visit func(*jsonconfig.Node)) {
 	if n == nil {
 		return
 	}
@@ -99,17 +103,12 @@ func (c *tomlCollector) list(n *jsonconfig.Node, sources pyprojectSources) {
 	}
 
 	for _, item := range n.Elements {
-		c.requirement(item, sources)
+		visit(item)
 	}
 }
 
 func (c *tomlCollector) groupedLists(n *jsonconfig.Node, sources pyprojectSources) {
-	if n == nil {
-		return
-	}
-
-	if n.Kind != jsonconfig.KindObject {
-		c.partial = true
+	if !c.table(n) {
 		return
 	}
 
@@ -118,41 +117,164 @@ func (c *tomlCollector) groupedLists(n *jsonconfig.Node, sources pyprojectSource
 	}
 }
 
+func (c *tomlCollector) table(n *jsonconfig.Node) bool {
+	if n == nil {
+		return false
+	}
+
+	if n.Kind != jsonconfig.KindObject {
+		c.partial = true
+		return false
+	}
+
+	return true
+}
+
 func (c *tomlCollector) pyproject(root *jsonconfig.Node) {
-	sources := pyprojectSourcePolicy(c.ctx, root)
+	tool := root.Get("tool")
+	poetry, pdm, hatch, uv := tool.Get("poetry"), tool.Get("pdm"), tool.Get("hatch"), tool.Get("uv")
+	poetryTables := c.poetryTables(poetry)
+	sources := pyprojectSourcePolicy(c.ctx, root, poetryTables)
+	buildSources := sources.restrict(emptyOptionLists(uv, "build-constraint-dependencies"))
+	buildSources.poetryOverrides = poetryOrigins{}
+	sources = sources.restrict(emptyOptionLists(uv, "override-dependencies", "constraint-dependencies", "exclude-dependencies"))
+	pdmSources := sources.restrict(pdmPublicSources(pdm))
+	hatchSources := sources.restrict(hatchPublicSources(c.ctx, hatch, uv))
+	standardSources := pdmSources.restrict(hatchSources.valid)
 	project := root.Get("project")
-	c.list(project.Get("dependencies"), sources)
-	c.groupedLists(project.Get("optional-dependencies"), sources)
-	c.groupedLists(root.Get("dependency-groups"), sources)
-	c.list(root.Get("build-system").Get("requires"), sources)
-	// Poetry constraints are not PEP 508 strings; retain unresolved coordinates.
-	for _, table := range []*jsonconfig.Node{root.Get("tool").Get("poetry").Get("dependencies"), root.Get("tool").Get("poetry").Get("dev-dependencies")} {
-		if table == nil {
-			continue
-		}
 
-		if table.Kind != jsonconfig.KindObject {
-			c.partial = true
-			continue
-		}
+	c.list(project.Get("dependencies"), standardSources)
+	c.groupedLists(project.Get("optional-dependencies"), standardSources)
+	c.groupedLists(root.Get("dependency-groups"), standardSources)
+	c.list(root.Get("build-system").Get("requires"), buildSources)
 
-		for _, member := range table.Members {
-			if member.Key == "python" {
-				continue
+	for _, table := range poetryTables {
+		c.poetryDependencies(table, sources)
+	}
+
+	if c.table(pdm) {
+		c.pdmGroups(pdm.Get("dev-dependencies"), pdmSources)
+	}
+
+	if c.table(hatch) {
+		c.hatchEnvironments(hatch.Get("envs"), hatchSources)
+	}
+
+	if c.table(uv) {
+		c.list(uv.Get("dev-dependencies"), sources)
+	}
+}
+
+type poetryDependencyTable struct {
+	group string
+	deps  *jsonconfig.Node
+}
+
+func (c *tomlCollector) poetryTables(poetry *jsonconfig.Node) []poetryDependencyTable {
+	if !c.table(poetry) {
+		return nil
+	}
+
+	tables := []poetryDependencyTable{{group: "main", deps: poetry.Get("dependencies")}, {group: "dev", deps: poetry.Get("dev-dependencies")}}
+	if groups := poetry.Get("group"); c.table(groups) {
+		for _, group := range groups.Members {
+			if c.table(group.Value) {
+				tables = append(tables, poetryDependencyTable{group: normalizePyPIName(group.Key), deps: group.Value.Get("dependencies")})
 			}
-
-			version, ok := member.Value.Text()
-			if !ok {
-				version, _ = member.Value.Get("version").Text()
-			}
-
-			c.add(member.Key, version, report.VersionUnresolved, member.Value, false)
-			c.partial = true
 		}
 	}
 
-	if root.Get("tool").Get("poetry").Get("group") != nil {
-		c.partial = true
+	return tables
+}
+
+func (c *tomlCollector) poetryDependencies(table poetryDependencyTable, sources pyprojectSources) {
+	if !c.table(table.deps) {
+		return
+	}
+
+	for _, member := range table.deps.Members {
+		if strings.EqualFold(member.Key, "python") {
+			continue
+		}
+
+		if !pythonDependencyName(member.Key) {
+			c.partial = true
+			continue
+		}
+
+		sourceName, _ := member.Value.Get("source").Text()
+		publicIndex := sources.poetryIndexes[strings.ToLower(sourceName)]
+		version := strings.TrimSpace(poetryVersion(member.Value, publicIndex))
+		version = strings.TrimSpace(strings.TrimPrefix(version, "=="))
+		kind := report.VersionUnresolved
+
+		if exactPyVersion.MatchString(version) && sources.permitsPoetry(table.group, member.Key, publicIndex) {
+			kind = report.VersionExactDeclaration
+		} else {
+			c.partial = true
+		}
+
+		c.add(member.Key, version, kind, member.Value, false)
+	}
+}
+
+func poetryVersion(n *jsonconfig.Node, publicIndex bool) string {
+	if version, ok := n.Text(); ok {
+		return version
+	}
+
+	// Other keys can specify a direct source or make the version conditional.
+	for _, member := range n.Members {
+		switch member.Key {
+		case "version":
+		case "source":
+			if !publicIndex {
+				return ""
+			}
+		case "optional", "allow-prereleases":
+			if member.Value.Kind != jsonconfig.KindBool {
+				return ""
+			}
+		case "extras":
+			if !isStringList(member.Value) {
+				return ""
+			}
+		default:
+			return ""
+		}
+	}
+
+	version, _ := n.Get("version").Text()
+
+	return version
+}
+
+func (c *tomlCollector) hatchEnvironments(n *jsonconfig.Node, sources pyprojectSources) {
+	if !c.table(n) {
+		return
+	}
+
+	for _, env := range n.Members {
+		if !c.table(env.Value) {
+			continue
+		}
+
+		c.list(env.Value.Get("dependencies"), sources)
+		c.list(env.Value.Get("extra-dependencies"), sources)
+
+		valid := visitHatchOverrides(env.Value.Get("overrides"), func(option jsonconfig.Member) {
+			switch strings.TrimPrefix(option.Key, "set-") {
+			case "dependencies", "extra-dependencies":
+				c.requirementsList(option.Value, func(item *jsonconfig.Node) {
+					if item.Kind == jsonconfig.KindObject {
+						item = item.Get("value")
+					}
+
+					c.requirement(item, sources.restrict(false))
+				})
+			}
+		})
+		c.partial = c.partial || !valid
 	}
 }
 

@@ -36,6 +36,9 @@ without installing additional scanners:
   replacements, automatic installation entry points, uninspected local components
   and opaque executable attachments. JSON dependency manifests accept an initial
   UTF-8 byte order mark.
+  The `pyproject.toml` inventory includes Poetry dependency groups, PDM development
+  groups, Hatch environment dependencies and uv legacy development dependencies.
+  Advisory lookup requires an exact version and an identifiable public source.
 - **Hidden content:** HTML instructions, selected Unicode controls and confusables,
   NUL bytes and content that conflicts with filename hints. Supported attachments
   are unpacked or decoded within limits and inspected too. Supported ZIPs include

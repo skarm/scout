@@ -232,6 +232,7 @@ func appendSummary(path string, warnings []warning) error {
 	}
 
 	var out strings.Builder
+
 	_, _ = fmt.Fprintf(&out, "## PR quality review\n\n%d advisory warning(s).\n\n", len(warnings))
 
 	for _, item := range warnings {

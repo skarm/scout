@@ -33,8 +33,13 @@ const (
 	pipfileName    = "pipfile"
 )
 
+const (
+	pyRequirementName   = `[A-Za-z0-9][A-Za-z0-9_.-]*`
+	pyRequirementExtras = `(?:[ \t]*\[[ \t]*(?:` + pyRequirementName + `(?:[ \t]*,[ \t]*` + pyRequirementName + `)*)?[ \t]*\])?`
+)
+
 var (
-	requirement    = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[A-Za-z0-9_,.-]+\])?\s*(===|==|~=|>=|<=|!=|>|<)?\s*([^\s;#]+)?`)
+	requirement    = regexp.MustCompile(`^(` + pyRequirementName + `)` + pyRequirementExtras + `\s*(===|==|~=|>=|<=|!=|>|<)?\s*([^\s;#]+)?`)
 	exactPyVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$`)
 )
 
