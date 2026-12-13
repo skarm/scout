@@ -27,7 +27,6 @@ type target struct {
 type entry struct {
 	path, name string
 	info       fs.FileInfo
-	mode       fs.FileMode
 	sha256     string
 }
 
@@ -40,7 +39,6 @@ const (
 	privateOutputDirectoryMode = 0o700
 	privateOutputFileMode      = 0o600
 	archivedExecutableMode     = 0o755
-	archivedNoticeMode         = 0o644
 )
 
 func targets() []target {
@@ -51,7 +49,7 @@ func targets() []target {
 	}
 }
 
-func packageRelease(version, candidates, output string, allowMissing bool, notices []entry) (err error) {
+func packageRelease(version, candidates, output string, allowMissing bool) (err error) {
 	if !validVersion(version) {
 		return errors.New("invalid release version")
 	}
@@ -70,7 +68,7 @@ func packageRelease(version, candidates, output string, allowMissing bool, notic
 			return fmt.Errorf("%s: %w", platform.name, err)
 		}
 
-		checked = append(checked, candidate{target: platform, files: append(files, notices...)})
+		checked = append(checked, candidate{target: platform, files: files})
 	}
 
 	if len(checked) == 0 {
@@ -152,7 +150,7 @@ func candidateFiles(root, binary string) ([]entry, error) {
 		}
 
 		if name == binary {
-			files = append(files, entry{path: path, name: name, info: info, mode: archivedExecutableMode})
+			files = append(files, entry{path: path, name: name, info: info})
 		}
 	}
 
@@ -205,7 +203,7 @@ func writeTar(path string, files []entry) (err error) {
 
 	for _, item := range files {
 		// Keep archive bytes stable across downloads with different file metadata.
-		header := tar.Header{Name: item.name, Size: item.info.Size(), Mode: int64(item.mode), Typeflag: tar.TypeReg}
+		header := tar.Header{Name: item.name, Size: item.info.Size(), Mode: archivedExecutableMode, Typeflag: tar.TypeReg}
 
 		if err = archive.WriteHeader(&header); err != nil {
 			return err
@@ -234,7 +232,7 @@ func writeZIP(path string, files []entry) (err error) {
 			Method:   zip.Deflate,
 			Modified: time.Date(1980, time.January, 1, 0, 0, 0, 0, time.UTC), // Earliest DOS timestamp.
 		}
-		header.SetMode(item.mode)
+		header.SetMode(archivedExecutableMode)
 
 		writer, err := archive.CreateHeader(&header)
 		if err != nil {
@@ -262,7 +260,7 @@ func copyFile(writer io.Writer, item entry) (err error) {
 	}
 
 	if !info.Mode().IsRegular() || info.Size() != item.info.Size() {
-		return fmt.Errorf("%s changed before archiving", item.name)
+		return errors.New("candidate file changed before archiving")
 	}
 
 	hash := sha256.New()
@@ -271,7 +269,7 @@ func copyFile(writer io.Writer, item entry) (err error) {
 	}
 
 	if hex.EncodeToString(hash.Sum(nil)) != item.sha256 {
-		return fmt.Errorf("%s checksum changed during archiving", item.name)
+		return errors.New("candidate checksum changed during archiving")
 	}
 
 	return nil

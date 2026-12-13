@@ -2,7 +2,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,14 +33,5 @@ func run(args []string, diag io.Writer) error {
 		return errors.New("--version, --candidates and --output are required; positional arguments are not supported")
 	}
 
-	if !validVersion(*version) {
-		return errors.New("invalid release version")
-	}
-
-	notices, err := releaseNotices(context.Background(), ".")
-	if err != nil {
-		return fmt.Errorf("collect release notices: %w", err)
-	}
-
-	return packageRelease(*version, *candidates, *output, *allowMissing, notices)
+	return packageRelease(*version, *candidates, *output, *allowMissing)
 }

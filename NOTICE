@@ -41,8 +41,7 @@ CC BY 4.0, https://creativecommons.org/licenses/by/4.0/. Scout selects and
 normalizes release ranges and retains links to the original records.
 
 The Go runtime and standard library notices are in licenses/go-BSD-3-Clause.txt
-and licenses/go-PATENTS.txt. Binary archives include licenses, notices and patent
-texts from the verified Go module cache in licenses/go-modules/.
+and licenses/go-PATENTS.txt. Go modules retain their upstream licenses and patents.
 The pinned YARA-X C API 1.22.0 license is in
 licenses/yara-x-capi-1.22.0-BSD-3-Clause.txt. Native Rust dependencies retain
 their upstream licenses. Binary distributions must include applicable third-party

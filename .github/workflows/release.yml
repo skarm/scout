@@ -140,10 +140,6 @@ jobs:
           )
           mkdir installed
           tar -xzf "release-assets/$archive" -C installed
-          for notice in LICENSE NOTICE licenses/*.txt; do
-            cmp "$notice" "installed/$notice"
-          done
-          test -d installed/licenses/go-modules
           test "$(installed/scout version)" = "$VERSION"
           installed/scout doctor
           installed/scout scan testdata/plain/instructions.txt
@@ -156,14 +152,6 @@ jobs:
           $expected = @(Get-Content -LiteralPath 'release-assets/SHA256SUMS' | Where-Object { ($_ -split '  ', 2)[1] -ceq $archive })
           if ($expected.Count -ne 1 -or $expected[0] -cne "$hash  $archive") { throw "Checksum mismatch for $archive" }
           Expand-Archive -LiteralPath "release-assets/$archive" -DestinationPath installed
-          $notices = @('LICENSE', 'NOTICE')
-          $notices += @(Get-ChildItem -LiteralPath licenses -Filter '*.txt' -File | ForEach-Object { "licenses/$($_.Name)" })
-          foreach ($notice in $notices) {
-            $source = (Get-Content -Raw -LiteralPath $notice) -replace "`r`n", "`n"
-            $packaged = (Get-Content -Raw -LiteralPath "installed/$notice") -replace "`r`n", "`n"
-            if ($source -cne $packaged) { throw "Release notice mismatch for $notice" }
-          }
-          if (!(Test-Path -LiteralPath 'installed/licenses/go-modules' -PathType Container)) { throw 'Go module notices are missing' }
           $actualVersion = & ./installed/scout.exe version
           if ($LASTEXITCODE -ne 0 -or $actualVersion -ne $env:VERSION) { throw 'Incorrect release version' }
           & ./installed/scout.exe doctor

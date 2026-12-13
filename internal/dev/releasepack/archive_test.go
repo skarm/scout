@@ -6,7 +6,6 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -24,7 +23,7 @@ func TestReleaseArchives(t *testing.T) {
 		}
 	}
 
-	if err := packageTestRelease(t, "v1.2.3", candidates, output, false); err != nil {
+	if err := run([]string{"--version", "v1.2.3", "--candidates", candidates, "--output", output}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -69,29 +68,8 @@ func TestReleaseArchives(t *testing.T) {
 
 func TestCandidatesNeedOnlyBinaryAndChecksum(t *testing.T) {
 	candidates, output := fixture(t)
-	if err := packageTestRelease(t, "v1.2.3", candidates, output, false); err != nil {
+	if err := packageRelease("v1.2.3", candidates, output, false); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestModuleNoticesRejectIncompleteInventory(t *testing.T) {
-	dir := t.TempDir()
-	mod, err := json.Marshal(map[string]string{
-		"Path": "example.com/module", "Version": "v1.0.0", "Dir": dir, "Sum": "h1:fixture",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := moduleNotices(strings.NewReader(string(mod))); err == nil {
-		t.Fatal("module accepted without a notice file")
-	}
-
-	writeFixture(t, filepath.Join(dir, "LICENSE"), "module license")
-	for _, invalid := range []string{"", string(mod) + "\n" + string(mod)} {
-		if _, err := moduleNotices(strings.NewReader(invalid)); err == nil {
-			t.Fatal("empty or duplicate module inventory accepted")
-		}
 	}
 }
 
@@ -101,10 +79,11 @@ func TestPackageAvailablePlatforms(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := packageTestRelease(t, "v1.2.3", candidates, output, false); err == nil {
+	if err := packageRelease("v1.2.3", candidates, output, false); err == nil {
 		t.Fatal("full release accepted a missing platform")
 	}
-	if err := packageTestRelease(t, "v1.2.3", candidates, output, true); err != nil {
+	args := []string{"--version", "v1.2.3", "--candidates", candidates, "--output", output, "--allow-missing"}
+	if err := run(args, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,7 +116,7 @@ func TestPartialPackagingRequiresVerifiedCandidates(t *testing.T) {
 	}
 
 	for _, path := range []string{candidates, t.TempDir()} {
-		if err := packageTestRelease(t, "v1.2.3", path, output, true); err == nil {
+		if err := packageRelease("v1.2.3", path, output, true); err == nil {
 			t.Fatal("partial packaging accepted incomplete or empty candidates", path)
 		}
 		if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
@@ -157,7 +136,7 @@ func TestReleaseArchivesIgnoreCandidateTimestamps(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := packageTestRelease(t, "v1.2.3", candidates, output, false); err != nil {
+		if err := packageRelease("v1.2.3", candidates, output, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -227,7 +206,7 @@ func TestInvalidCandidatesLeaveNoOutput(t *testing.T) {
 				}
 			}
 
-			if err := packageTestRelease(t, "v1.2.3", candidates, output, false); err == nil {
+			if err := packageRelease("v1.2.3", candidates, output, false); err == nil {
 				t.Fatal("invalid candidate was packaged")
 			}
 
@@ -241,7 +220,7 @@ func TestInvalidCandidatesLeaveNoOutput(t *testing.T) {
 func TestVersionAndOutputAdmission(t *testing.T) {
 	candidates, output := fixture(t)
 	for _, version := range []string{"", "../outside", "-flag", "v1/2", strings.Repeat("a", 129)} {
-		if err := packageTestRelease(t, version, candidates, output, false); err == nil {
+		if err := packageRelease(version, candidates, output, false); err == nil {
 			t.Fatal("invalid version accepted", version)
 		}
 	}
@@ -253,7 +232,7 @@ func TestVersionAndOutputAdmission(t *testing.T) {
 	marker := filepath.Join(output, "existing-file")
 	writeFixture(t, marker, "preserve")
 
-	if err := packageTestRelease(t, "abc123", candidates, output, false); !errors.Is(err, os.ErrExist) {
+	if err := packageRelease("abc123", candidates, output, false); !errors.Is(err, os.ErrExist) {
 		t.Fatal("existing output was not refused", err)
 	}
 
@@ -313,16 +292,14 @@ func checkTar(t *testing.T, path string) {
 	}()
 
 	archive := tar.NewReader(compressed)
-	for i, want := range archiveContents("scout") {
-		header, err := archive.Next()
-		if err != nil || header.Name != want.name || header.Typeflag != tar.TypeReg || header.Mode != want.mode {
-			t.Fatalf("tar entry %d: wanted %s with mode %o, got %v (%v)", i, want.name, want.mode, header, err)
-		}
+	header, err := archive.Next()
+	if err != nil || header.Name != "scout" || header.Typeflag != tar.TypeReg || header.Mode&0o777 != 0o755 {
+		t.Fatal("expected only the executable at the archive root", header, err)
+	}
 
-		data, err := io.ReadAll(archive)
-		if err != nil || string(data) != want.contents {
-			t.Fatal("tar contents changed", header.Name, err)
-		}
+	data, err := io.ReadAll(archive)
+	if err != nil || string(data) != "checked-binary" {
+		t.Fatal("binary contents changed", err)
 	}
 
 	if header, err := archive.Next(); !errors.Is(err, io.EOF) {
@@ -342,73 +319,18 @@ func checkZIP(t *testing.T, path string) {
 		}
 	}()
 
-	want := archiveContents("scout.exe")
-	if len(archive.File) != len(want) {
-		t.Fatal("unexpected ZIP entry count", len(archive.File))
+	if len(archive.File) != 1 || archive.File[0].Name != "scout.exe" || archive.File[0].Mode().Perm() != 0o755 {
+		t.Fatal("expected only scout.exe at the archive root", archive.File)
 	}
 
-	for i, file := range archive.File {
-		if file.Name != want[i].name || int64(file.Mode().Perm()) != want[i].mode || !file.Mode().IsRegular() {
-			t.Fatalf("ZIP entry %d: wanted %s with mode %o, got %s (%v)", i, want[i].name, want[i].mode, file.Name, file.Mode())
-		}
-
-		reader, err := file.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		data, err := io.ReadAll(reader)
-		closeErr := reader.Close()
-		if err != nil || closeErr != nil || string(data) != want[i].contents {
-			t.Fatal("ZIP contents changed", file.Name, err, closeErr)
-		}
-	}
-}
-
-func archiveContents(binary string) []struct {
-	name, contents string
-	mode           int64
-} {
-	return []struct {
-		name, contents string
-		mode           int64
-	}{
-		{binary, "checked-binary", 0o755},
-		{"LICENSE", "project license", 0o644},
-		{"NOTICE", "project notice", 0o644},
-		{"licenses/parser.txt", "bundled parser license", 0o644},
-		{"licenses/go-modules/example.com/module@v1.0.0/LICENSE", "module license", 0o644},
-		{"licenses/go-modules/example.com/module@v1.0.0/PATENTS", "module patent text", 0o644},
-	}
-}
-
-func packageTestRelease(t *testing.T, version, candidates, output string, allowMissing bool) error {
-	t.Helper()
-	root := t.TempDir()
-	for _, item := range archiveContents("scout")[1:4] {
-		writeFixture(t, filepath.Join(root, filepath.FromSlash(item.name)), item.contents)
-	}
-
-	project, err := projectNotices(root)
+	file, err := archive.File[0].Open()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	modDir := t.TempDir()
-	writeFixture(t, filepath.Join(modDir, "LICENSE"), "module license")
-	writeFixture(t, filepath.Join(modDir, "PATENTS"), "module patent text")
-	writeFixture(t, filepath.Join(modDir, "README.md"), "not a notice")
-	metadata, err := json.Marshal(map[string]string{
-		"Path": "example.com/module", "Version": "v1.0.0", "Dir": modDir, "Sum": "h1:fixture",
-	})
-	if err != nil {
-		t.Fatal(err)
+	data, err := io.ReadAll(file)
+	closeErr := file.Close()
+	if err != nil || closeErr != nil || string(data) != "checked-binary" {
+		t.Fatal("ZIP contents changed", err, closeErr)
 	}
-
-	modules, err := moduleNotices(strings.NewReader(string(metadata)))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return packageRelease(version, candidates, output, allowMissing, append(project, modules...))
 }
