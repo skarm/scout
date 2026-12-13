@@ -31,10 +31,13 @@ make acceptance
 `acceptance` verifies the integrity of recorded capture IDs, replay, release checks
 and adjudicated observation changes in `testdata/provenance/scout-current-review.json`.
 It checks the saved measurement, not whether today's source files match that run.
-Native CI requires this integrity check alongside tests of the current code.
+Native acceptance also replays the 76 reviewed captures with the current scanner.
+Each input ID has a separate subtest. It checks state, coverage, decision and
+the full set of observations, including duplicate counts and byte ranges,
+against [fixed expectations](../../testdata/acceptance/reviewed-cases.json).
 
 Code and comment edits do not require refreshing receipts. Source hashes remain
-metadata identifying the measured revision. An explicit `provenance verify --current-sources` audit checks the current checkout
+metadata identifying the measured revision. An explicit `scout-dev provenance verify --manifest testdata/provenance/scout-current-review.json --current-sources` audit checks the current checkout
 when needed. Generate a new
 measurement through the [provenance commands](commands.md#source-bound-provenance)
 when intentionally updating evidence. Inputs under `testdata/` survive `make clean`.

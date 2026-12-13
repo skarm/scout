@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 const (
@@ -35,7 +36,7 @@ func (s Snapshot) HasSelectedPlugin(agent string) bool {
 	}
 
 	for _, component := range s.Components {
-		if component.Agent == agent && component.Kind == "plugin" && coveredBy(roots, component.Path) {
+		if component.Agent == agent && component.Kind == kindPlugin && coveredBy(roots, component.Path) {
 			return true
 		}
 	}
@@ -155,6 +156,18 @@ func filterTargets(ctx context.Context, candidates []string, filters Filters) ([
 	return targets, nil
 }
 
+const (
+	kindSkill   = "skill"
+	kindPlugin  = "plugin"
+	kindCommand = "command"
+	kindChannel = "channel"
+)
+
+// KindSelectors returns the supported component filters in CLI help order.
+func KindSelectors() []string {
+	return []string{kindSkill, kindPlugin, kindMCPServer, kindLSPServer, kindCommand, kindHook, kindAgent, kindRule, kindTool, kindWorkflow, kindChannel}
+}
+
 func (f *Filters) resolve(boundRoots map[string]string) error {
 	for _, values := range [][]string{f.Kinds, f.IncludePaths, f.ExcludePaths} {
 		if len(values) > maxDiscoveryFilterValues {
@@ -162,9 +175,11 @@ func (f *Filters) resolve(boundRoots map[string]string) error {
 		}
 	}
 
+	kinds := KindSelectors()
 	for _, kind := range f.Kinds {
-		if !slices.Contains([]string{"skill", "plugin", kindMCPServer, kindLSPServer, "command", kindHook, kindAgent, kindRule, kindTool, kindWorkflow, "channel"}, kind) {
-			return errors.New("kind must be skill, plugin, mcp-server, lsp-server, command, hook, agent, rule, tool, workflow or channel")
+		if !slices.Contains(kinds, kind) {
+			last := len(kinds) - 1
+			return errors.New("kind must be " + strings.Join(kinds[:last], ", ") + " or " + kinds[last])
 		}
 	}
 

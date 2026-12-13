@@ -48,7 +48,7 @@ discover:
   --output, -o FILE          Inventory destination (default: stdout).
   --scan                     Scan discovered roots; ordinary scan flags follow --.
   --snapshot, -s FILE        Save discovered environment; requires one --agent; scan flags follow --.
-  --kind, -k KIND            Select skill, plugin, mcp-server, command or hook roots; repeatable.
+  --kind, -k KIND            Select scan roots by kind (repeatable): %s.
   --include-path PATH        Narrow discovered roots; repeatable; cannot expand discovery.
   --exclude-path PATH        Omit overlapping roots; repeatable; use --kind for precision.
   Explicit --home ignores process %s overrides.
@@ -84,7 +84,7 @@ policy shadow:
   Exit 0 means the preview was written; projected admission exit codes are reported separately.
 
 rules list (also: rules):
-  --all                      Include adapted, Python and YARA rules (default: false).
+  --all                      Include adapted, Python, YARA and advisory rules (default: false).
   --format, -f json|yaml     Output format (default: json).
 
 rules pack create:
@@ -204,7 +204,8 @@ func fullHelp(stdout io.Writer) int {
 	_, _ = fmt.Fprintf(&text, operatorHelp,
 		snapshotFailureSchema, envcompare.ComparisonSchema,
 		strings.Join(discovery.AgentSelectors(), ", "), homeFlags.String(),
-		discoveryDefaults.MaxEntries, discoveryDefaults.MaxDepth, discoveryDefaults.MaxBytes, strings.Join(homeEnvs, "/"), envsnapshot.MaxRoots,
+		discoveryDefaults.MaxEntries, discoveryDefaults.MaxDepth, discoveryDefaults.MaxBytes,
+		strings.Join(discovery.KindSelectors(), ", "), strings.Join(homeEnvs, "/"), envsnapshot.MaxRoots,
 		registryDefaults.Endpoint, registryDefaults.MaxPages, registryDefaults.MaxBytes,
 		scout.MaxScanTargets,
 	)

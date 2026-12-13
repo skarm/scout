@@ -42,8 +42,8 @@ See [evaluation](evaluation.md) and [validation](validation.md).
 
 - `verify-knowledge-sources --cache DIR`: verify pinned source bytes. Add `--download`
   to fetch missing files.
-- `check-knowledge-runtime --binary SCOUT --output NEW_DIR`: check static scans and
-  scripted local reviewer transport.
+- `check-knowledge-runtime [--reduced-core] --binary SCOUT --output NEW_DIR`: check static scans and
+  scripted local reviewer transport. Pass `--reduced-core` for scout-core.
 
 ```sh
 scout-dev replay --input captures.jsonl.gz --output replay-results.jsonl \
@@ -65,7 +65,7 @@ record receives `replay_capture_error` and is not scanned with altered metadata.
 
 ## Source-bound provenance
 
-`make acceptance` checks saved measurement artifacts. Use `provenance verify --current-sources` to compare the receipt with this checkout. The output distinguishes that audit with `current_sources_checked`. See [acceptance](validation.md#binary-and-recorded-evidence).
+`make acceptance` checks saved measurement artifacts. Use `scout-dev provenance verify --manifest testdata/provenance/scout-current-review.json --current-sources` to compare the receipt with this checkout. The output distinguishes that audit with `current_sources_checked`. See [acceptance](validation.md#binary-and-recorded-evidence).
 
 Evidence requires bounded regular files under the project root. Symlinks must resolve within that root.
 

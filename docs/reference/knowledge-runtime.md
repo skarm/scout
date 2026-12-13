@@ -28,8 +28,15 @@ HTTP fixtures require loopback access. To preserve binary-generated JSON reports
 
 ```sh
 go run -tags=coreonly ./cmd/scout-dev check-knowledge-runtime --binary "$(command -v scout)" --output /tmp/new-native-runtime-run
-go run -tags=coreonly ./cmd/scout-dev check-knowledge-runtime --binary "$(command -v scout-core)" --output /tmp/new-core-runtime-run
+go run -tags=coreonly ./cmd/scout-dev check-knowledge-runtime --reduced-core --binary "$(command -v scout-core)" --output /tmp/new-core-runtime-run
 ```
+
+The default pair uses standard for the static scan and review for the fixture.
+For scout-core, pass `--reduced-core` explicitly. Both scans then use custom
+with built-ins only for static checks. The second scan also runs scripted
+review. The `reduced_core` field in summary.json records the choice. Static
+controls requiring Python are inapplicable. Retain each scan's coverage and
+exit code.
 
 Use a new output directory. The tool sends inputs only to the local fixture server.
 Every check runs from the same private copy of the selected Scout executable.

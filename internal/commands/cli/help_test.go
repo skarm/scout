@@ -85,6 +85,24 @@ func TestFullHelpAndManualCoverEveryCommandFlag(t *testing.T) {
 	}
 }
 
+func TestDiscoveryHelpListsEverySelectableKind(t *testing.T) {
+	// Pin the public order independently of the selector registry used by both help paths.
+	const want = "skill, plugin, mcp-server, lsp-server, command, hook, agent, rule, tool, workflow, channel"
+	kindHelp := regexp.MustCompile(`(?im)^  --kind, -k \w+\s+select scan roots by kind \(repeatable\): ([^\n]+?)(?:\.| \(default: unset\))$`)
+
+	for _, args := range [][]string{{"--help"}, {"discover", "--help"}} {
+		var out, diagnostics bytes.Buffer
+		if code := cli.Run(t.Context(), args, &out, &diagnostics); code != 0 {
+			t.Fatalf("%v returned %d: %s", args, code, &diagnostics)
+		}
+
+		matches := kindHelp.FindAllStringSubmatch(out.String()+diagnostics.String(), -1)
+		if len(matches) != 1 || matches[0][1] != want {
+			t.Errorf("%v: expected one --kind list %q, got %q", args, want, matches)
+		}
+	}
+}
+
 func TestFullHelpReportsOutputFailure(t *testing.T) {
 	if code := cli.Run(context.Background(), []string{"-h"}, failWriter{}, &bytes.Buffer{}); code != 2 {
 		t.Fatalf("help output failure returned %d", code)

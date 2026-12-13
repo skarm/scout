@@ -31,6 +31,14 @@ const (
 	fixtureModel                 = "scripted-fixture-no-live-model"
 )
 
+// These names are passed to the selected CLI binary in flags and configuration.
+const (
+	fixtureStandardProfile = "standard"
+	fixtureReviewProfile   = "review"
+	fixtureCustomProfile   = "custom"
+	pythonCheckID          = "python"
+)
+
 var errKnowledgeOutputLimit = errors.New("scout command exceeded output budget")
 
 type knowledgeCase struct {
@@ -114,6 +122,7 @@ func writeKnowledgeRuntimeSummary(o options, binarySHA string, pack object, case
 		"target_code_executed": false,
 		"pack_sha256":          at(pack, "manifest", "sha256"),
 		"binary_sha256":        binarySHA,
+		"reduced_core":         o.reducedCore,
 		"cases":                rows,
 	}
 
@@ -363,7 +372,12 @@ func checkKnowledgeCase(ctx context.Context, o options, binary, folder, endpoint
 		return nil, err
 	}
 
-	static, staticCode, err := knowledgeScan(ctx, o, binary, target, tc.ID+"-static.json", []string{"--profile", "standard"})
+	staticFlags := []string{"--profile", fixtureStandardProfile}
+	if o.reducedCore {
+		staticFlags = []string{"--profile", fixtureCustomProfile, "--checks", "none"}
+	}
+
+	static, staticCode, err := knowledgeScan(ctx, o, binary, target, tc.ID+"-static.json", staticFlags)
 	if err != nil {
 		return nil, err
 	}
@@ -382,16 +396,7 @@ func checkKnowledgeCase(ctx context.Context, o options, binary, folder, endpoint
 		return nil, err
 	}
 
-	configuration := object{
-		"schema":  "scout.config/v1",
-		"profile": "review",
-		"review": object{
-			"provider":       "chat-completions",
-			"endpoint":       endpoint,
-			"model":          fixtureModel,
-			"allow_loopback": true,
-		},
-	}
+	configuration := fixtureConfiguration(endpoint, o.reducedCore)
 	if err = writeJSON(configPath, configuration); err != nil {
 		return nil, err
 	}
@@ -426,6 +431,25 @@ func checkKnowledgeCase(ctx context.Context, o options, binary, folder, endpoint
 		"semantic_completeness":     at(semantic, "semantic", "completeness"),
 		"semantic_exit":             semanticCode,
 	}, nil
+}
+
+func fixtureConfiguration(endpoint string, reducedCore bool) object {
+	configuration := object{
+		"schema":  "scout.config/v1",
+		"profile": fixtureReviewProfile,
+		"review": object{
+			"provider":       "chat-completions",
+			"endpoint":       endpoint,
+			"model":          fixtureModel,
+			"allow_loopback": true,
+		},
+	}
+	if reducedCore {
+		configuration["profile"] = fixtureCustomProfile
+		configuration["checks"] = object{"patterns": false, pythonCheckID: false, "yaml": false, "toml": false, "yara": false}
+	}
+
+	return configuration
 }
 
 func knowledgeScan(ctx context.Context, o options, binary, target, name string, flags []string) (object, int, error) {
@@ -601,8 +625,8 @@ func staticKnowledgeFacts(report object) (map[string]bool, bool) {
 	available := false
 
 	for _, check := range array(at(report, "inspection", "checks")) {
-		if text(at(check, "id")) == "python" {
-			available = boolean(at(check, "available"))
+		if text(at(check, "id")) == pythonCheckID {
+			available = boolean(at(check, "available")) && at(check, "selected") != false
 		}
 	}
 

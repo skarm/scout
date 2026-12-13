@@ -47,6 +47,7 @@ type ReviewIdentity struct {
 type ReviewResult struct {
 	Reasons      []string              `json:"proposal_reasons"`
 	Decision     string                `json:"decision"`
+	Execution    Execution             `json:"execution"`
 	Completeness string                `json:"completeness"`
 	ScanFailed   bool                  `json:"scan_failed"`
 	DurationNS   int64                 `json:"duration_ns"`
@@ -136,6 +137,7 @@ func reviewResult(result Result, semantic report.SemanticReport) *ReviewResult {
 	r := &ReviewResult{
 		Reasons:      []string{},
 		Decision:     result.Decision,
+		Execution:    result.Execution,
 		Completeness: result.Completeness,
 		ScanFailed:   result.ScanFailed || !semantic.Enabled || semantic.Completeness != report.Complete || len(semantic.Tasks) == 0,
 		DurationNS:   result.DurationNS,

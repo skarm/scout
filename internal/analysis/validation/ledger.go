@@ -269,10 +269,16 @@ func (l *Ledger) planSemantic(enabled bool) {
 
 func (l *Ledger) planAnalyzers(files []report.File, rules []report.Rule) {
 	l.files = append([]report.File(nil), files...)
-	rs := append([]report.Rule(nil), rules...)
-
 	sort.Slice(l.files, func(i, j int) bool { return l.files[i].Path < l.files[j].Path })
-	sort.Slice(rs, func(i, j int) bool { return rs[i].ID < rs[j].ID })
+
+	// Tasks retain only the ID and version. Sort indices to leave the shared
+	// catalog untouched without copying its full rule descriptors per plan.
+	order := make([]int, len(rules))
+	for i := range order {
+		order[i] = i
+	}
+
+	sort.Slice(order, func(i, j int) bool { return rules[order[i]].ID < rules[order[j]].ID })
 
 	for i, file := range l.files {
 		if _, duplicate := l.fileIndex[file.Path]; duplicate {
@@ -286,9 +292,9 @@ func (l *Ledger) planAnalyzers(files []report.File, rules []report.Rule) {
 	encoded, _ := json.Marshal(l.files)
 
 	inputDigest := artifact.Hash(encoded)
-	for _, r := range rs {
+	for _, i := range order {
 		l.add(report.AnalysisTask{
-			Kind: taskAnalyzer, AnalyzerID: r.ID, Version: r.Version,
+			Kind: taskAnalyzer, AnalyzerID: rules[i].ID, Version: rules[i].Version,
 			InputSHA256: inputDigest, Required: true,
 		})
 	}

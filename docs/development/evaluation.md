@@ -158,13 +158,31 @@ These are results for six authored cases with incomplete coverage.
 
 ## Metrics
 
+Label each published run as regression/replay, a paired comparison, or an
+independently reviewed holdout. Keep these results separate. Freeze the binary,
+profile, corpus and review hashes, source families and thresholds before testing.
+For a paired comparison, retain each scanner's original outputs, versions,
+coverage and severity on identical inputs. Adjudicate disagreements against
+source evidence. Move any holdout used for tuning into regression.
+
 - `signal` and `known_static_gap` are positive cases. Missing findings count as
   misses, including incomplete scans.
 - `benign` with a finding is a false positive. Complete benign scans without
   findings are successful negatives; incomplete ones remain unresolved.
 - `ambiguous` cases are excluded from precision/recall.
+- `signal_f1` is 2TP / (2TP + FP + FN), or `null` for a zero denominator.
+  `incomplete_missed_positive` is the subset of FN with incomplete work in
+  that metric's scope. A partial positive with a signal still counts as TP.
 - `false_positive_rate` is FP / (FP + complete benign negatives), and is `null`
   when the denominator is absent or any benign case remains unresolved.
+
+Each `results[].execution` records `run_state` (empty if no state was returned),
+the number of `unsupported_validation_tasks` in the retained validation ledger,
+`policy_digest`, `policy_reasons` and the projected scan `admission_exit_code`.
+The optional `review.execution` describes the second scan. A task count of zero
+does not establish coverage. The legacy `scan_failed` includes partial scans.
+An incomplete Block retains its decision and projects code 2. A complete Review
+projects 1 even without a signal. Neither code sets the evaluator process status.
 
 Signal metrics use labels and actual findings. For cases with a nonempty
 `expected_rules` list, `results[].expected_rules_matched` records whether the

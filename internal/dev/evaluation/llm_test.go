@@ -11,6 +11,7 @@ import (
 
 	"github.com/skarm/scout"
 	"github.com/skarm/scout/internal/dev/evaluation"
+	"github.com/skarm/scout/report"
 	"github.com/skarm/scout/review"
 )
 
@@ -149,4 +150,25 @@ func (p *evaluationProvider) Complete(ctx context.Context, data []byte) (review.
 	}
 	encoded, err := json.Marshal(response)
 	return review.Completion{Output: encoded, InputTokens: p.tokens, OutputTokens: p.tokens / 10}, err
+}
+
+func TestCancelledReviewKeepsStaticAdmission(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	opts := offlineOptions()
+	settings := review.DefaultOptions()
+	settings.Enabled, settings.AllowSourceUpload = true, true
+	opts.Review = &scout.ReviewOptions{Provider: &evaluationProvider{cancel: cancel}, Settings: settings}
+	r, err := evaluation.MeasureWithOptions(ctx, newScanner(t, offlineOptions()), encodeCorpus(t, packageCorpus()),
+		evaluation.Options{Reviewer: newScanner(t, opts)})
+	if !errors.Is(err, context.Canceled) || len(r.Results) != 1 || r.Results[0].Review == nil {
+		t.Fatalf("cancelled review not retained: %v", err)
+	}
+
+	result := r.Results[0]
+	if result.Execution.State != report.RunComplete || result.Execution.AdmissionExitCode != 0 ||
+		result.Review.Execution.State != report.RunCancelled || result.Review.Execution.AdmissionExitCode != 2 {
+		t.Fatalf("execution states mixed: %+v / %+v", result.Execution, result.Review.Execution)
+	}
 }

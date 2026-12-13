@@ -9,11 +9,11 @@ import (
 )
 
 type pyprojectSources struct {
+	poetryOverrides     poetryOrigins
 	indexes             map[string]bool
 	poetryIndexes       map[string]bool
-	poetryDefaultPublic bool
 	packages            map[string]*jsonconfig.Node
-	poetryOverrides     poetryOrigins
+	poetryDefaultPublic bool
 	defaultPublic       bool
 	valid               bool
 }

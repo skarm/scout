@@ -30,25 +30,31 @@ const (
 	errorKey      = "error"
 )
 
+const (
+	commandVerifySources = "verify-knowledge-sources"
+	commandCheckRuntime  = "check-knowledge-runtime"
+)
+
 type object map[string]any
 
 type options struct {
-	root     string
-	values   map[string]*string
-	download *bool
+	root        string
+	values      map[string]*string
+	download    *bool
+	reducedCore bool
 }
 
 // Run executes a source verification or Scout runtime check.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: scout-dev <verify-knowledge-sources|check-knowledge-runtime> [flags]")
+		return errors.New("usage: scout-dev <" + commandVerifySources + "|" + commandCheckRuntime + "> [flags]")
 	}
 
 	command := args[0]
 
 	args = args[1:]
 
-	if command != "verify-knowledge-sources" && command != "check-knowledge-runtime" {
+	if command != commandVerifySources && command != commandCheckRuntime {
 		return fmt.Errorf("unknown maintenance command %q", command)
 	}
 
@@ -70,6 +76,9 @@ func parseOptions(command string, args []string, stderr io.Writer) (options, err
 	}
 
 	opts.download = flags.Bool("download", false, "download missing pinned knowledge sources")
+	if command == commandCheckRuntime {
+		flags.BoolVar(&opts.reducedCore, "reduced-core", false, "use built-in static checks only in both fixture scans")
+	}
 
 	root := flags.String("root", "", "Scout project root (defaults to nearest go.mod)")
 	if err := flags.Parse(args); err != nil {
@@ -95,9 +104,9 @@ func parseOptions(command string, args []string, stderr io.Writer) (options, err
 
 func execute(ctx context.Context, command string, opts options, stdout io.Writer) error {
 	switch command {
-	case "verify-knowledge-sources":
+	case commandVerifySources:
 		return verifyKnowledgeSources(ctx, opts, stdout)
-	case "check-knowledge-runtime":
+	case commandCheckRuntime:
 		return checkKnowledgeRuntime(ctx, opts, stdout)
 	default:
 		return fmt.Errorf("unknown maintenance command %q", command)

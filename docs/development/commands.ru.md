@@ -43,8 +43,9 @@ scout-dev releasecheck --binary "$(command -v scout)"
 
 - `verify-knowledge-sources --cache DIR`: сверить закреплённые байты исходников.
   `--download` разрешает загрузку недостающих файлов.
-- `check-knowledge-runtime --binary SCOUT --output NEW_DIR`: проверить статические
-  сканирования и провайдер проверки с заданными ответами на локальном сервере.
+- `check-knowledge-runtime [--reduced-core] --binary SCOUT --output NEW_DIR`: проверить статические
+  сканирования и провайдер проверки с заданными ответами на локальном сервере. Для scout-core
+  нужен явный флаг `--reduced-core`.
 
 ```sh
 scout-dev replay --input captures.jsonl.gz --output replay-results.jsonl \
@@ -66,7 +67,7 @@ Replay применяет полную длительность `--case-timeout`
 
 ## Source-bound provenance
 
-`make acceptance` проверяет сохранённые артефакты измерения. Чтобы сверить запись с текущими исходниками, запустите `provenance verify --current-sources`. Поле `current_sources_checked` отмечает такую сверку. См. [проверки](validation.ru.md#бинарник-и-сохранённые-измерения).
+`make acceptance` проверяет сохранённые артефакты измерения. Чтобы сверить запись с текущими исходниками, запустите `scout-dev provenance verify --manifest testdata/provenance/scout-current-review.json --current-sources`. Поле `current_sources_checked` отмечает такую сверку. См. [проверки](validation.ru.md#бинарник-и-сохранённые-измерения).
 
 Для измерений нужны обычные файлы ограниченного размера внутри репозитория. Символические ссылки должны разрешаться в его пределах.
 

@@ -55,6 +55,7 @@ from `--config`. Permissions always come from the current invocation.
 scout scan [flags] <target> [target...]
 scout scan [flags] --stdin NAME
 scout compare [flags] <before> <after>
+scout snapshot create|compare|inspect --snapshot FILE [flags]
 scout discover [flags] [--scan -- <scan flags>]
 scout config validate [flags]
 scout mcp [flags]
@@ -485,8 +486,8 @@ incomplete run.
 
 ## Rules, profiles and capabilities
 
-- `rules list --all`: include adapted, Python and YARA rule metadata; default
-  `false`. Without `--all`, print the base catalog.
+- `rules list --all` adds adapted, Python, YARA and advisory rule metadata
+  (OSV001 and MAL001) to the base catalog. Listing rules uses no network access.
 - `profiles`: list profile names.
 - `capabilities`: list compiled parser and signature backends.
   These three commands accept `--format json|yaml` and default to JSON.

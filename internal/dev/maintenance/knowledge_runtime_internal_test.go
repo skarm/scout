@@ -73,3 +73,51 @@ func TestStaticKnowledgeExpectationsRespectAvailabilityAndGuidance(t *testing.T)
 		t.Fatal("forbidden static control accepted")
 	}
 }
+
+func TestKnowledgeRuntimeRequiresExplicitReducedMode(t *testing.T) {
+	const endpoint = "http://127.0.0.1:1234/v1/chat/completions"
+	for _, reduced := range []bool{false, true} {
+		args := []string{"--root", t.TempDir()}
+		if reduced {
+			args = append(args, "--reduced-core")
+		}
+		opts, err := parseOptions("check-knowledge-runtime", args, io.Discard)
+		if err != nil || opts.reducedCore != reduced {
+			t.Fatalf("reduced=%v: %v", reduced, err)
+		}
+		cfg := fixtureConfiguration(endpoint, opts.reducedCore)
+		if at(cfg, "review", "endpoint") != endpoint || at(cfg, "review", "allow_loopback") != true {
+			t.Fatal("fixture transport changed")
+		}
+		if !reduced {
+			if cfg["profile"] != "review" || cfg["checks"] != nil {
+				t.Fatal("default review was reduced")
+			}
+			continue
+		}
+		if cfg["profile"] != "custom" {
+			t.Fatal("reduced fixture requires custom profile")
+		}
+		for _, name := range []string{"patterns", "python", "yaml", "toml", "yara"} {
+			if at(cfg, "checks", name) != false {
+				t.Fatalf("optional check %s was not explicitly disabled", name)
+			}
+		}
+	}
+	if _, err := parseOptions("verify-knowledge-sources", []string{"--reduced-core"}, io.Discard); err == nil {
+		t.Fatal("runtime flag escaped its command")
+	}
+}
+
+func TestUnselectedPythonControlRemainsInapplicable(t *testing.T) {
+	input := object{"inspection": object{"checks": []any{object{
+		"id": "python", "available": true, "selected": false,
+	}}}}
+	tc := knowledgeCase{RequiresPython: true, StaticExpected: "R1"}
+	if _, applicable, err := checkStaticKnowledge(input, tc); err != nil || applicable {
+		t.Fatalf("unselected check acquired a positive expectation: %v", err)
+	}
+	if _, _, err := checkStaticKnowledge(input, knowledgeCase{StaticExpected: "R1"}); err == nil {
+		t.Fatal("unrelated static expectation was waived")
+	}
+}

@@ -607,3 +607,27 @@ func TestAnalyzerCompletionRejectsChangedMissingOrDuplicateInputs(t *testing.T) 
 		})
 	}
 }
+
+func TestPlanningPreservesCallerCatalogAndBindsVersions(t *testing.T) {
+	files, rules := multiInputs()
+	original := slices.Clone(rules)
+	first := validation.New(files, rules, report.ComponentGraph{})
+	if !reflect.DeepEqual(rules, original) {
+		t.Fatal("planning reordered caller-owned rules")
+	}
+
+	slices.Reverse(rules)
+	second := validation.New(files, rules, report.ComponentGraph{}).Finalize()
+	rules[0].Version = "updated"
+	got := first.Finalize()
+	if !reflect.DeepEqual(got, second) {
+		t.Fatal("input order or later mutation changed the retained plan")
+	}
+
+	updated := validation.New(files, rules, report.ComponentGraph{}).Finalize()
+	if got.PlanSHA256 == updated.PlanSHA256 || len(updated.Tasks) != 3 ||
+		updated.Tasks[1].AnalyzerID != "A" || updated.Tasks[1].Version != "updated" ||
+		updated.Tasks[2].AnalyzerID != "B" || updated.Tasks[2].Version != "2" {
+		t.Fatalf("rule identity lost after sorting: %+v", updated.Tasks)
+	}
+}

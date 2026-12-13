@@ -28,8 +28,15 @@ go test -mod=readonly -tags=coreonly ./internal/analysis/semantic ./knowledge ./
 
 ```sh
 go run -tags=coreonly ./cmd/scout-dev check-knowledge-runtime --binary "$(command -v scout)" --output /tmp/new-native-runtime-run
-go run -tags=coreonly ./cmd/scout-dev check-knowledge-runtime --binary "$(command -v scout-core)" --output /tmp/new-core-runtime-run
+go run -tags=coreonly ./cmd/scout-dev check-knowledge-runtime --reduced-core --binary "$(command -v scout-core)" --output /tmp/new-core-runtime-run
 ```
+
+По умолчанию команда использует standard для статического запуска и review
+для проверки с локальным провайдером. Для scout-core явно укажите
+`--reduced-core`. Оба запуска используют custom со встроенными проверками,
+второй также включает проверку с заданными ответами. Поле `reduced_core`
+в summary.json фиксирует выбор. Ожидания, требующие Python, неприменимы.
+Сохраняйте статусы полноты и коды выхода отдельных запусков.
 
 Используйте новый каталог вывода. Входы передаются только локальному тестовому серверу.
 Все проверки запускают одну приватную копию выбранного бинарника Scout.

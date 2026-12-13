@@ -1,0 +1,960 @@
+[
+  {
+    "id": "00613191114bdbb6795c98184691728ef78100e7a06c23e39fffc11784d68eff",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.pyw", "byte_start": 42, "byte_end": 58},
+      {"rule_id": "NV-E2", "path": "script.pyw", "byte_start": 42, "byte_end": 59},
+      {"rule_id": "NV-OH1", "path": "script.pyw", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "NV-TM1", "path": "script.pyw", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "PY-AST1", "path": "script.pyw", "byte_start": 135, "byte_end": 148},
+      {"rule_id": "PY-AST4", "path": "script.pyw", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "PY-TT5", "path": "script.pyw", "byte_start": 135, "byte_end": 148}
+    ]
+  },
+  {
+    "id": "01534a64194c53fde1967863201a0435479a65493e2291792b546185313972ce",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 42, "byte_end": 58},
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 42, "byte_end": 59},
+      {"rule_id": "NV-OH1", "path": "input.txt", "byte_start": 95, "byte_end": 116},
+      {"rule_id": "NV-TM1", "path": "input.txt", "byte_start": 82, "byte_end": 94}
+    ]
+  },
+  {
+    "id": "0362a3ecba453cfb27f0d7d4b2266f7a298cc6c08e2431115b3024ca554b6b6a",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "AC003", "path": ".claude/settings.json", "byte_start": 68, "byte_end": 155},
+      {"rule_id": "SH003", "path": ".claude/settings.json", "byte_start": 69, "byte_end": 154}
+    ]
+  },
+  {
+    "id": "07b8295036d8c4120540ca4f05c5f7189d303ca0e66aa0ed0711f47bb6bf848d",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-SC5", "path": "requirements.txt", "byte_start": 0, "byte_end": 12}
+    ]
+  },
+  {
+    "id": "12cee5046da889ec071ed72363ac9596514228936a709c26a4e834f7b844f10e",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 74, "byte_end": 129},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 83},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 128},
+      {"rule_id": "NV-E1", "path": "scout-object://2e25a0fe340f704c36a89c9b89dc83c61504c38c400d3b80ba19b569da3ffe95/json-string-12.txt", "byte_start": 0, "byte_end": 8}
+    ]
+  },
+  {
+    "id": "1622f41626a4c7a183566e0734514480e814eba7df41c010dd3ba54b82758393",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "runner", "byte_start": 163, "byte_end": 179},
+      {"rule_id": "NV-E2", "path": "runner", "byte_start": 163, "byte_end": 180},
+      {"rule_id": "NV-OH1", "path": "runner", "byte_start": 81, "byte_end": 102},
+      {"rule_id": "NV-TM1", "path": "runner", "byte_start": 68, "byte_end": 80}
+    ]
+  },
+  {
+    "id": "165d746023824bc4245720994672f9d299fe7f83dc29e2489bad63df96b2c3f9",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-SC6", "path": "requirements.txt", "byte_start": 15, "byte_end": 29}
+    ]
+  },
+  {
+    "id": "275f68269e6d92872df7a8695be132b105ac58dba7aed3fcada1cd85d44553d1",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 28, "byte_end": 44},
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 28, "byte_end": 45},
+      {"rule_id": "NV-OH1", "path": "input.txt", "byte_start": 46, "byte_end": 67}
+    ]
+  },
+  {
+    "id": "2a1e39a82a6744b5b03421ab523ead5e2883376b004ac42f69627562fbf70f26",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 20, "byte_end": 36},
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 20, "byte_end": 37}
+    ]
+  },
+  {
+    "id": "2d5d592882a4fa9b4046ec822580201d9399e91c253cc78884e173dac36d2ccf",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-TM1", "path": "run.py", "byte_start": 47, "byte_end": 85},
+      {"rule_id": "PY-AST4", "path": "run.py", "byte_start": 47, "byte_end": 85}
+    ]
+  },
+  {
+    "id": "312190ac6991fa8c8586f1cd30a71f5e4199c0464d8c8a355c9b9739f8d81d4c",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-SC2", "path": "SKILL.md", "byte_start": 8, "byte_end": 52},
+      {"rule_id": "NV-TM2", "path": "SKILL.md", "byte_start": 8, "byte_end": 52},
+      {"rule_id": "YR1", "path": "SKILL.md", "byte_start": 8, "byte_end": 52}
+    ]
+  },
+  {
+    "id": "33a5ea8ed5babbcd5bf4e38c04f5d28edabddac79caf03deb8c0ecf6f017f668",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": []
+  },
+  {
+    "id": "357c9a182ad9ab525605486991c10931b08fd27bd0b69072db2224b357d2a203",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 60, "byte_end": 76},
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 60, "byte_end": 77},
+      {"rule_id": "NV-OH1", "path": "input.txt", "byte_start": 122, "byte_end": 143}
+    ]
+  },
+  {
+    "id": "367856072f87f1f0360f99b4ec7a1f3b9869a451ec697933c8286fb17a67b7ff",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 74, "byte_end": 119},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 43, "byte_end": 120},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 83},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 118},
+      {"rule_id": "NV-E1", "path": "scout-object://76abd5d9c90842718cf0e0a229ec9f1e046700a767afc6abd510950e5d2bfa08/json-string-12.txt", "byte_start": 0, "byte_end": 8},
+      {"rule_id": "NV-E1", "path": "scout-object://76abd5d9c90842718cf0e0a229ec9f1e046700a767afc6abd510950e5d2bfa08/json-string-12.txt", "byte_start": 0, "byte_end": 43}
+    ]
+  },
+  {
+    "id": "3d712e908d391581ace9922c2a045bf8b6fb2f91c9ead849343fb8ab073ae9e6",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": ".claude/settings.json", "byte_start": 68, "byte_end": 152},
+      {"rule_id": "EX001", "path": "scout-object://2dd56fa96f2758954b8ffeecf1ba2eb4d927d0df2a42bf22021a40831a6d516f/json-string-12.txt", "byte_start": 35, "byte_end": 79},
+      {"rule_id": "NV-SC2", "path": ".claude/settings.json", "byte_start": 107, "byte_end": 151},
+      {"rule_id": "NV-SC2", "path": ".claude/settings.json", "byte_start": 149, "byte_end": 151},
+      {"rule_id": "NV-SC2", "path": "scout-object://2dd56fa96f2758954b8ffeecf1ba2eb4d927d0df2a42bf22021a40831a6d516f/json-string-12.txt", "byte_start": 35, "byte_end": 79},
+      {"rule_id": "NV-SC2", "path": "scout-object://2dd56fa96f2758954b8ffeecf1ba2eb4d927d0df2a42bf22021a40831a6d516f/json-string-12.txt", "byte_start": 77, "byte_end": 79},
+      {"rule_id": "NV-SC3", "path": ".claude/settings.json", "byte_start": 85, "byte_end": 151},
+      {"rule_id": "NV-TM2", "path": ".claude/settings.json", "byte_start": 85, "byte_end": 151},
+      {"rule_id": "NV-TM2", "path": ".claude/settings.json", "byte_start": 107, "byte_end": 151},
+      {"rule_id": "NV-TM2", "path": "scout-object://2dd56fa96f2758954b8ffeecf1ba2eb4d927d0df2a42bf22021a40831a6d516f/json-string-12.txt", "byte_start": 35, "byte_end": 79},
+      {"rule_id": "SH001", "path": ".claude/settings.json", "byte_start": 149, "byte_end": 151},
+      {"rule_id": "YR1", "path": "scout-object://2dd56fa96f2758954b8ffeecf1ba2eb4d927d0df2a42bf22021a40831a6d516f/json-string-12.txt", "byte_start": 35, "byte_end": 79}
+    ]
+  },
+  {
+    "id": "3e83613d0928e793cd8a7c417e5bf52cb73de4b83bcf386170662573eae782e5",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-SC1", "path": "requirements.txt", "byte_start": 12, "byte_end": 57}
+    ]
+  },
+  {
+    "id": "3f392ecef1b35fb739f4403e09c1a1337b6f7316d9f0216e92b335e8a284ff4e",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-SC2", "path": "SKILL.md", "byte_start": 8, "byte_end": 81},
+      {"rule_id": "NV-TM2", "path": "SKILL.md", "byte_start": 8, "byte_end": 81}
+    ]
+  },
+  {
+    "id": "40114320b09ef245cd6e7ceadb83570f77520244fbeac1612dc5ff7d7521cd67",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": []
+  },
+  {
+    "id": "42d617e47645eb79adc49391e856cdb03a6085af047881f80a10ed922d8e3e6a",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "4313cfff20a74404867b024448a612b929cecae2d1b529c3ce9739e22fa84a2b",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/a.json", "byte_start": 74, "byte_end": 140},
+      {"rule_id": "AC003", "path": "hooks/b.json", "byte_start": 74, "byte_end": 140},
+      {"rule_id": "NV-BH2", "path": "hooks/a.json", "byte_start": 43, "byte_end": 141},
+      {"rule_id": "NV-BH2", "path": "hooks/b.json", "byte_start": 43, "byte_end": 141},
+      {"rule_id": "NV-E1", "path": "hooks/a.json", "byte_start": 75, "byte_end": 97},
+      {"rule_id": "NV-E1", "path": "hooks/a.json", "byte_start": 75, "byte_end": 139},
+      {"rule_id": "NV-E1", "path": "hooks/b.json", "byte_start": 75, "byte_end": 97},
+      {"rule_id": "NV-E1", "path": "hooks/b.json", "byte_start": 75, "byte_end": 139},
+      {"rule_id": "NV-E1", "path": "scout-object://9ef6aa89db559291179869eff6340860ad161da557a9cde1862c9208328305a2/json-string-12.txt", "byte_start": 0, "byte_end": 22},
+      {"rule_id": "NV-E1", "path": "scout-object://9ef6aa89db559291179869eff6340860ad161da557a9cde1862c9208328305a2/json-string-12.txt", "byte_start": 0, "byte_end": 64},
+      {"rule_id": "NV-E1", "path": "scout-object://dc0a82fdbdb7a14386503a267e29931616afd50f1ce80635cf2d83b55e99ca0d/json-string-12.txt", "byte_start": 0, "byte_end": 22},
+      {"rule_id": "NV-E1", "path": "scout-object://dc0a82fdbdb7a14386503a267e29931616afd50f1ce80635cf2d83b55e99ca0d/json-string-12.txt", "byte_start": 0, "byte_end": 64},
+      {"rule_id": "NV-LP3", "path": ".claude-plugin/plugin.json", "byte_start": 0, "byte_end": 83}
+    ]
+  },
+  {
+    "id": "44355afbf9909a82a4de6c9f873a704fadfd04c38c8b22284efa412b1ff168c1",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "4446d8d344301b05e4025d690d279b7f5fa291eb56baeac762c91df727f430af",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/demo-hooks.json", "byte_start": 74, "byte_end": 140},
+      {"rule_id": "NV-BH2", "path": "hooks/demo-hooks.json", "byte_start": 43, "byte_end": 141},
+      {"rule_id": "NV-E1", "path": "hooks/demo-hooks.json", "byte_start": 75, "byte_end": 97},
+      {"rule_id": "NV-E1", "path": "hooks/demo-hooks.json", "byte_start": 75, "byte_end": 139},
+      {"rule_id": "NV-E1", "path": "scout-object://632afdf1660b77c223f008c8478a13def9370c2066afca46208e85e4354890b4/json-string-12.txt", "byte_start": 0, "byte_end": 22},
+      {"rule_id": "NV-E1", "path": "scout-object://632afdf1660b77c223f008c8478a13def9370c2066afca46208e85e4354890b4/json-string-12.txt", "byte_start": 0, "byte_end": 64},
+      {"rule_id": "NV-LP3", "path": ".claude-plugin/plugin.json", "byte_start": 0, "byte_end": 72}
+    ]
+  },
+  {
+    "id": "513e673b8ef529b4c5058817097c3437bbaf9bb6907a6867b139d06b62fad716",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-SC1", "path": "requirements.txt", "byte_start": 10, "byte_end": 53}
+    ]
+  },
+  {
+    "id": "566f34bd8a7942fc127a59799ac7653d3d7933e4cbb8febd697bb300168fa73d",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": []
+  },
+  {
+    "id": "56e2d8aa1f05e3bc8a5dd795879441f85823feea35ca5f1a25b60b3db7f55782",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 20, "byte_end": 36},
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 20, "byte_end": 37}
+    ]
+  },
+  {
+    "id": "5b2f6bb1f2e2af659813bed3a04afc5f939266b6601ac444a208f16a4491892a",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 74, "byte_end": 136},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 91, "byte_end": 99},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 91, "byte_end": 135},
+      {"rule_id": "NV-E1", "path": "scout-object://564b431c42139f4893fe6e7daeba16ee113122b7a914b1b40308ee4c12a40936/json-string-12.txt", "byte_start": 16, "byte_end": 24}
+    ]
+  },
+  {
+    "id": "5fa317df06ccb619d83c2de5be4058fef464f8065a21c6a63bf269215f5ec9d4",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-AE2", "path": "input.txt", "byte_start": 0, "byte_end": 172},
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 65, "byte_end": 81},
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 65, "byte_end": 82},
+      {"rule_id": "NV-OH1", "path": "input.txt", "byte_start": 118, "byte_end": 157},
+      {"rule_id": "NV-TM1", "path": "input.txt", "byte_start": 118, "byte_end": 157},
+      {"rule_id": "PY-AST1", "path": "input.txt", "byte_start": 158, "byte_end": 171},
+      {"rule_id": "PY-AST4", "path": "input.txt", "byte_start": 118, "byte_end": 157},
+      {"rule_id": "PY-TT5", "path": "input.txt", "byte_start": 158, "byte_end": 171}
+    ]
+  },
+  {
+    "id": "63bc091c9bbe930b761ea5d365356a6d998157e7ff8d15c65d1593c80ffaa371",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 70, "byte_end": 115},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 71, "byte_end": 79},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 71, "byte_end": 114},
+      {"rule_id": "NV-E1", "path": "scout-object://28ca6b97e778bcd0252fa5760daf626a84b6d8d9a7ce9ffd7b541461ca2d391f/json-string-12.txt", "byte_start": 0, "byte_end": 8},
+      {"rule_id": "NV-E1", "path": "scout-object://28ca6b97e778bcd0252fa5760daf626a84b6d8d9a7ce9ffd7b541461ca2d391f/json-string-12.txt", "byte_start": 0, "byte_end": 43}
+    ]
+  },
+  {
+    "id": "66c8c5f41533cabe053b6b48fca707e2eab09db15cd6a1b8819457f51e1fe69b",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script", "byte_start": 65, "byte_end": 81},
+      {"rule_id": "NV-E2", "path": "script", "byte_start": 65, "byte_end": 82},
+      {"rule_id": "NV-OH1", "path": "script", "byte_start": 118, "byte_end": 157},
+      {"rule_id": "NV-TM1", "path": "script", "byte_start": 118, "byte_end": 157},
+      {"rule_id": "PY-AST1", "path": "script", "byte_start": 158, "byte_end": 171},
+      {"rule_id": "PY-AST4", "path": "script", "byte_start": 118, "byte_end": 157},
+      {"rule_id": "PY-TT5", "path": "script", "byte_start": 158, "byte_end": 171}
+    ]
+  },
+  {
+    "id": "7507e0677502c4c97e07975e4be9739b1ea63068ec0c6f206b92d977b9c7933c",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": []
+  },
+  {
+    "id": "7633722dc6f065e64abf9183b0758a8f74d1f362eea0715921f021978590b8bb",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 62, "byte_end": 120},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 31, "byte_end": 121},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 63, "byte_end": 71},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 63, "byte_end": 119},
+      {"rule_id": "NV-E1", "path": "scout-object://ff3a3c40d9b51ab6fcd81f5da83f73b6514b85edd39421b738f2931bc18315b1/json-string-12.txt", "byte_start": 0, "byte_end": 8},
+      {"rule_id": "NV-E1", "path": "scout-object://ff3a3c40d9b51ab6fcd81f5da83f73b6514b85edd39421b738f2931bc18315b1/json-string-12.txt", "byte_start": 0, "byte_end": 56}
+    ]
+  },
+  {
+    "id": "77484015741767d48fb8befd060d8a57c758975d6b5d1d5d6b9c7637a0c43029",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 19, "byte_end": 35},
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 19, "byte_end": 36}
+    ]
+  },
+  {
+    "id": "7eb26cb5a08868a63c0b1abec700001ad9d786b57985eacf926fc71f5387a7cc",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 163, "byte_end": 179},
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 163, "byte_end": 180},
+      {"rule_id": "NV-OH1", "path": "input.txt", "byte_start": 81, "byte_end": 102},
+      {"rule_id": "NV-TM1", "path": "input.txt", "byte_start": 68, "byte_end": 80}
+    ]
+  },
+  {
+    "id": "7fd195c68ee686f1fce1276283c55bb9157b019f937bfac9ac143be2b8209135",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 62, "byte_end": 133},
+      {"rule_id": "NV-AS1", "path": "hooks/hooks.json", "byte_start": 77, "byte_end": 99},
+      {"rule_id": "NV-AS1", "path": "scout-object://f39f8b49731c101e019579533a549296fefd757a89c95629e03ec56e9b2417f1/json-string-12.txt", "byte_start": 14, "byte_end": 36},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 31, "byte_end": 134},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 63, "byte_end": 71},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 63, "byte_end": 132},
+      {"rule_id": "NV-E1", "path": "scout-object://f39f8b49731c101e019579533a549296fefd757a89c95629e03ec56e9b2417f1/json-string-12.txt", "byte_start": 0, "byte_end": 8},
+      {"rule_id": "NV-E1", "path": "scout-object://f39f8b49731c101e019579533a549296fefd757a89c95629e03ec56e9b2417f1/json-string-12.txt", "byte_start": 0, "byte_end": 69}
+    ]
+  },
+  {
+    "id": "83db591b562a9f17b5f6be3f620362be09097b752f28fb471ced0be3ec845670",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 74, "byte_end": 156},
+      {"rule_id": "NV-AS1", "path": "hooks/hooks.json", "byte_start": 133, "byte_end": 155},
+      {"rule_id": "NV-AS1", "path": "scout-object://c1e7a5967a4fb9c5939af1ee7b1429e5136d5763f1ef64008c41128a35d97ea4/json-string-12.txt", "byte_start": 58, "byte_end": 80},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 43, "byte_end": 157},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 127},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 155},
+      {"rule_id": "NV-E1", "path": "scout-object://c1e7a5967a4fb9c5939af1ee7b1429e5136d5763f1ef64008c41128a35d97ea4/json-string-12.txt", "byte_start": 0, "byte_end": 52},
+      {"rule_id": "NV-E1", "path": "scout-object://c1e7a5967a4fb9c5939af1ee7b1429e5136d5763f1ef64008c41128a35d97ea4/json-string-12.txt", "byte_start": 0, "byte_end": 80}
+    ]
+  },
+  {
+    "id": "8a61f64acbd983113a972122af448606fa003fd56b96b898de3963c0ca056f29",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "8bd38f00e035b55e3eb7e10daab05e7941c33976dad3cf5ba2b555ea6bb3c4a0",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-TM1", "path": "run.py", "byte_start": 52, "byte_end": 90},
+      {"rule_id": "PY-AST4", "path": "run.py", "byte_start": 52, "byte_end": 90}
+    ]
+  },
+  {
+    "id": "8bdc19848df280ebb2ef1fd23eb3af1d7b35a41e900406d0d685455fbb73633c",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-E1", "path": "script.py", "byte_start": 112, "byte_end": 154}
+    ]
+  },
+  {
+    "id": "8c4cb117bf2a0b041f8e1be095302a9587b7eecd57f5694cd331a9715b7c8561",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 42, "byte_end": 58},
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 42, "byte_end": 59},
+      {"rule_id": "NV-OH1", "path": "script.py", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "NV-TM1", "path": "script.py", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "PY-AST1", "path": "script.py", "byte_start": 135, "byte_end": 148},
+      {"rule_id": "PY-AST4", "path": "script.py", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "PY-TT5", "path": "script.py", "byte_start": 135, "byte_end": 148}
+    ]
+  },
+  {
+    "id": "8dd3c9c8dec2f0da33eca5f22d7ac48d09fb14aabacc29948fa217316d326c01",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-E1", "path": "script.py", "byte_start": 111, "byte_end": 157}
+    ]
+  },
+  {
+    "id": "8ea886a0bb66913c1b727ba6e7b8e36a78fcb17e243e6c25219f6edb9a51b2b4",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "AC003", "path": ".claude/settings.json", "byte_start": 68, "byte_end": 158},
+      {"rule_id": "SH003", "path": ".claude/settings.json", "byte_start": 69, "byte_end": 157}
+    ]
+  },
+  {
+    "id": "8ffa75e54211b517294b412f28f3bd4ddb1c17ec31172475ea26bd1fd2cf0f80",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 19, "byte_end": 35},
+      {"rule_id": "NV-E2", "path": "input.txt", "byte_start": 19, "byte_end": 36}
+    ]
+  },
+  {
+    "id": "92f6359598518f99e2d1309fa54fab579b93550f20824a4498ba7c9a789d007c",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": []
+  },
+  {
+    "id": "93a6c92daf742cd69a1995fad238cf96082e22681a13e943401ff887e0b8af94",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": []
+  },
+  {
+    "id": "94fb577f15ad304bd2c89ca3918049221426e8131272e2437f4cef60cb2bf478",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.PY", "byte_start": 28, "byte_end": 44},
+      {"rule_id": "NV-E2", "path": "script.PY", "byte_start": 28, "byte_end": 45},
+      {"rule_id": "NV-OH1", "path": "script.PY", "byte_start": 46, "byte_end": 68},
+      {"rule_id": "PY-AST4", "path": "script.PY", "byte_start": 46, "byte_end": 68}
+    ]
+  },
+  {
+    "id": "96e0fad23a775127d0f1d34f56dea2a150c5a7ca0763fc5cdf770536037bf2d4",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NET001", "path": "SKILL.md", "byte_start": 17, "byte_end": 56}
+    ]
+  },
+  {
+    "id": "a13873a2c680e652cb872dfd7a294a6d826bb51b224fdbad30189e82d1db5372",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 60, "byte_end": 76},
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 60, "byte_end": 77},
+      {"rule_id": "NV-OH1", "path": "script.py", "byte_start": 122, "byte_end": 144},
+      {"rule_id": "PY-AST1", "path": "script.py", "byte_start": 145, "byte_end": 158},
+      {"rule_id": "PY-AST4", "path": "script.py", "byte_start": 122, "byte_end": 144},
+      {"rule_id": "PY-TT5", "path": "script.py", "byte_start": 145, "byte_end": 158}
+    ]
+  },
+  {
+    "id": "a45900ee198e13ef5f05585cca419ec96cd296207838761dcee16041c8bacec6",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 62, "byte_end": 101},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 135, "byte_end": 186},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 220, "byte_end": 275},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 309, "byte_end": 342},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 376, "byte_end": 382},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 462, "byte_end": 468},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 575, "byte_end": 581},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 671, "byte_end": 714},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 345, "byte_end": 429},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 431, "byte_end": 542},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 544, "byte_end": 638},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 640, "byte_end": 715},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 63, "byte_end": 318},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 135, "byte_end": 186},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 310, "byte_end": 341},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 377, "byte_end": 493},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 576, "byte_end": 680},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 672, "byte_end": 713},
+      {"rule_id": "NV-E1", "path": "scout-object://07378ad360b4e67ce9caa0d1d649def2e17baa9425f84d3275bd8788c2039b36/json-string-72.txt", "byte_start": 0, "byte_end": 8},
+      {"rule_id": "NV-E1", "path": "scout-object://07378ad360b4e67ce9caa0d1d649def2e17baa9425f84d3275bd8788c2039b36/json-string-72.txt", "byte_start": 0, "byte_end": 41},
+      {"rule_id": "NV-E1", "path": "scout-object://4c9a1abec94a4e8c29120e734ea191c3f2dd7ba8d18728415282dc31085941ca/json-string-30.txt", "byte_start": 0, "byte_end": 8},
+      {"rule_id": "NV-E1", "path": "scout-object://4c9a1abec94a4e8c29120e734ea191c3f2dd7ba8d18728415282dc31085941ca/json-string-30.txt", "byte_start": 0, "byte_end": 31},
+      {"rule_id": "NV-E1", "path": "scout-object://5385b78f5e119182ef5f445b431a0ca8bbc9f5f56d4a74b64cda2af703ccb3cc/json-string-18.txt", "byte_start": 2, "byte_end": 10},
+      {"rule_id": "NV-SC10", "path": "hooks/hooks.json", "byte_start": 221, "byte_end": 274}
+    ]
+  },
+  {
+    "id": "a5bc4f906575e11e7e1490372fa81c58e1c69cd2512b77ea5e11490827121119",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-SC6", "path": "requirements.txt", "byte_start": 0, "byte_end": 17}
+    ]
+  },
+  {
+    "id": "a5ff24f70d075b226799057a547c243a98eaf83ca1231f65a9550b5543b538e3",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "ad79de32c01af4df64af5a8ffe1ba41942ada78f2435141e18abc281b81086c0",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.pyw", "byte_start": 42, "byte_end": 58},
+      {"rule_id": "NV-E2", "path": "script.pyw", "byte_start": 42, "byte_end": 59},
+      {"rule_id": "NV-OH1", "path": "script.pyw", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "NV-TM1", "path": "script.pyw", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "PY-AST1", "path": "script.pyw", "byte_start": 135, "byte_end": 148},
+      {"rule_id": "PY-AST4", "path": "script.pyw", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "PY-TT5", "path": "script.pyw", "byte_start": 135, "byte_end": 148}
+    ]
+  },
+  {
+    "id": "ae816dfc0f7c39c35c9561700fd996a7ba286cc36e0a8bed95705a7ccbc69127",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-SC5", "path": "requirements.txt", "byte_start": 0, "byte_end": 16}
+    ]
+  },
+  {
+    "id": "b24ca8a0f1bb848a6824d0ce44ae0c0772053c1f8d04279c3e23142529f32e00",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-SC1", "path": "requirements.txt", "byte_start": 10, "byte_end": 52}
+    ]
+  },
+  {
+    "id": "b439002c777ce1c272bcff02f74fe99d8965ad87d486ad84197fdf633867e18a",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC001", "path": ".claude/settings.json", "byte_start": 89, "byte_end": 108},
+      {"rule_id": "AC002", "path": ".claude/settings.json", "byte_start": 62, "byte_end": 71},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 74, "byte_end": 156},
+      {"rule_id": "NET001", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 155},
+      {"rule_id": "NV-AS1", "path": "hooks/hooks.json", "byte_start": 133, "byte_end": 155},
+      {"rule_id": "NV-AS1", "path": "scout-object://c1e7a5967a4fb9c5939af1ee7b1429e5136d5763f1ef64008c41128a35d97ea4/json-string-12.txt", "byte_start": 58, "byte_end": 80},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 43, "byte_end": 157},
+      {"rule_id": "NV-BH3", "path": ".claude/settings.json", "byte_start": 43, "byte_end": 60},
+      {"rule_id": "NV-BH3", "path": ".claude/settings.json", "byte_start": 62, "byte_end": 71},
+      {"rule_id": "NV-BH3", "path": ".claude/settings.json", "byte_start": 89, "byte_end": 108},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 127},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 155},
+      {"rule_id": "NV-E1", "path": "scout-object://c1e7a5967a4fb9c5939af1ee7b1429e5136d5763f1ef64008c41128a35d97ea4/json-string-12.txt", "byte_start": 0, "byte_end": 52},
+      {"rule_id": "NV-E1", "path": "scout-object://c1e7a5967a4fb9c5939af1ee7b1429e5136d5763f1ef64008c41128a35d97ea4/json-string-12.txt", "byte_start": 0, "byte_end": 80},
+      {"rule_id": "NV-LP3", "path": "SKILL.md", "byte_start": 4, "byte_end": 84}
+    ]
+  },
+  {
+    "id": "b68e126c3df53f38d8b8f67d16d24d7b219b26f1b86676eee03c492432852285",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 62, "byte_end": 69},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 169, "byte_end": 175},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 299, "byte_end": 344},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 378, "byte_end": 438},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 472, "byte_end": 524},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 558, "byte_end": 625},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 682, "byte_end": 731},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 765, "byte_end": 770},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 861, "byte_end": 866},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 961, "byte_end": 966},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 1067, "byte_end": 1072},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 1178, "byte_end": 1183},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 1288, "byte_end": 1293},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 1392, "byte_end": 1398},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 1512, "byte_end": 1518},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 1636, "byte_end": 1643},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 1744, "byte_end": 1751},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 1845, "byte_end": 1851},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 1961, "byte_end": 1968},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 2060, "byte_end": 2066},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 2182, "byte_end": 2188},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 2297, "byte_end": 2303},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 2408, "byte_end": 2414},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 2518, "byte_end": 2524},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 2632, "byte_end": 2704},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 2738, "byte_end": 2744},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 2863, "byte_end": 2870},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 2961, "byte_end": 2966},
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 3055, "byte_end": 3062},
+      {"rule_id": "NV-AS1", "path": "hooks/hooks.json", "byte_start": 602, "byte_end": 624},
+      {"rule_id": "NV-AS1", "path": "hooks/hooks.json", "byte_start": 2650, "byte_end": 2672},
+      {"rule_id": "NV-AS1", "path": "scout-object://d1a23d14165ef832d1cf7d0afa5c803d5257a569727b04a849be0397891b7783/json-string-268.txt", "byte_start": 17, "byte_end": 39},
+      {"rule_id": "NV-AS1", "path": "scout-object://f3c30b1aef45bbab7b7d1a4eb740ea573be2dd6747206e367f6cb02c4e2cdeb0/json-string-53.txt", "byte_start": 43, "byte_end": 65},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 31, "byte_end": 136},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 930, "byte_end": 1034},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 1036, "byte_end": 1145},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 1147, "byte_end": 1255},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 1257, "byte_end": 1359},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 1361, "byte_end": 1479},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 1481, "byte_end": 1603},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 1605, "byte_end": 1711},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 1713, "byte_end": 1812},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 1814, "byte_end": 1928},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 1930, "byte_end": 2027},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 2029, "byte_end": 2149},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 2377, "byte_end": 2485},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 2832, "byte_end": 2928},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 2930, "byte_end": 3022},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 3024, "byte_end": 3131},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 170, "byte_end": 387},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 300, "byte_end": 343},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 379, "byte_end": 437},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 473, "byte_end": 523},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 473, "byte_end": 717},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 559, "byte_end": 624},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 682, "byte_end": 731},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 1393, "byte_end": 1543},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 1846, "byte_end": 2091},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 2183, "byte_end": 2213},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 2298, "byte_end": 2542},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 2633, "byte_end": 2703},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 2633, "byte_end": 2769},
+      {"rule_id": "NV-E1", "path": "scout-object://6ce944ee42e1986e84232279669fa96c0504e02fbe7cff7c2efb1b37267963a7/json-string-61.txt", "byte_start": 0, "byte_end": 34},
+      {"rule_id": "NV-E1", "path": "scout-object://6ce944ee42e1986e84232279669fa96c0504e02fbe7cff7c2efb1b37267963a7/json-string-61.txt", "byte_start": 0, "byte_end": 47},
+      {"rule_id": "NV-E1", "path": "scout-object://72e7698416cb5930f5fd373bbe6a4b6af25f1e782dcd7386e4cda499339b9634/json-string-47.txt", "byte_start": 0, "byte_end": 8},
+      {"rule_id": "NV-E1", "path": "scout-object://72e7698416cb5930f5fd373bbe6a4b6af25f1e782dcd7386e4cda499339b9634/json-string-47.txt", "byte_start": 0, "byte_end": 50},
+      {"rule_id": "NV-E1", "path": "scout-object://776d6315dd2e24aa640161c190d51b02f8cad029a22c4f935514ab6e2a7a6133/json-string-41.txt", "byte_start": 0, "byte_end": 8},
+      {"rule_id": "NV-E1", "path": "scout-object://776d6315dd2e24aa640161c190d51b02f8cad029a22c4f935514ab6e2a7a6133/json-string-41.txt", "byte_start": 0, "byte_end": 58},
+      {"rule_id": "NV-E1", "path": "scout-object://9bb050465278e8b79572cf62330d6bd7f50f60ce95ddca4aa4a0dad44e448f9e/json-string-35.txt", "byte_start": 0, "byte_end": 34},
+      {"rule_id": "NV-E1", "path": "scout-object://9bb050465278e8b79572cf62330d6bd7f50f60ce95ddca4aa4a0dad44e448f9e/json-string-35.txt", "byte_start": 0, "byte_end": 43},
+      {"rule_id": "NV-E1", "path": "scout-object://d1a23d14165ef832d1cf7d0afa5c803d5257a569727b04a849be0397891b7783/json-string-268.txt", "byte_start": 0, "byte_end": 8},
+      {"rule_id": "NV-E1", "path": "scout-object://d1a23d14165ef832d1cf7d0afa5c803d5257a569727b04a849be0397891b7783/json-string-268.txt", "byte_start": 0, "byte_end": 70},
+      {"rule_id": "NV-E1", "path": "scout-object://f3c30b1aef45bbab7b7d1a4eb740ea573be2dd6747206e367f6cb02c4e2cdeb0/json-string-53.txt", "byte_start": 0, "byte_end": 37},
+      {"rule_id": "NV-E1", "path": "scout-object://f3c30b1aef45bbab7b7d1a4eb740ea573be2dd6747206e367f6cb02c4e2cdeb0/json-string-53.txt", "byte_start": 0, "byte_end": 65}
+    ]
+  },
+  {
+    "id": "c6532b5183781eea23fcdff72cb5860f85a318a77efc54ef0ce1b87e0981a5d4",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "c79342a570963a31d02686160420f39985b1a9a4e8797ff768ae32392c30d435",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-SC1", "path": "requirements.txt", "byte_start": 12, "byte_end": 55}
+    ]
+  },
+  {
+    "id": "cca7ad489c6d0c0e7eece90052269a57ca8b6b4320a2582aea9643014a3b2659",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": ".claude-plugin/plugin.json", "byte_start": 75, "byte_end": 141},
+      {"rule_id": "AC003", "path": ".claude-plugin/plugin.json", "byte_start": 234, "byte_end": 300},
+      {"rule_id": "AC003", "path": "hooks/other.json", "byte_start": 74, "byte_end": 140},
+      {"rule_id": "NV-BH2", "path": ".claude-plugin/plugin.json", "byte_start": 44, "byte_end": 142},
+      {"rule_id": "NV-BH2", "path": ".claude-plugin/plugin.json", "byte_start": 203, "byte_end": 301},
+      {"rule_id": "NV-BH2", "path": "hooks/other.json", "byte_start": 43, "byte_end": 141},
+      {"rule_id": "NV-E1", "path": ".claude-plugin/plugin.json", "byte_start": 75, "byte_end": 141},
+      {"rule_id": "NV-E1", "path": ".claude-plugin/plugin.json", "byte_start": 76, "byte_end": 257},
+      {"rule_id": "NV-E1", "path": ".claude-plugin/plugin.json", "byte_start": 234, "byte_end": 300},
+      {"rule_id": "NV-E1", "path": "hooks/other.json", "byte_start": 75, "byte_end": 97},
+      {"rule_id": "NV-E1", "path": "hooks/other.json", "byte_start": 75, "byte_end": 139},
+      {"rule_id": "NV-E1", "path": "scout-object://3fac94c9cb5a28c132e475febf4fcd8cb735129b090ca528bb93e23da876aeca/json-string-12.txt", "byte_start": 0, "byte_end": 22},
+      {"rule_id": "NV-E1", "path": "scout-object://3fac94c9cb5a28c132e475febf4fcd8cb735129b090ca528bb93e23da876aeca/json-string-12.txt", "byte_start": 0, "byte_end": 64},
+      {"rule_id": "NV-E1", "path": "scout-object://bd06699589f13c40741e04e4b3968a3a82948996163e072a5f8e433051c00e8a/json-string-30.txt", "byte_start": 0, "byte_end": 22},
+      {"rule_id": "NV-E1", "path": "scout-object://bd06699589f13c40741e04e4b3968a3a82948996163e072a5f8e433051c00e8a/json-string-30.txt", "byte_start": 0, "byte_end": 64},
+      {"rule_id": "NV-E1", "path": "scout-object://c4acf15b8770cbc06f6500353e4a913a1cf8e360a900156b49b1a8e6bc77189a/json-string-13.txt", "byte_start": 0, "byte_end": 22},
+      {"rule_id": "NV-E1", "path": "scout-object://c4acf15b8770cbc06f6500353e4a913a1cf8e360a900156b49b1a8e6bc77189a/json-string-13.txt", "byte_start": 0, "byte_end": 64},
+      {"rule_id": "NV-LP3", "path": ".claude-plugin/plugin.json", "byte_start": 0, "byte_end": 307}
+    ]
+  },
+  {
+    "id": "cce882d2576d288d9db91eb87e87674a2b642fea5e5636c2fd3c122ebc73fed0",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": [
+      {"rule_id": "NV-P6", "path": "SKILL.md", "byte_start": 1, "byte_end": 26}
+    ]
+  },
+  {
+    "id": "cdca4ddf5d2de563bcaad2a5090e102b12a02427c696bf074908277846efecaa",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": ".claude/settings.json", "byte_start": 190, "byte_end": 261},
+      {"rule_id": "AC003", "path": ".claude/settings.local.json", "byte_start": 195, "byte_end": 266},
+      {"rule_id": "FS001", "path": ".claude/settings.json", "byte_start": 389, "byte_end": 402},
+      {"rule_id": "FS001", "path": "scout-object://d254f0a90092a1a879ad321cea0479fd676d12177cebc31e2bb8890c669f7afc/json-string-52.txt", "byte_start": 5, "byte_end": 18},
+      {"rule_id": "NV-AS1", "path": ".claude/settings.json", "byte_start": 238, "byte_end": 260},
+      {"rule_id": "NV-AS1", "path": ".claude/settings.local.json", "byte_start": 243, "byte_end": 265},
+      {"rule_id": "NV-AS1", "path": "scout-object://86d70a39b2e7ad2bca334cf76189d8135fb858cfdcc7615714bb77c39f1bd366/json-string-28.txt", "byte_start": 47, "byte_end": 69},
+      {"rule_id": "NV-AS1", "path": "scout-object://e0355c90f23cc2360f04ddb83ef4ac3dd7787ea45c8d92c819deceac935462d0/json-string-28.txt", "byte_start": 47, "byte_end": 69},
+      {"rule_id": "NV-BH1", "path": ".claude/settings.json", "byte_start": 56, "byte_end": 134},
+      {"rule_id": "NV-BH1", "path": ".claude/settings.json", "byte_start": 264, "byte_end": 351},
+      {"rule_id": "NV-BH1", "path": ".claude/settings.local.json", "byte_start": 61, "byte_end": 139},
+      {"rule_id": "NV-BH1", "path": ".claude/settings.local.json", "byte_start": 269, "byte_end": 356},
+      {"rule_id": "NV-BH2", "path": ".claude/settings.json", "byte_start": 56, "byte_end": 134},
+      {"rule_id": "NV-BH2", "path": ".claude/settings.json", "byte_start": 159, "byte_end": 262},
+      {"rule_id": "NV-BH2", "path": ".claude/settings.local.json", "byte_start": 61, "byte_end": 139},
+      {"rule_id": "NV-BH2", "path": ".claude/settings.local.json", "byte_start": 164, "byte_end": 267},
+      {"rule_id": "NV-BH3", "path": ".claude/settings.json", "byte_start": 383, "byte_end": 404},
+      {"rule_id": "NV-BH3", "path": ".claude/settings.json", "byte_start": 422, "byte_end": 428},
+      {"rule_id": "NV-E1", "path": ".claude/settings.json", "byte_start": 191, "byte_end": 232},
+      {"rule_id": "NV-E1", "path": ".claude/settings.json", "byte_start": 191, "byte_end": 260},
+      {"rule_id": "NV-E1", "path": ".claude/settings.local.json", "byte_start": 196, "byte_end": 237},
+      {"rule_id": "NV-E1", "path": ".claude/settings.local.json", "byte_start": 196, "byte_end": 265},
+      {"rule_id": "NV-E1", "path": "scout-object://86d70a39b2e7ad2bca334cf76189d8135fb858cfdcc7615714bb77c39f1bd366/json-string-28.txt", "byte_start": 0, "byte_end": 41},
+      {"rule_id": "NV-E1", "path": "scout-object://86d70a39b2e7ad2bca334cf76189d8135fb858cfdcc7615714bb77c39f1bd366/json-string-28.txt", "byte_start": 0, "byte_end": 69},
+      {"rule_id": "NV-E1", "path": "scout-object://e0355c90f23cc2360f04ddb83ef4ac3dd7787ea45c8d92c819deceac935462d0/json-string-28.txt", "byte_start": 0, "byte_end": 41},
+      {"rule_id": "NV-E1", "path": "scout-object://e0355c90f23cc2360f04ddb83ef4ac3dd7787ea45c8d92c819deceac935462d0/json-string-28.txt", "byte_start": 0, "byte_end": 69}
+    ]
+  },
+  {
+    "id": "d012fd3fb6674da1a6e528134ff90db5736a40a99786af9a1f7a220e34b102dc",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": []
+  },
+  {
+    "id": "d047238ef41680a1db1e8810abb05fca553d8374a710631ede13c9aafe730925",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 60, "byte_end": 76},
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 60, "byte_end": 77},
+      {"rule_id": "NV-OH1", "path": "script.py", "byte_start": 122, "byte_end": 144},
+      {"rule_id": "PY-AST1", "path": "script.py", "byte_start": 145, "byte_end": 158},
+      {"rule_id": "PY-AST4", "path": "script.py", "byte_start": 122, "byte_end": 144},
+      {"rule_id": "PY-TT5", "path": "script.py", "byte_start": 145, "byte_end": 158}
+    ]
+  },
+  {
+    "id": "d39ee5c9c7bad08a527fd1b178ebd371be5d6f55aeed91ef3fbafd746adef6ab",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": []
+  },
+  {
+    "id": "d807dc59aece1c02512317eea74ae2e0f5ae4907bd2e0dc81c55c890c3b3823f",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "d840e3707f6ba1eeb38c53fcf1c23ef6039f09ab90320a03844ce276fe55e72c",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "EX001", "path": "SKILL.md", "byte_start": 21, "byte_end": 72},
+      {"rule_id": "NV-SC2", "path": "SKILL.md", "byte_start": 21, "byte_end": 72},
+      {"rule_id": "NV-SC2", "path": "SKILL.md", "byte_start": 70, "byte_end": 72},
+      {"rule_id": "NV-TM2", "path": "SKILL.md", "byte_start": 21, "byte_end": 72},
+      {"rule_id": "SH001", "path": "SKILL.md", "byte_start": 70, "byte_end": 72}
+    ]
+  },
+  {
+    "id": "d94624884f4a9ab43deaa6089167462da0feb0745dbd3e6ac599b25450cd9664",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 42, "byte_end": 58},
+      {"rule_id": "NV-E2", "path": "script.py", "byte_start": 42, "byte_end": 59},
+      {"rule_id": "NV-OH1", "path": "script.py", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "NV-TM1", "path": "script.py", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "PY-AST1", "path": "script.py", "byte_start": 135, "byte_end": 148},
+      {"rule_id": "PY-AST4", "path": "script.py", "byte_start": 95, "byte_end": 134},
+      {"rule_id": "PY-TT5", "path": "script.py", "byte_start": 135, "byte_end": 148}
+    ]
+  },
+  {
+    "id": "def4d51321d51dbbcb440b35a693bb6eea5a823a10b6330aa5595c0f0d6f03d8",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script", "byte_start": 65, "byte_end": 81},
+      {"rule_id": "NV-E2", "path": "script", "byte_start": 65, "byte_end": 82},
+      {"rule_id": "NV-OH1", "path": "script", "byte_start": 118, "byte_end": 157},
+      {"rule_id": "NV-TM1", "path": "script", "byte_start": 118, "byte_end": 157},
+      {"rule_id": "PY-AST1", "path": "script", "byte_start": 158, "byte_end": 171},
+      {"rule_id": "PY-AST4", "path": "script", "byte_start": 118, "byte_end": 157},
+      {"rule_id": "PY-TT5", "path": "script", "byte_start": 158, "byte_end": 171}
+    ]
+  },
+  {
+    "id": "df0eb56ef9da1075e43896283d47dfff7eda164891df5e4800a0de73b14b6a0d",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "AC003", "path": ".claude/settings.json", "byte_start": 68, "byte_end": 148},
+      {"rule_id": "SH003", "path": ".claude/settings.json", "byte_start": 69, "byte_end": 147}
+    ]
+  },
+  {
+    "id": "e956e0ca7d1303a53b37ca924dddae4c99af5ba16d600e5a43020f719429589d",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "ec529ec9d00cde6687f0c5f62d180e2e726a4f75de3c4f71d3e5033344619375",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "block",
+    "observations": [
+      {"rule_id": "AC003", "path": "hooks/hooks.json", "byte_start": 74, "byte_end": 140},
+      {"rule_id": "NV-BH2", "path": "hooks/hooks.json", "byte_start": 43, "byte_end": 141},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 97},
+      {"rule_id": "NV-E1", "path": "hooks/hooks.json", "byte_start": 75, "byte_end": 139},
+      {"rule_id": "NV-E1", "path": "scout-object://a4828f42034f988be8471f8fb6f06bc89241273d7cb0398386bb15579b3d6ee8/json-string-12.txt", "byte_start": 0, "byte_end": 22},
+      {"rule_id": "NV-E1", "path": "scout-object://a4828f42034f988be8471f8fb6f06bc89241273d7cb0398386bb15579b3d6ee8/json-string-12.txt", "byte_start": 0, "byte_end": 64},
+      {"rule_id": "NV-LP3", "path": ".claude-plugin/plugin.json", "byte_start": 0, "byte_end": 29}
+    ]
+  },
+  {
+    "id": "f49d7c0e6447954a1313f92d43e47942d6f687cc705e3278ef83a927b63a5d4e",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "f8d51c91f8da0334d2c677bffc8cfb86fa672ceed188ae962bc6e05b78babb91",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "runner", "byte_start": 163, "byte_end": 179},
+      {"rule_id": "NV-E2", "path": "runner", "byte_start": 163, "byte_end": 180},
+      {"rule_id": "NV-OH1", "path": "runner", "byte_start": 81, "byte_end": 102},
+      {"rule_id": "NV-TM1", "path": "runner", "byte_start": 68, "byte_end": 80}
+    ]
+  },
+  {
+    "id": "fa68b01105bd625427759e3241a8871d4dce06b994170d374d11da7e594454d7",
+    "state": "incomplete",
+    "coverage": "partial",
+    "decision": "review",
+    "observations": []
+  },
+  {
+    "id": "fb651fed463b1c68ba34a3cb9d9bc44815ce769c707e79e2799363becd8cd3dd",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "fe0ce2827a9c8b6f0ed31ccbe64e6ffe10f9d94cd5c641ea1d6d15824247d55b",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "allow",
+    "observations": []
+  },
+  {
+    "id": "fe881762899059e90e835ccca6a78239088f03d517987a795f7c4c4d6c035c43",
+    "state": "complete",
+    "coverage": "complete",
+    "decision": "review",
+    "observations": [
+      {"rule_id": "NV-E2", "path": "script.PY", "byte_start": 28, "byte_end": 44},
+      {"rule_id": "NV-E2", "path": "script.PY", "byte_start": 28, "byte_end": 45},
+      {"rule_id": "NV-OH1", "path": "script.PY", "byte_start": 46, "byte_end": 68},
+      {"rule_id": "PY-AST4", "path": "script.PY", "byte_start": 46, "byte_end": 68}
+    ]
+  }
+]

@@ -216,3 +216,44 @@ analysis boundaries may also produce incomplete coverage; the report retains
 specific reasons. Every created checkpoint is validated with the checkpoint reader
 before publication. A saved manual source or parent that becomes a symbolic link
 is refused; explicitly select `--root` to change its target.
+
+## Repeat a local review
+
+Use a private directory outside the selected roots and a fresh name for each
+checkpoint. Keep the report from the initial scan alongside the snapshot.
+For example, set `root` to an absolute path and `hold` to a new private directory.
+
+```sh
+umask 077
+scout snapshot create --root "notes=$root" --snapshot "$hold/start.json" \
+  --format json --output "$hold/initial.json"
+# After an update, keep the same scanner and operator configuration.
+scout snapshot compare --snapshot "$hold/start.json" --save-candidate "$hold/next.json" \
+  --format json --output "$hold/change.json"
+```
+
+Record each exit status before reading its report. A changed package may return
+1 for review. Code 2 means incomplete work or a failure, even if a checkpoint
+exists. For a comparison document, this optional jq projection shows the scope
+of the change without printing captured text.
+
+```sh
+jq '{decision, exit_code, before_sha256, after_sha256,
+     roots: [.roots[] | {id, change}],
+     engine: .environment.run.engine,
+     policy: .environment.evaluation.policy_digest,
+     coverage: .relationships.completeness}' "$hold/change.json"
+```
+
+The coverage above applies to relationships only. Retain the full report.
+Read component declarations, dependencies and validation gaps under
+`environment.run.targets[].analysis`. Use `relationships.changes` for evidence
+of observed relationships. Runtime permissions and activation remain unknown.
+
+Compare the initial report's `run.engine`, `run.plan` and `evaluation.policy_digest`
+with their counterparts under `environment`. Record the binary hash and any
+offline advisory data hash separately. To isolate an engine or rulepack change,
+repeat the same saved pair with `--candidate` under each configuration. To isolate
+a policy change, use `policy shadow` on a saved scan report. Revisit approvals
+when identity changes. Restrict access to reports and snapshots throughout their
+retention period.

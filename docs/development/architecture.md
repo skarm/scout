@@ -63,7 +63,7 @@ Measurement receipts inventory local native sources and headers alongside Go fil
 and embedded assets, including inactive build variants. These hashes describe the
 measured revision. Ordinary acceptance verifies the recorded evidence independently
 of today's checkout; source equality is checked only by an explicit
-`provenance verify --current-sources` audit.
+`scout-dev provenance verify --manifest testdata/provenance/scout-current-review.json --current-sources` audit.
 
 ## Package boundaries
 

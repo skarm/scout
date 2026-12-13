@@ -55,6 +55,7 @@ scout scan --stdin SKILL.md -f json < ./SKILL.md
 scout scan [flags] <target> [target...]
 scout scan [flags] --stdin NAME
 scout compare [flags] <before> <after>
+scout snapshot create|compare|inspect --snapshot FILE [flags]
 scout discover [flags] [--scan -- <scan flags>]
 scout config validate [flags]
 scout mcp [flags]
@@ -518,8 +519,9 @@ scout policy shadow --report scan.json --current current.json --trial trial.json
 
 ## Правила, профили и возможности
 
-- `rules list --all`: включить метаданные адаптированных, Python- и YARA-правил;
-  по умолчанию `false`. Без `--all` выводится базовый каталог.
+- `rules list --all` добавляет к базовому каталогу метаданные адаптированных
+  правил, проверок Python, YARA и проверок по бюллетеням OSV001 и MAL001.
+  Просмотр каталога не обращается к сети.
 - `profiles`: список имён профилей.
 - `capabilities`: список подключённых движков парсеров и сигнатур.
   У всех трёх команд есть `--format json|yaml`. По умолчанию используется JSON.

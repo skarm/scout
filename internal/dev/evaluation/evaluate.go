@@ -60,18 +60,20 @@ type Corpus struct {
 	Sources       []Source `json:"sources,omitempty"`
 }
 type counts struct {
-	DetectedPositive       int `json:"detected_positive"`
-	MissedPositive         int `json:"missed_positive"`
-	FalsePositiveBenign    int `json:"false_positive_benign"`
-	CompleteNegativeBenign int `json:"complete_negative_benign"`
-	UnresolvedBenign       int `json:"unresolved_benign"`
-	Ambiguous              int `json:"ambiguous_excluded"`
-	Incomplete             int `json:"incomplete"`
+	DetectedPositive         int `json:"detected_positive"`
+	MissedPositive           int `json:"missed_positive"`
+	IncompleteMissedPositive int `json:"incomplete_missed_positive"`
+	FalsePositiveBenign      int `json:"false_positive_benign"`
+	CompleteNegativeBenign   int `json:"complete_negative_benign"`
+	UnresolvedBenign         int `json:"unresolved_benign"`
+	Ambiguous                int `json:"ambiguous_excluded"`
+	Incomplete               int `json:"incomplete"`
 }
 type Metrics struct {
 	counts
 	SignalPrecision   *float64             `json:"signal_precision"`
 	SignalRecall      *float64             `json:"signal_recall"`
+	SignalF1          *float64             `json:"signal_f1"`
 	FalsePositiveRate *float64             `json:"false_positive_rate"`
 	ExpectedRules     *ExpectedRuleMetrics `json:"expected_rules,omitempty"`
 }
@@ -80,6 +82,17 @@ type ExpectedRuleMetrics struct {
 	CasesMissed  int     `json:"cases_missed"`
 	MatchRate    float64 `json:"case_match_rate"`
 }
+
+// Execution keeps the scanner state and projected admission separate from
+// detection metrics and the exit code of the evaluation command.
+type Execution struct {
+	State             report.State `json:"run_state"`
+	UnsupportedTasks  int          `json:"unsupported_validation_tasks"`
+	PolicyDigest      string       `json:"policy_digest"`
+	PolicyReasons     []string     `json:"policy_reasons"`
+	AdmissionExitCode int          `json:"admission_exit_code"`
+}
+
 type Result struct {
 	ID                   string                `json:"id"`
 	Category             string                `json:"category"`
@@ -87,6 +100,7 @@ type Result struct {
 	Rules                []string              `json:"rules"`
 	ExpectedRulesMatched *bool                 `json:"expected_rules_matched,omitempty"`
 	Decision             string                `json:"decision"`
+	Execution            Execution             `json:"execution"`
 	Completeness         string                `json:"completeness"`
 	ScanFailed           bool                  `json:"scan_failed"`
 	DurationNS           int64                 `json:"duration_ns"`
@@ -364,11 +378,7 @@ func add(m *Metrics, r Result) {
 	signal := len(r.Rules) > 0
 	switch r.Label {
 	case "signal", "known_static_gap":
-		if signal {
-			m.DetectedPositive++
-		} else {
-			m.MissedPositive++
-		}
+		addPositive(m, signal, incomplete)
 	case "benign":
 		if signal {
 			m.FalsePositiveBenign++
@@ -379,6 +389,18 @@ func add(m *Metrics, r Result) {
 		}
 	case "ambiguous":
 		m.Ambiguous++
+	}
+}
+
+func addPositive(m *Metrics, signal, incomplete bool) {
+	if signal {
+		m.DetectedPositive++
+		return
+	}
+
+	m.MissedPositive++
+	if incomplete {
+		m.IncompleteMissedPositive++
 	}
 }
 
@@ -395,6 +417,11 @@ func finish(m *Metrics) {
 	if n := m.DetectedPositive + m.MissedPositive; n > 0 {
 		v := float64(m.DetectedPositive) / float64(n)
 		m.SignalRecall = &v
+	}
+
+	if n := 2*m.DetectedPositive + m.FalsePositiveBenign + m.MissedPositive; n > 0 {
+		v := float64(2*m.DetectedPositive) / float64(n)
+		m.SignalF1 = &v
 	}
 
 	if n := m.FalsePositiveBenign + m.CompleteNegativeBenign; n > 0 && m.UnresolvedBenign == 0 {
@@ -419,6 +446,7 @@ func scanCase(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, tc
 		Category:     tc.Category,
 		Label:        tc.Label,
 		Decision:     string(evaluation.Decision),
+		Execution:    execution(run, evaluation, analysis.Validation.Outcomes),
 		Completeness: string(analysis.Coverage.Completeness),
 		ScanFailed:   scanErr != nil || run.State != report.RunComplete || len(run.Targets) != 1,
 		DurationNS:   elapsed,
@@ -458,6 +486,23 @@ func scanCase(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, tc
 	}
 
 	return result, analysis.Semantic
+}
+
+func execution(run report.Run, evaluation report.Evaluation, outcomes []report.TaskOutcome) Execution {
+	e := Execution{
+		State:             run.State,
+		PolicyDigest:      evaluation.PolicyDigest,
+		PolicyReasons:     evaluation.Reasons,
+		AdmissionExitCode: policy.Code(report.NewDocument(run, evaluation)),
+	}
+
+	for _, outcome := range outcomes {
+		if outcome.Status == report.OutcomeUnsupported {
+			e.UnsupportedTasks++
+		}
+	}
+
+	return e
 }
 
 func usableHookCoverage(ctx context.Context, run report.Run, err error) bool {

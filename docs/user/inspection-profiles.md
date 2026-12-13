@@ -63,9 +63,9 @@ scout rules list --all
 scout capabilities
 ```
 
-`rules list` shows the base catalog; `--all` adds adapted, Python and YARA check
-descriptors. This is a capabilities catalog, not a list of checks actually run:
-the report records the selected plan, applicability and outcomes.
+`rules list` shows the base catalog. Use `--all` to include adapted, Python,
+YARA and advisory checks (OSV001 and MAL001). Listing rules uses no network
+access. The report records the selected plan, applicability and outcomes.
 See [language support](../reference/languages.md) for analysis boundaries and
 [adaptation sources](../reference/port-manifest.md) for rule provenance.
 

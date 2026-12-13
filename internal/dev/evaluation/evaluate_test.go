@@ -278,3 +278,77 @@ func newScanner(t *testing.T, options scout.Options) *scout.Scanner {
 	})
 	return s
 }
+
+func TestSignalF1AndIncompleteMisses(t *testing.T) {
+	const undefinedF1 = -1
+
+	complete := evaluation.Result{Label: "benign", Completeness: "complete"}
+	positive := evaluation.Result{Label: "signal", Completeness: "partial", Rules: []string{"R"}}
+	miss := evaluation.Result{Label: "known_static_gap", Completeness: "partial"}
+	falseAlarm := evaluation.Result{Label: "benign", Completeness: "complete", Rules: []string{"R"}}
+	unresolved := evaluation.Result{Label: "benign", Completeness: "partial"}
+	ambiguous := evaluation.Result{Label: "ambiguous", Completeness: "complete", Rules: []string{"R"}}
+	for _, tc := range []struct {
+		name          string
+		cases         []evaluation.Result
+		wantF1        float64
+		misses        int
+		partialMisses int
+	}{
+		{"no denominator", []evaluation.Result{complete, ambiguous}, undefinedF1, 0, 0},
+		{"only false alarm", []evaluation.Result{falseAlarm}, 0, 0, 0},
+		{"only miss", []evaluation.Result{miss}, 0, 1, 1},
+		{"mixed", []evaluation.Result{positive, falseAlarm, ambiguous, miss, unresolved, {Label: "signal", Completeness: "complete"}}, 0.4, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var m evaluation.Metrics
+			for _, r := range tc.cases {
+				evaluation.AddForTest(&m, r)
+			}
+			evaluation.FinishForTest(&m)
+			if m.MissedPositive != tc.misses || m.IncompleteMissedPositive != tc.partialMisses ||
+				(m.SignalF1 == nil) != (tc.wantF1 == undefinedF1) || m.SignalF1 != nil && *m.SignalF1 != tc.wantF1 {
+				t.Fatalf("unexpected metrics %+v", m)
+			}
+			if m.UnresolvedBenign > 0 && m.FalsePositiveRate != nil {
+				t.Fatal("unresolved case acquired a false positive rate")
+			}
+		})
+	}
+}
+
+func TestExecutionDistinguishesAdmissionFromCompletion(t *testing.T) {
+	c := packageCorpus()
+	c.Cases[0].Files = []evaluation.File{{Path: ".claude-plugin/plugin.json", Content: `{"name":"example"}`}}
+	s := newScanner(t, offlineOptions())
+	data := encodeCorpus(t, c)
+	r, err := evaluation.Measure(t.Context(), s, data)
+	if err != nil || !r.Completed || len(r.Results) != 2 {
+		t.Fatalf("measurement failed: %v", err)
+	}
+
+	partial, clean := r.Results[0], r.Results[1]
+	if partial.Execution.State != report.RunIncomplete || !partial.ScanFailed || partial.Decision != "review" ||
+		partial.Execution.AdmissionExitCode != 2 || partial.Execution.UnsupportedTasks == 0 || len(partial.Execution.PolicyReasons) == 0 {
+		t.Fatalf("missing partial execution detail: %+v", partial)
+	}
+	if clean.Execution.State != report.RunComplete || clean.ScanFailed || clean.Decision != "allow" ||
+		clean.Execution.AdmissionExitCode != 0 || clean.Execution.UnsupportedTasks != 0 ||
+		!slices.Contains(clean.Execution.PolicyReasons, "policy_allowed") || clean.Execution.PolicyDigest == "" ||
+		clean.Execution.PolicyDigest != partial.Execution.PolicyDigest {
+		t.Fatalf("unexpected complete execution: %+v", clean)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := evaluation.Measure(t.Context(), s, data)
+	if err != nil || len(failed.Results) != 2 {
+		t.Fatalf("failed scans lost: %v", err)
+	}
+	for _, result := range failed.Results {
+		if !result.ScanFailed || result.Execution.State == report.RunComplete || result.Execution.AdmissionExitCode != 2 || result.Decision == "allow" {
+			t.Fatalf("failed execution accepted: %+v", result)
+		}
+	}
+}

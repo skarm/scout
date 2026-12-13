@@ -144,3 +144,34 @@ See [API ownership](../development/go-api.md#coordinates-limits-and-trust).
 
 `make host-test` checks permissions, cancellation and exit-code handling using
 SDK fixtures and the real CLI. Real-host compatibility requires separate testing.
+
+## Admission in a package manager
+
+Stage one immutable package in a private directory. Give the scanner and the
+installer read access to that same staged object. Keep the pinned Scanner,
+operator policy, approvals and report destination outside it. Run the required
+gate from a trusted job that the candidate cannot modify.
+
+```sh
+status=0
+scout scan --profile standard --format json --output "$hold/result.json" -- "$root" || status=$?
+case "$status" in
+  0) jq -e '.run.state == "complete" and .evaluation.decision == "allow" and
+       (.run.targets[0].analysis.artifact.snapshot_sha256 | length) > 0' \
+       "$hold/result.json" >/dev/null || exit 2 ;;
+  1) exit 1 ;;
+  *) exit 2 ;;
+esac
+```
+
+Here `root` identifies the staged directory and `hold` is a new private report
+directory. The example uses the default policy and requires jq. The JSON check
+is a consistency check on fresh, trusted process output. For Go callers,
+[prepare the report and use PreparedCode](../../examples/go-api/main.go).
+
+Bind the result to the staged object, its reported identity scope, engine,
+rulepack and policy. Promote only that immutable object after success. If the
+installer would fetch again, resolve a mutable path, generate files or install
+more dependencies, capture and check the new inputs first. A digest alone
+cannot prevent replacement between checking and use. Retain the report for
+Review, Block and incomplete outcomes whenever available.
