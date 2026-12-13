@@ -182,11 +182,17 @@ jobs:
           persist-credentials: false
       - name: Validate PowerShell script syntax before building dependencies
         run: |
+          $ErrorActionPreference = 'Stop'
           Get-ChildItem -LiteralPath .github/scripts -Filter '*.ps1' -File | ForEach-Object {
             $tokens = $null
             $parseErrors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$parseErrors) | Out-Null
-            if ($parseErrors.Count -ne 0) { throw ($parseErrors | Out-String) }
+            if ($parseErrors.Count -ne 0) {
+              $details = $parseErrors | ForEach-Object {
+                "$($_.Extent.File):$($_.Extent.StartLineNumber):$($_.Extent.StartColumnNumber): $($_.Message)"
+              }
+              throw ($details -join [Environment]::NewLine)
+            }
           }
       - name: Checkout pinned YARA-X v1.22.0 sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
