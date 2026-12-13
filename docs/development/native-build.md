@@ -106,7 +106,12 @@ The **Scout release** workflow builds three full native distributions:
 - `scout-vX.Y.Z-linux-amd64.tar.gz`: GNU/Linux x86-64, tested on Ubuntu 24.04.
 - `scout-vX.Y.Z-windows-amd64.zip`: Windows x64, tested on Windows Server 2025.
 
-Each archive contains only `scout` or `scout.exe` at its root.
+Each archive contains `scout` or `scout.exe` alongside `LICENSE`, `NOTICE`
+and the `licenses/` directory. The directory includes the repository's license
+texts for bundled material, Go and the YARA-X C API, plus the license, notice and
+patent files from the verified Go modules under `licenses/go-modules/`.
+The YARA-X license comes from the pinned 1.22.0 package. The license texts for
+Rust crates linked into platform builds of YARA-X still require verification.
 `SHA256SUMS` is published separately and covers all three release archives. macOS builds are unsigned
 and are not notarized; Windows binaries are not Authenticode-signed.
 
@@ -120,7 +125,7 @@ git push origin v1.2.3
 Tags with a numeric major, minor and patch version trigger the release workflow.
 A tag such as `v1.2.3-rc.1` produces a prerelease. Publication requires all three
 platform builds, the shared checks and successful tests of the unpacked archives.
-The archive tests check the embedded version, `doctor` and an offline scan.
+The archive tests check the attribution files, embedded version, `doctor` and an offline scan.
 A new release starts as a draft while its assets are uploaded.
 
 Retrying failed jobs can finish an interrupted draft. The workflow compares

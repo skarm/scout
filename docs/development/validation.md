@@ -78,8 +78,9 @@ Keep skipped checks and their reasons in the release notes until resolved.
   releasecheck results for macOS arm64, Linux amd64 and Windows amd64. A cross-build
   alone does not establish runtime compatibility.
 - [ ] Check `go mod verify`, native dependency versions and the distribution of
-  applicable third-party notices against [NOTICE](../../NOTICE). The Go module
-  inventory in releasecheck does not cover all native dependencies.
+  applicable third-party notices against [NOTICE](../../NOTICE). Check the notices
+  inside each archive. Review the pinned YARA-X build and its Rust dependencies
+  separately. The Go module inventory in releasecheck does not cover them.
 - [ ] Verify all three archive names and checksums in `SHA256SUMS`. On each target
   extract the archive and check the version, `doctor` and the offline plain-text
   scan. Document migration steps, host integrations tested and known limitations.
