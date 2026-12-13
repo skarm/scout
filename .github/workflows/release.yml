@@ -152,9 +152,12 @@ jobs:
           $expected = @(Get-Content -LiteralPath 'release-assets/SHA256SUMS' | Where-Object { ($_ -split '  ', 2)[1] -ceq $archive })
           if ($expected.Count -ne 1 -or $expected[0] -cne "$hash  $archive") { throw "Checksum mismatch for $archive" }
           Expand-Archive -LiteralPath "release-assets/$archive" -DestinationPath installed
-          if ((& ./installed/scout.exe version) -ne $env:VERSION) { throw 'Incorrect release version' }
+          $actualVersion = & ./installed/scout.exe version
+          if ($LASTEXITCODE -ne 0 -or $actualVersion -ne $env:VERSION) { throw 'Incorrect release version' }
           & ./installed/scout.exe doctor
+          if ($LASTEXITCODE -ne 0) { throw "Release doctor failed with exit code $LASTEXITCODE" }
           & ./installed/scout.exe scan testdata/plain/instructions.txt
+          if ($LASTEXITCODE -ne 0) { throw "Release offline scan failed with exit code $LASTEXITCODE" }
 
   publish:
     name: Publish verified platform archives

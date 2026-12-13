@@ -109,6 +109,6 @@ go run ./internal/dev/treeparsecheck --sanitizer none --output /tmp/treeparse-pl
 MallocStackLogging=1 leaks --atExit -- /tmp/treeparse-plain 1000
 ```
 
-Последняя команда предназначена для macOS. `--uaf-control` и `--leak-control`
-намеренно добавляют ошибки для проверки детекторов. Владение Go-ресурсами
-и параллельное закрытие проверяются отдельно через `go test -race ./internal/syntax/treeparse`.
+Последняя команда предназначена для macOS. Проверяйте код завершения каждого
+запуска и счётчики памяти в его выводе. Отдельно проверьте параллельное закрытие
+парсера и сканера через `make race`.

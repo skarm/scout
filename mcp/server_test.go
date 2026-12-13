@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -181,6 +182,75 @@ func TestMCPUploadOnlyToolSchemaRequiresUpload(t *testing.T) {
 	schema := list.Tools[0].InputSchema
 	if len(schema.Required) != 2 || schema.Required[0] != "name" || schema.Required[1] != "data_base64" || len(schema.Properties) != 2 || schema.Properties["name"] == nil || schema.Properties["data_base64"] == nil {
 		t.Fatal("upload-only schema advertised incorrect inputs", schema)
+	}
+}
+
+func TestMCPNamedTargetToolSchemas(t *testing.T) {
+	// Input schema structure from v0.11.0 with two operator-defined target keys.
+	const expected = `{
+		"scan_skill": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"name": {"type": "string", "minLength": 1},
+				"data_base64": {"type": "string"},
+				"target": {"type": "string", "enum": ["candidate", "previous"]}
+			},
+			"oneOf": [
+				{"required": ["target"], "maxProperties": 1},
+				{"required": ["name", "data_base64"], "maxProperties": 2}
+			]
+		},
+		"compare_skills": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["previous", "candidate"],
+			"properties": {
+				"previous": {"type": "string", "enum": ["candidate", "previous"]},
+				"candidate": {"type": "string", "enum": ["candidate", "previous"]}
+			}
+		}
+	}`
+	opts := mcp.DefaultOptions()
+	opts.Targets = map[string]string{
+		"previous":  t.TempDir(),
+		"candidate": t.TempDir(),
+	}
+	server := newServer(t, opts)
+	input := strings.Join([]string{initMessage, readyMessage, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`}, "\n") + "\n"
+	var out bytes.Buffer
+	if err := server.Serve(t.Context(), io.NopCloser(strings.NewReader(input)), &out); err != nil {
+		t.Fatal(err)
+	}
+	response := decodeConformanceResponses(t, out.Bytes())
+	if len(response) != 2 || string(response[1].ID) != "2" || response[1].Error != nil {
+		t.Fatalf("tools/list failed: %s", &out)
+	}
+	var list struct {
+		Tools []struct {
+			Name        string         `json:"name"`
+			InputSchema map[string]any `json:"inputSchema"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(response[1].Result, &list); err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal([]byte(expected), &want); err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]any, len(list.Tools))
+	for _, tool := range list.Tools {
+		if _, documented := want[tool.Name]; !documented {
+			continue
+		}
+		if _, exists := got[tool.Name]; exists {
+			t.Fatalf("duplicate tool %q", tool.Name)
+		}
+		got[tool.Name] = tool.InputSchema
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("tool input schemas = %+v, want %+v", got, want)
 	}
 }
 
@@ -761,8 +831,13 @@ func conformanceMessages(t *testing.T, messages ...string) []conformanceResponse
 	if err := s.Serve(t.Context(), io.NopCloser(strings.NewReader(strings.Join(messages, "\n")+"\n")), &output); err != nil {
 		t.Fatal(err)
 	}
+	return decodeConformanceResponses(t, output.Bytes())
+}
+
+func decodeConformanceResponses(t *testing.T, output []byte) []conformanceResponse {
+	t.Helper()
 	var responses []conformanceResponse
-	for line := range bytes.SplitSeq(bytes.TrimSpace(output.Bytes()), []byte("\n")) {
+	for line := range bytes.SplitSeq(bytes.TrimSpace(output), []byte("\n")) {
 		if len(line) == 0 {
 			continue
 		}

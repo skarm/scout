@@ -106,6 +106,6 @@ go run ./internal/dev/treeparsecheck --sanitizer none --output /tmp/treeparse-pl
 MallocStackLogging=1 leaks --atExit -- /tmp/treeparse-plain 1000
 ```
 
-The last command is macOS-only. `--uaf-control` and `--leak-control` deliberately
-introduce faults to test the detectors. Check Go ownership and concurrent closure
-separately with `go test -race ./internal/syntax/treeparse`.
+The last command requires macOS. Check each exit status and the memory counters
+in the output. Exercise concurrent parser and scanner shutdown separately with
+`make race`.

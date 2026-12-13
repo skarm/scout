@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,70 @@ func TestChecksNoneKeepsBuiltInFindings(t *testing.T) {
 		if check.Selected != (check.ID == "builtins") {
 			t.Errorf("unexpected check selection: %+v", check)
 		}
+	}
+}
+
+func TestScanExitCodesWithV1Policy(t *testing.T) {
+	// A marker is sufficient for the built-in finding. The file contains no key.
+	const marker = "// -----BEGIN PRIVATE KEY-----\n"
+	const clean = "package fixture\n"
+	for _, tc := range []struct {
+		name, source, threshold, scope string
+		state                          report.State
+		decision                       report.Decision
+		code                           int
+	}{
+		{"allow", clean, "high", "selected", report.RunComplete, report.Allow, 0},
+		{"default-scope-review", clean, "high", "", report.RunComplete, report.Review, 1},
+		{"review", clean + marker, "critical", "selected", report.RunComplete, report.Review, 1},
+		{"block", clean + marker, "high", "selected", report.RunComplete, report.Block, 1},
+		{"incomplete-review", clean + "func (", "high", "selected", report.RunIncomplete, report.Review, 2},
+		{"incomplete-block", clean + marker + "func (", "high", "selected", report.RunIncomplete, report.Block, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := filepath.Join(t.TempDir(), "scout.json")
+			var scope string
+			if tc.scope != "" {
+				scope = fmt.Sprintf(`"scope":%q,`, tc.scope)
+			}
+			data := fmt.Appendf(nil, `{
+				"schema":"scout.config/v1",
+				"profile":"custom",
+				"checks":{"patterns":false,"python":false,"yaml":false,"toml":false,"yara":false},
+				"policy":{%s"fail_at":%q,"review_below_threshold":true}
+			}`, scope, tc.threshold)
+			if err := os.WriteFile(config, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			input := filepath.Join(t.TempDir(), "input.go")
+			if err := os.WriteFile(input, []byte(tc.source), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			var out, diagnostics bytes.Buffer
+			code := cli.Run(t.Context(), []string{"scan", "--config", config, "--format", "json", input}, &out, &diagnostics)
+			if code != tc.code {
+				t.Fatalf("exit = %d, want %d; diagnostics: %s", code, tc.code, &diagnostics)
+			}
+			document := readCLIDocument(t, out.Bytes())
+			if document.Run.State != tc.state || document.Evaluation.Decision != tc.decision {
+				t.Fatalf("published state/decision = %s/%s, want %s/%s", document.Run.State, document.Evaluation.Decision, tc.state, tc.decision)
+			}
+			if len(document.Run.Targets) != 1 {
+				t.Fatalf("report has %d targets, want one", len(document.Run.Targets))
+			}
+			if tc.scope == "" && !slices.Contains(document.Evaluation.Reasons, "selected_scope_limitations_require_review") {
+				t.Fatalf("default scope review reason missing: %v", document.Evaluation.Reasons)
+			}
+			if strings.Contains(tc.source, marker) {
+				findings := document.Run.Targets[0].Analysis.Findings
+				if !slices.ContainsFunc(findings, func(finding report.Finding) bool {
+					return finding.RuleID == "SE001" && finding.Location.Path == "input.go" && finding.Evidence.SpanSHA256 != ""
+				}) {
+					t.Fatal("source evidence for the policy finding is missing from the report")
+				}
+			}
+		})
 	}
 }
 

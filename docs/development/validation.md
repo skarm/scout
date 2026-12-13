@@ -59,3 +59,28 @@ Regression tests and scripted providers check implementation behavior. They do n
 measure live-model quality or independent detection accuracy. See
 [evaluation](evaluation.md) and [knowledge runtime checks](../reference/knowledge-runtime.md).
 Real-host and target-platform compatibility require separate acceptance.
+
+## Release candidate checklist
+
+Record the commit, tool versions, platform and results for each candidate.
+Keep skipped checks and their reasons in the release notes until resolved.
+
+- [ ] Check the [1.x contracts](../reference/compatibility.md). Run
+  `go test -tags=coreonly ./tests/api ./internal/commands/cli ./policy ./mcp ./rulepack`.
+  Include the v0.11.0 checkpoint, baseline and report fixtures, both MCP tools,
+  and CLI exit codes. An incomplete scan returns 2 even when the decision is Block.
+- [ ] Run the test, lint, host and acceptance targets above. Verify the approved
+  receipt against its measured sources. Record any new replay differences separately.
+- [ ] Run the [native memory checks](commands.md#tree-sitter-memory-checks).
+  Review cancellation, concurrent shutdown, resource limits and retained results.
+- [ ] Run the [release workflow](../../.github/workflows/release.yml) manually
+  with `all` on the candidate commit. Collect native test, race, acceptance and
+  releasecheck results for macOS arm64, Linux amd64 and Windows amd64. A cross-build
+  alone does not establish runtime compatibility.
+- [ ] Check `go mod verify`, native dependency versions and the distribution of
+  applicable third-party notices against [NOTICE](../../NOTICE). The Go module
+  inventory in releasecheck does not cover all native dependencies.
+- [ ] Verify all three archive names and checksums in `SHA256SUMS`. On each target
+  extract the archive and check the version, `doctor` and the offline plain-text
+  scan. Document migration steps, host integrations tested and known limitations.
+  A manual workflow run does not publish a release.

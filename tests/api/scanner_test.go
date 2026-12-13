@@ -3,11 +3,13 @@ package scout_test
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/skarm/scout"
@@ -52,6 +54,46 @@ func TestConcurrentScansOwnIndependentResultsAndClose(t *testing.T) {
 	if _, err := s.Scan(context.Background(), scout.Reader("a.txt", strings.NewReader("a"))); !errors.Is(err, scout.ErrClosed) {
 		t.Fatalf("scan after Close: %v", err)
 	}
+}
+
+func TestCloseWaitsForAdmittedScanAndRejectsNewWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testScanner(t, basicOptions())
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+
+		scanned := make(chan error, 1)
+		go func() {
+			_, err := s.Scan(t.Context(), scout.Reader("active.txt", reader))
+			_ = reader.CloseWithError(err)
+			scanned <- err
+		}()
+		// The first read proves admission. Hold EOF until Close is waiting.
+		if _, err := io.WriteString(writer, "plain text"); err != nil {
+			t.Fatal(err)
+		}
+		closed := make(chan error, 1)
+		go func() { closed <- s.Close() }()
+		synctest.Wait()
+		select {
+		case err := <-closed:
+			t.Fatalf("Close returned before EOF: %v", err)
+		default:
+		}
+		if _, err := s.Scan(t.Context(), scout.Reader("late.txt", strings.NewReader("text"))); !errors.Is(err, scout.ErrClosed) {
+			t.Fatalf("scan during Close: %v", err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-scanned; err != nil {
+			t.Fatalf("admitted scan failed: %v", err)
+		}
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestCancellationNeverReturnsCompleteWithContextError(t *testing.T) {

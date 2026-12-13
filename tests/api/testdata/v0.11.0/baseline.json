@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "engine_version": "v0.11.0",
+  "rulepack_digest": "sha256:dcd2726fcf4c940994de6a1302034158270ccf85e48c68005432576b25d72c19",
+  "profile": "custom",
+  "entries": [
+    {
+      "kind": "fingerprint",
+      "fingerprint": "d5063069a55cf39e3a31a63eeda923dff8ca0705307235acba279f32f4bcdfcb",
+      "reason": "Compatibility fixture",
+      "expires": "2099-01-01T00:00:00Z",
+      "approved": true
+    },
+    {
+      "kind": "fingerprint",
+      "fingerprint": "7ca899fb55364080bc28e524acfaa6360f45117b4c71aa362b7c3758baab1d37",
+      "reason": "Compatibility fixture",
+      "expires": "2099-01-01T00:00:00Z",
+      "approved": true
+    }
+  ]
+}

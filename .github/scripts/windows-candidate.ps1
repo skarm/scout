@@ -18,6 +18,8 @@ go run -mod=readonly ./internal/dev/builddeps -- go test -vet=off -mod=readonly 
     Tee-Object -FilePath "$evidence/tests.log"
 go run -mod=readonly ./internal/dev/builddeps -- go test -vet=off -mod=readonly -race -count=1 -timeout=20m ./... 2>&1 |
     Tee-Object -FilePath "$evidence/race.log"
+go run -mod=readonly ./internal/dev/builddeps -- go test -vet=off -mod=readonly -tags=static_link,acceptance -run TestRecordedAcceptance -count=1 ./tests/acceptance 2>&1 |
+    Tee-Object -FilePath "$evidence/acceptance.log"
 
 $binary = Join-Path $candidate 'scout.exe'
 go run -mod=readonly ./internal/dev/builddeps -- go build -mod=readonly -trimpath "-ldflags=-s -w -X github.com/skarm/scout.buildVersionOverride=$env:VERSION" -o $binary ./cmd/scout
