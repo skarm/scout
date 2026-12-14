@@ -200,16 +200,38 @@ when it is inside a registered hook command
 or Scout links it to a hook through a captured call path. An `eval` appearing only
 inside a reconstructed heredoc needs an observed generated-script execution to
 count. Ordinary `source` and generic hook registration still appear in `rules`.
+An `SH005` finding for a write to `CLAUDE_ENV_FILE` remains in `rules` and
+the package metrics. The write alone does not count as
+`generated_script_execution` by the hook. A separate generated script
+execution in the same case still counts.
+
+`shell_hooks.by_gap` counts incomplete cases once per reason. `sole_gap`
+counts cases with just that reason. `missed_positive` and `unresolved_benign`
+count cases with that outcome and reason. Reasons can overlap, so use
+`shell_hooks.metrics` for totals. A shared reason does not establish why a
+signal was missed. For an uncaptured file Scout reports the capture gap
+without inferring missing parser units or checks from the absence of bytes.
+
 Each `shell_hooks.cases` entry records `completeness` and `gaps` for captured
 hook commands and traced files under SH003 and SH005. This scope accounts for
 unresolved hook references, incomplete capture, shell parser failures and
-check limits. When the bounded execution parser stops at unsupported syntax,
+check limits. When the Shell walker stops solely because it exhausted its
+operation budget, the affected check is `partial` and the scan diagnostic is
+`operation_limit`. Earlier valid findings remain in the report. A separate
+analyzer failure still takes precedence.
+When the bounded execution parser stops at unsupported syntax,
 the Bash declaration projection can satisfy this scope if it covers the
 execution constructs and the hook tracer resolves the required paths.
 The package still reports the bounded parser's failure. Installation and host
 runtime behavior are outside this scope.
 Benign cases with incomplete hook coverage and no targeted signal remain
-unresolved. The threshold flags use the aggregate static metrics in `overall`.
+unresolved. By default numeric thresholds use `overall`. With
+`--shell-hooks --gate-shell-hooks`, they use `shell_hooks.metrics` for recall,
+false-positive rate and incomplete cases. Supply at least one numeric threshold.
+The report records this choice in `gate.requirements.shell_hooks`. For example,
+`--shell-hooks --gate-shell-hooks --min-recall 1 --max-incomplete 0` requires
+all labelled positives to be detected and every selected hook case to be complete.
+The independent review still covers the full selected split.
 Native CI checks the authored Shell-hook regression cases for their expected
 signals, a resolved negative control, and zero misses, false positives and
 unresolved controls. The blind evaluation is a separate quality measurement.

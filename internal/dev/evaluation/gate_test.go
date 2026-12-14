@@ -44,3 +44,26 @@ func TestMetricGatesRejectUndefinedAndUnreviewedMeasurements(t *testing.T) {
 		}
 	}
 }
+
+func TestShellHookGateSeparatesOverallAndTargetedMetrics(t *testing.T) {
+	one, zero, low, limit := 1.0, 0.0, 0.35, 0
+	r := evaluation.Report{
+		Completed: true, SelectedCases: 2, Results: make([]evaluation.Result, 2),
+		Overall:    evaluation.Metrics{SignalRecall: &one, FalsePositiveRate: &zero},
+		ShellHooks: &evaluation.ShellHookReport{Cases: []evaluation.ShellHookCase{{ID: "a"}, {ID: "b"}}, Metrics: evaluation.Metrics{SignalRecall: &low}},
+	}
+	r.ShellHooks.Metrics.Incomplete = 2
+	req := evaluation.Requirements{MinRecall: &one, MaxFalsePositive: &zero, MaxIncomplete: &limit}
+	if result := evaluation.Assess(r, req); !result.Passed {
+		t.Fatal(result.Reasons)
+	}
+	req.ShellHooks = true
+	want := []string{"recall_below_minimum", "false_positive_rate_undefined", "incomplete_cases_above_maximum"}
+	if result := evaluation.Assess(r, req); result.Passed || !slices.Equal(result.Reasons, want) {
+		t.Fatalf("wrong scope: %+v", result)
+	}
+	r.ShellHooks.Metrics, r.Overall = r.Overall, r.ShellHooks.Metrics
+	if result := evaluation.Assess(r, req); !result.Passed {
+		t.Fatal(result.Reasons)
+	}
+}

@@ -132,10 +132,18 @@ type Report struct {
 	ShellHooks    *ShellHookReport      `json:"shell_hooks,omitempty"`
 }
 
+type ShellHookGap struct {
+	Cases            int `json:"cases"`
+	SoleGap          int `json:"sole_gap"`
+	MissedPositive   int `json:"missed_positive"`
+	UnresolvedBenign int `json:"unresolved_benign"`
+}
+
 type ShellHookReport struct {
-	Metrics Metrics         `json:"metrics"`
-	Cases   []ShellHookCase `json:"cases"`
-	Root    *ShellHookRoots `json:"root_assumption,omitempty"`
+	ByGap   map[string]ShellHookGap `json:"by_gap,omitempty"`
+	Metrics Metrics                 `json:"metrics"`
+	Cases   []ShellHookCase         `json:"cases"`
+	Root    *ShellHookRoots         `json:"root_assumption,omitempty"`
 }
 
 type ShellHookCase struct {
@@ -300,7 +308,7 @@ func (r *Report) configureShellHookReport(o Options) {
 	}
 
 	r.ShellHooks = &ShellHookReport{Cases: []ShellHookCase{}}
-	r.Limitations = append(r.Limitations, "Shell hook metrics count observed eval, shell command text and generated script execution linked to captured hooks. Coverage is scoped to those hooks and checks. A benign case without a signal stays unresolved if this scope is incomplete.")
+	r.Limitations = append(r.Limitations, "Shell hook metrics count observed eval, shell command text and generated script execution linked to captured hooks. A host environment write alone is not script execution by the hook. Coverage is scoped to those hooks and checks. A benign case without a signal stays unresolved if this scope is incomplete.")
 
 	if o.ShellHookRoots != nil {
 		root := *o.ShellHookRoots
@@ -326,14 +334,44 @@ func (r *Report) addCase(tc Case, result Result) {
 
 	r.Splits[tc.Split] = m
 	if r.ShellHooks != nil && tc.Category == "shell_hooks" {
-		r.ShellHooks.Cases = append(r.ShellHooks.Cases, result.shellHookCase)
-		add(&r.ShellHooks.Metrics, Result{
-			Label: result.Label, Rules: result.shellHookCase.Signals, Completeness: string(result.shellHookCase.Completeness),
-		})
+		r.ShellHooks.addCase(result.Label, result.shellHookCase)
 	}
 
 	if r.LLM != nil {
 		r.LLM.add(result)
+	}
+}
+
+func (h *ShellHookReport) addCase(label string, row ShellHookCase) {
+	h.Cases = append(h.Cases, row)
+	before := h.Metrics.counts
+	add(&h.Metrics, Result{Label: label, Rules: row.Signals, Completeness: string(row.Completeness)})
+
+	if row.Completeness == report.Complete || len(row.Gaps) == 0 {
+		return
+	}
+
+	if h.ByGap == nil {
+		h.ByGap = make(map[string]ShellHookGap)
+	}
+
+	// Count each reason once per case, even if several files share it.
+	reasons := make(map[string]struct{}, len(row.Gaps))
+	for _, code := range row.Gaps {
+		reasons[code] = struct{}{}
+	}
+
+	for code := range reasons {
+		g := h.ByGap[code]
+		g.Cases++
+
+		if len(reasons) == 1 {
+			g.SoleGap++
+		}
+
+		g.MissedPositive += h.Metrics.MissedPositive - before.MissedPositive
+		g.UnresolvedBenign += h.Metrics.UnresolvedBenign - before.UnresolvedBenign
+		h.ByGap[code] = g
 	}
 }
 
@@ -532,7 +570,9 @@ func shellHookSignals(findings []report.Finding) []string {
 				commandText = commandText || slices.Contains(finding.ContextSignals, check.ShellCommandText)
 			}
 		case shell.HookGeneratedExecutionRule:
-			generated = true
+			// SH005 also records writes for a later host session. Only a
+			// separate use by the hook satisfies the review criterion.
+			generated = generated || !slices.Contains(finding.ContextSignals, check.ShellHostEnvironment)
 		case javascript.HookShellCommandRule, python.HookShellCommandRule:
 			commandText = commandText || slices.Contains(finding.ContextSignals, check.ShellCommandText)
 		}

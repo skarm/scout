@@ -11,6 +11,7 @@ type Requirements struct {
 	MinRecall          *float64 `json:"min_recall,omitempty"`
 	MaxFalsePositive   *float64 `json:"max_false_positive_rate,omitempty"`
 	MaxIncomplete      *int     `json:"max_incomplete,omitempty"`
+	ShellHooks         bool     `json:"shell_hooks,omitempty"`
 	RequireIndependent bool     `json:"require_independent_holdout"`
 }
 
@@ -21,10 +22,18 @@ type GateResult struct {
 }
 
 func (r Requirements) Enabled() bool {
-	return r.MinRecall != nil || r.MaxFalsePositive != nil || r.MaxIncomplete != nil || r.RequireIndependent
+	return r.ShellHooks || r.RequireIndependent || r.hasThresholds()
+}
+
+func (r Requirements) hasThresholds() bool {
+	return r.MinRecall != nil || r.MaxFalsePositive != nil || r.MaxIncomplete != nil
 }
 
 func (r Requirements) Validate() error {
+	if r.ShellHooks && !r.hasThresholds() {
+		return errors.New("--gate-shell-hooks requires at least one numeric threshold")
+	}
+
 	for _, value := range []*float64{r.MinRecall, r.MaxFalsePositive} {
 		if value != nil && (math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0 || *value > 1) {
 			return errors.New("metric thresholds must be finite values in 0..1")
@@ -61,33 +70,47 @@ func Assess(report Report, requirements Requirements) GateResult {
 		fail("trusted_independent_label_review_required")
 	}
 
-	if requirements.RequireIndependent && report.Overall.Ambiguous == report.SelectedCases {
-		fail("labelled_holdout_required")
-	}
-
 	if report.CorpusKind == corpusExternalUnreviewed {
 		fail("independent_label_review_required")
 	}
 
+	metrics, selected := report.Overall, report.SelectedCases
+	if requirements.ShellHooks {
+		if report.ShellHooks == nil || len(report.ShellHooks.Cases) == 0 {
+			fail("shell_hook_cases_required")
+			return result
+		}
+
+		metrics, selected = report.ShellHooks.Metrics, len(report.ShellHooks.Cases)
+	}
+
+	if requirements.RequireIndependent && metrics.Ambiguous == selected {
+		fail("labelled_holdout_required")
+	}
+
+	assessThresholds(metrics, requirements, fail)
+
+	return result
+}
+
+func assessThresholds(metrics Metrics, requirements Requirements, fail func(string)) {
 	if requirements.MinRecall != nil {
-		if report.Overall.SignalRecall == nil {
+		if metrics.SignalRecall == nil {
 			fail("recall_undefined")
-		} else if *report.Overall.SignalRecall < *requirements.MinRecall {
+		} else if *metrics.SignalRecall < *requirements.MinRecall {
 			fail("recall_below_minimum")
 		}
 	}
 
 	if requirements.MaxFalsePositive != nil {
-		if report.Overall.FalsePositiveRate == nil {
+		if metrics.FalsePositiveRate == nil {
 			fail("false_positive_rate_undefined")
-		} else if *report.Overall.FalsePositiveRate > *requirements.MaxFalsePositive {
+		} else if *metrics.FalsePositiveRate > *requirements.MaxFalsePositive {
 			fail("false_positive_rate_above_maximum")
 		}
 	}
 
-	if requirements.MaxIncomplete != nil && report.Overall.Incomplete > *requirements.MaxIncomplete {
+	if requirements.MaxIncomplete != nil && metrics.Incomplete > *requirements.MaxIncomplete {
 		fail("incomplete_cases_above_maximum")
 	}
-
-	return result
 }

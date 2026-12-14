@@ -208,6 +208,7 @@ func parseEvaluation(args []string, diag io.Writer) (evaluationInvocation, error
 	profile := fs.String(flagProfile, string(scout.Standard), "standard or custom (builtins only); mutually exclusive with --llm-config")
 	fs.DurationVar(&c.timeout, flagTimeout, defaultEvaluationTimeout, "whole corpus deadline")
 	fs.StringVar(&c.split, flagSplit, "", "measure only train, tune or holdout after validating all splits")
+	fs.BoolVar(&c.requirements.ShellHooks, "gate-shell-hooks", false, "apply numeric thresholds to shell_hooks.metrics instead of overall; requires --shell-hooks")
 	fs.BoolVar(&c.shellHooks, flagShellHooks, false, "report targeted signal metrics for shell_hooks cases labelled for eval and generated-script execution")
 	fs.StringVar(&c.shellHookRootsPath, flagShellHookRoots, "", "explicit host, shell-safe plugin path and case IDs to assume for simple hook launches; requires --shell-hooks")
 	fs.StringVar(&c.llmConfig, flagLLMConfig, "", "explicit scout.config/v1 with review provider and scanner settings")
@@ -247,6 +248,10 @@ func parseEvaluation(args []string, diag io.Writer) (evaluationInvocation, error
 
 	if present[flagMaxIncomplete] {
 		c.requirements.MaxIncomplete = maxIncomplete
+	}
+
+	if c.requirements.ShellHooks && !c.shellHooks {
+		return c, errors.New("--gate-shell-hooks requires --shell-hooks")
 	}
 
 	if err := c.requirements.Validate(); err != nil {

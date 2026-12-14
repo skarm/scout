@@ -139,3 +139,35 @@ func TestEvaluateRejectsUnloadedRulepackBeforeProviderSetup(t *testing.T) {
 		t.Fatalf("unsupported rulepack reached provider setup: code=%d output=%s diagnostics=%s", code, &out, &diag)
 	}
 }
+
+func TestEvaluateShellHookGateRequiresCasesAndThresholds(t *testing.T) {
+	corpus := filepath.Join(t.TempDir(), "empty-scope.json")
+	data := []byte(`{"schema_version":1,"kind":"authored_regression_not_holdout","cases":[{"id":"benign","category":"fixture","label":"benign","path":"fixture.txt","content":"Keep the supplied paragraph order."}]}`)
+	if err := os.WriteFile(corpus, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--shell-hooks"}, {"--max-incomplete", "0"}} {
+		var out, diag bytes.Buffer
+		code := devcli.Run(t.Context(), append(append([]string{"evaluate", "--profile", "custom", "--gate-shell-hooks"}, args...), corpus), &out, &diag)
+		if code != 2 || out.Len() != 0 {
+			t.Fatalf("invalid gate accepted: %v", args)
+		}
+	}
+	var out, diag bytes.Buffer
+	code := devcli.Run(t.Context(), []string{"evaluate", "--profile", "custom", "--shell-hooks", "--gate-shell-hooks", "--max-incomplete", "0", corpus}, &out, &diag)
+	if code != 2 || out.Len() != 0 || !strings.Contains(diag.String(), "require a selected shell_hooks case") {
+		t.Fatalf("empty scope: code=%d diag=%s", code, &diag)
+	}
+}
+
+func TestEvaluateShellHookGateOnAuthoredCases(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture requires executable metadata")
+	}
+	var out, diag bytes.Buffer
+	code := devcli.Run(t.Context(), []string{"evaluate", "--profile", "custom", "--shell-hooks", "--gate-shell-hooks", "--min-recall", "1", "../../../testdata/security-corpus/packages.json"}, &out, &diag)
+	var r evaluation.Report
+	if json.Unmarshal(out.Bytes(), &r) != nil || code != 0 || r.Gate == nil || !r.Gate.Passed || !r.Gate.Requirements.ShellHooks || r.Overall.MissedPositive == 0 {
+		t.Fatalf("code=%d gate=%+v overall=%+v diag=%s", code, r.Gate, r.Overall, &diag)
+	}
+}

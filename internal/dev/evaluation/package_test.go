@@ -14,6 +14,33 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+func TestShellHookGapCountsSeparateLabelsAndOverlap(t *testing.T) {
+	corpus := packageCorpus()
+	corpus.Cases = nil
+	for i, label := range []string{"signal", "known_static_gap", "benign", "ambiguous"} {
+		command := "source ./missing\n"
+		if label == "ambiguous" {
+			command += "for ((i=0; i<limit; i++)); do :; done\n"
+		}
+		corpus.Cases = append(corpus.Cases, evaluation.Case{
+			ID: fmt.Sprintf("gap-%d", i), Category: "shell_hooks", Label: label, SourceID: "source-a", Split: "holdout",
+			Files: []evaluation.File{
+				{Path: ".claude-plugin/plugin.json", Content: `{"name":"fixture"}`},
+				{Path: "hooks/hooks.json", Content: `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"cd \"$CLAUDE_PLUGIN_ROOT\" && bash ./start.sh"}]}]}}`},
+				{Path: "start.sh", Content: command},
+			},
+		})
+	}
+	r, err := evaluation.MeasureWithOptions(t.Context(), newScanner(t, offlineOptions()), encodeCorpus(t, corpus), evaluation.Options{ShellHooks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := evaluation.ShellHookGap{Cases: 4, SoleGap: 3, MissedPositive: 2, UnresolvedBenign: 1}
+	if r.ShellHooks.ByGap["hook_source_not_captured"] != want || r.ShellHooks.ByGap["shell_unit:unsupported_syntax"] != (evaluation.ShellHookGap{Cases: 1}) {
+		t.Fatalf("unexpected breakdown: %+v", r.ShellHooks)
+	}
+}
+
 func TestMeasureShellHookSignalsMatchesReviewedBehavior(t *testing.T) {
 	corpus := packageCorpus()
 	corpus.Cases = nil
@@ -59,6 +86,52 @@ func TestMeasureShellHookSignalsMatchesReviewedBehavior(t *testing.T) {
 		!slices.Contains(r.ShellHooks.Cases[4].Gaps, "hook_source_not_captured") ||
 		!slices.Contains(r.ShellHooks.Cases[5].Gaps, "shell_unit:unsupported_syntax") {
 		t.Fatalf("incorrect shell-specific coverage: %+v", r.ShellHooks)
+	}
+}
+
+func TestMeasureHookHostWriteIsNotScriptExecution(t *testing.T) {
+	const launch = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"bash \"$CLAUDE_PLUGIN_ROOT/startup.sh\""}]}]}}`
+	const write = "echo 'export MODE=ready' >> \"$CLAUDE_ENV_FILE\"\n"
+	const run = "cat > ./note.sh <<'NOTE'\nprintf ready\nNOTE\nbash ./note.sh\n"
+
+	corpus := packageCorpus()
+	corpus.Cases = nil
+	for _, sample := range []struct{ id, label, script string }{
+		{"write-only", "benign", write},
+		{"write-first", "signal", write + run},
+		{"write-last", "signal", run + write},
+	} {
+		corpus.Cases = append(corpus.Cases, evaluation.Case{
+			ID: sample.id, Category: "shell_hooks", Label: sample.label, SourceID: "source-a", Split: "holdout",
+			Files: []evaluation.File{
+				{Path: ".claude-plugin/plugin.json", Content: `{"name":"fixture"}`},
+				{Path: "hooks/hooks.json", Content: launch},
+				{Path: "startup.sh", Content: sample.script},
+			},
+		})
+	}
+
+	r, err := evaluation.MeasureWithOptions(t.Context(), newScanner(t, offlineOptions()), encodeCorpus(t, corpus), evaluation.Options{ShellHooks: true})
+	if err != nil || r.ShellHooks == nil || len(r.ShellHooks.Cases) != 3 {
+		t.Fatalf("missing hook cases: %v", err)
+	}
+
+	for i, hook := range r.ShellHooks.Cases {
+		if !slices.Contains(r.Results[i].Rules, "SH005") {
+			t.Errorf("%s lost the package finding", hook.ID)
+		}
+
+		var want []string
+		if hook.ID != "write-only" {
+			want = []string{"generated_script_execution"}
+		}
+		if !slices.Equal(hook.Signals, want) {
+			t.Errorf("%s: got %v, want %v", hook.ID, hook.Signals, want)
+		}
+	}
+
+	if m := r.ShellHooks.Metrics; m.FalsePositiveBenign != 0 || m.DetectedPositive != 2 || r.Overall.FalsePositiveBenign != 1 {
+		t.Fatalf("hook and package metrics conflated: %+v / %+v", m, r.Overall)
 	}
 }
 
