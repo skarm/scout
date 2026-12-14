@@ -55,6 +55,9 @@ func TestFailuresNeverAllow(t *testing.T) {
 		name string
 		fn   func(context.Context, document.File, int) (check.Result, error)
 	}{
+		{name: "limit with failure", fn: func(context.Context, document.File, int) (check.Result, error) {
+			return check.Result{}, errors.Join(check.ErrOperationLimit, errors.New("other error"))
+		}},
 		{name: "error", fn: func(context.Context, document.File, int) (check.Result, error) {
 			return check.Result{}, errors.New("SECRET_SENTINEL")
 		}},
@@ -89,6 +92,39 @@ func TestFailuresNeverAllow(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOperationLimitRetainsPartialFindings(t *testing.T) {
+	e, err := engine.New([]check.Analyzer{fake{id: "LIMIT", find: func(context.Context, document.File, int) (check.Result, error) {
+		return check.Result{Matches: []check.Match{{Start: 0, End: 1}}}, check.ErrOperationLimit
+	}}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := e.Run(t.Context(), fixture(), options(report.DefaultCaptureLimits()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	summary := r.Coverage.Checks[0]
+	if summary.Status != report.OutcomePartial || summary.FilesDone != 0 || r.Coverage.Files[0].Checks[0].Status != report.OutcomePartial ||
+		r.Coverage.Completeness != report.Partial || len(r.Findings) != 1 || decision(r) != "block" {
+		t.Fatalf("unexpected result after operation limit: %+v", summary)
+	}
+
+	found := false
+	for _, diagnostic := range r.Diagnostics {
+		if diagnostic.Code == "analyzer_failed" {
+			t.Fatal("operation quota reported as analyzer failure")
+		}
+		if diagnostic.Code == "operation_limit" && diagnostic.Path == "SKILL.md" && diagnostic.AffectsScope {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing operation limit: %+v", r.Diagnostics)
 	}
 }
 

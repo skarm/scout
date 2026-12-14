@@ -91,6 +91,13 @@ func scriptCompound(left, right scriptValue, operator string) scriptValue {
 }
 
 func scriptBinary(left, right scriptValue, operator string) scriptValue {
+	if operator == scriptsyntax.OpStrictEqual && (platformComparison(left, right) || platformComparison(right, left)) {
+		result := scriptNumeric(combineScript(left, right, false))
+		result.platformCondition = true
+
+		return result
+	}
+
 	switch operator {
 	case scriptsyntax.OpSubtract, scriptsyntax.OpMultiply, scriptsyntax.OpDivide, scriptsyntax.OpRemainder, scriptsyntax.OpPower, scriptsyntax.OpLeftShift, scriptsyntax.OpRightShift, scriptsyntax.OpUnsignedRightShift, scriptsyntax.OpBitwiseAnd, scriptsyntax.OpBitwiseOr, scriptsyntax.OpBitwiseXor, scriptsyntax.OpEqual, scriptsyntax.OpNotEqual, scriptsyntax.OpStrictEqual, scriptsyntax.OpStrictNotEqual, scriptsyntax.OpLess, scriptsyntax.OpLessEqual, scriptsyntax.OpGreater, scriptsyntax.OpGreaterEqual, scriptsyntax.OpIn, scriptsyntax.OpInstanceof:
 		return scriptNumeric(combineScript(left, right, false))
@@ -102,6 +109,21 @@ func scriptBinary(left, right scriptValue, operator string) scriptValue {
 		return combineScript(left, right, true)
 	default:
 		return combineScript(left, right, false)
+	}
+}
+
+// A hook can select a shell on one platform without doing so on the
+// scanner's host. Preserve the condition instead of choosing a branch.
+func platformComparison(value, target scriptValue) bool {
+	if value.name != "process.platform" || !target.known || !target.stringValue {
+		return false
+	}
+
+	switch target.text {
+	case "aix", "android", "darwin", "freebsd", "linux", "openbsd", "sunos", "win32":
+		return true
+	default:
+		return false
 	}
 }
 

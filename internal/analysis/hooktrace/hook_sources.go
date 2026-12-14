@@ -68,7 +68,7 @@ type hookSourceWalk struct {
 	event             string
 	boundedArrayDepth int
 	bashFallback      bool
-	splitNumericCase  bool
+	numericCaseDepth  int
 	tracingLoop       bool
 }
 
@@ -153,28 +153,30 @@ func (w *hookSourceWalk) fileArgv(words []*jsonconfig.Node) hookSourceArguments 
 }
 
 type hookSourceState struct {
-	work          *analysisbudget.Sequence
-	vars          map[string]string
-	kinds         map[string]hookVariableFact
-	locals        map[string]hookSourceLocal
-	readonly      map[string]bool // some reachable path locked this variable
-	returns       *hookSourceState
-	functions     map[string][]hookSourceFunction // present with no candidates means the definition is unknown
-	cwd           string
-	positional    hookSourceArguments
-	scriptPath    string
-	sourcePath    string
-	explicitBash  bool
-	canReturn     bool
-	lookupUnknown bool
-	rootUnknown   bool
-	noglob        bool
-	hookOutput    bool
-	trapCommands  hookTrapCommands
-	trapFunctions map[string]bool
-	returned      bool
-	exited        bool
-	traceBlocked  bool
+	work            *analysisbudget.Sequence
+	bindingVersion  *hookMapVersion
+	vars            map[string]string
+	kinds           map[string]hookVariableFact
+	locals          map[string]hookSourceLocal
+	readonly        map[string]bool // some reachable path locked this variable
+	returns         *hookSourceState
+	functionVersion *hookMapVersion
+	functions       map[string][]hookSourceFunction // present with no candidates means the definition is unknown
+	cwd             string
+	positional      hookSourceArguments
+	scriptPath      string
+	sourcePath      string
+	explicitBash    bool
+	canReturn       bool
+	lookupUnknown   bool
+	rootUnknown     bool
+	noglob          bool
+	hookOutput      bool
+	trapCommands    hookTrapCommands
+	trapFunctions   map[string]bool
+	returned        bool
+	exited          bool
+	traceBlocked    bool
 }
 
 func (w *hookSourceWalk) commands(e *File, view source.View, tree *shellsyntax.File, state hookSourceState, chain []report.SourceRef, entrypoint bool) hookSourceState {
@@ -192,6 +194,8 @@ func (w *hookSourceWalk) commands(e *File, view source.View, tree *shellsyntax.F
 
 		end := hookAndOrEnd(stmts)
 		if end == 0 {
+			w.observeTrapText(e, view, stmts, state)
+
 			if next, split := w.numericCaseContinuation(e, view, stmts, state, chain, entrypoint); split {
 				return next
 			}
@@ -200,7 +204,7 @@ func (w *hookSourceWalk) commands(e *File, view source.View, tree *shellsyntax.F
 		if end != 0 && stmts[end].Next == shellsyntax.Background {
 			w.traceBackgroundList(e, view, stmts[:end+1], state, chain, entrypoint)
 		} else if end != 0 {
-			out := w.andOr(e, view, stmts[:end+1], state, chain, entrypoint)
+			out := w.andOr(e, view, stmts, state, chain, entrypoint)
 
 			state = *out.merged()
 			if out.success == nil && out.failure == nil {
@@ -219,12 +223,12 @@ func (w *hookSourceWalk) commands(e *File, view source.View, tree *shellsyntax.F
 func (s hookSourceState) opaque() hookSourceState {
 	s.cwd, s.vars, s.positional, s.scriptPath = "", nil, hookSourceArguments{}, ""
 	s.sourcePath = ""
-	s.kinds = nil
+	s.kinds, s.bindingVersion = nil, nil
 	s.locals = nil
 	s.readonly = nil
 	s.explicitBash = false
 	s.noglob = false
-	s.functions = nil
+	s.functions, s.functionVersion = nil, nil
 	s.rootUnknown, s.lookupUnknown = true, true
 
 	return s
@@ -238,7 +242,7 @@ func (s hookSourceState) blockTrace() hookSourceState {
 }
 
 func (w *hookSourceWalk) value(word *shellsyntax.Word, state hookSourceState, assignment bool) (string, bool) {
-	if value, known := w.knownPluginDefaultPath(word, state); known {
+	if value, known := w.knownPluginRootPath(word, state); known {
 		return value, true
 	}
 
@@ -270,7 +274,7 @@ func (w *hookSourceWalk) value(word *shellsyntax.Word, state hookSourceState, as
 			}
 
 			b.WriteString(value)
-		case shellsyntax.PartParameter, shellsyntax.PartParameterDefaultDot, shellsyntax.PartParameterDefaultEmpty, shellsyntax.PartParameterScriptDir, shellsyntax.PartParameterBashSource:
+		case shellsyntax.PartParameter, shellsyntax.PartParameterDefaultDot, shellsyntax.PartParameterDefaultEmpty, shellsyntax.PartParameterScriptDir, shellsyntax.PartParameterBashSource, shellsyntax.PartParameterBashSourceDir:
 			if (!assignment && !part.Quoted) || part.Text == "@" || part.Text == "*" {
 				return "", false
 			}
@@ -302,8 +306,7 @@ func (w *hookSourceWalk) bind(cmd *shellsyntax.Command, state *hookSourceState) 
 	for _, assignment := range cmd.Assignments {
 		if rootParameter(w.scope.Host, assignment.Name, true) {
 			state.rootUnknown = true
-			delete(state.vars, assignment.Name)
-			delete(state.kinds, assignment.Name)
+			state.bindValue(assignment.Name, "", false)
 
 			continue
 		}
@@ -353,9 +356,20 @@ func hookAssignmentAffectsLookup(name string) bool {
 }
 
 func (s *hookSourceState) bindValue(name, value string, known bool) {
+	previous, exists := s.vars[name]
+
+	known = known && !s.readonly[name] && (exists || len(s.vars) < maxHookVariableValues)
+	if exists == known && (!known || previous == value) && s.kinds[name].kind == 0 {
+		return
+	}
+
+	if !s.prepareBindingWrite() {
+		return
+	}
+
 	delete(s.kinds, name)
 
-	if _, exists := s.vars[name]; s.readonly[name] || !known || !exists && len(s.vars) >= maxHookVariableValues {
+	if !known {
 		delete(s.vars, name)
 		return
 	}
@@ -425,7 +439,8 @@ func (w *hookSourceWalk) traceExplicitSubshell(e *File, view source.View, stmt *
 	lock := hookAppendLockSubshell(cmd, state)
 	if !lock {
 		for _, redirect := range cmd.Redirects {
-			if !hookDiscardedOutput(redirect) {
+			if !hookDiscardedOutput(redirect) && !hookNullInput(redirect) &&
+				!(stmt.Background && hookGroupFileOutput(redirect) && !hookWordHasSubstitution(redirect.Target) && hookEnvironmentOutput(cmd.Redirects) == nil) {
 				return false
 			}
 		}
@@ -447,6 +462,10 @@ func (w *hookSourceWalk) command(e *File, view source.View, stmt *shellsyntax.St
 
 	if len(cmd.IndirectTest) != 0 {
 		return w.unverifiedCommand(e, view, cmd, state, "An indirect shell test operand has no verified scalar referent.")
+	}
+
+	if len(cmd.IndexedTest) != 0 {
+		return w.unverifiedCommand(e, view, cmd, state, "An indexed shell test operand has no verified subscript.")
 	}
 
 	if cmd.ArithmeticUpdate != "" {
@@ -476,6 +495,10 @@ func (w *hookSourceWalk) command(e *File, view source.View, stmt *shellsyntax.St
 		return w.bindFunction(e, view, cmd, chain, state)
 	}
 
+	if w.bindDefaultAssignment(cmd, state) {
+		return true
+	}
+
 	if w.hasUnverifiedExpansion(cmd, *state) {
 		return w.unverifiedCommand(e, view, cmd, state, "Shell expansions can change bindings used by further source commands.")
 	}
@@ -486,7 +509,20 @@ func (w *hookSourceWalk) command(e *File, view source.View, stmt *shellsyntax.St
 }
 
 func (w *hookSourceWalk) applySimpleCommand(e *File, view source.View, cmd *shellsyntax.Command, chain []report.SourceRef, entrypoint bool, state *hookSourceState) bool {
+	if choices := hookUtilityCall(cmd, *state); choices != nil {
+		return w.followUtilityChoices(e, view, cmd, choices, chain, entrypoint, state)
+	}
+
+	if hookDiscardStreams(cmd, *state) {
+		state.hookOutput = state.hookOutput && hookKeepsOutput(cmd.Redirects)
+		return true
+	}
+
 	if w.traceHostEnvironmentWrite(e, view, cmd, *state) {
+		return true
+	}
+
+	if w.traceLocalProgram(e, view, cmd, state, chain) {
 		return true
 	}
 
@@ -500,7 +536,9 @@ func (w *hookSourceWalk) applySimpleCommand(e *File, view source.View, cmd *shel
 		return !replaces
 	}
 
-	w.noteUnverifiedRuntimeLaunch(e, view, cmd, *state, chain)
+	if w.traceRuntimeInput(e, view, cmd, *state, chain) {
+		return true
+	}
 
 	if w.traceTerminalNotifier(e, view, cmd, *state) {
 		return true
@@ -510,11 +548,11 @@ func (w *hookSourceWalk) applySimpleCommand(e *File, view source.View, cmd *shel
 		return true
 	}
 
-	if w.bindAssignment(cmd, state) {
+	if w.bindDefaultDirectory(e, view, cmd, state) || w.bindAssignment(cmd, state) {
 		return true
 	}
 
-	if hookBareExport(cmd, *state) || hookLiteralNoop(cmd, *state) || hookRedirectedIO(cmd, *state) || w.forgetReadDestinations(cmd, state) {
+	if hookDisownLastJob(cmd, *state) || hookBareExport(cmd, *state) || hookLiteralNoop(cmd, *state) || hookRedirectedIO(cmd, *state) || w.forgetReadDestinations(cmd, state) {
 		return true
 	}
 
@@ -569,6 +607,10 @@ func (w *hookSourceWalk) updateArithmeticBinding(e *File, view source.View, cmd 
 func (w *hookSourceWalk) bindFunction(e *File, view source.View, cmd *shellsyntax.Command, chain []report.SourceRef, state *hookSourceState) bool {
 	if state.trapCommands&hookTrapCommand(cmd.FunctionName) != 0 || state.trapFunctions[cmd.FunctionName] {
 		return w.unverifiedCommand(e, view, cmd, state, "A function definition can change a registered shell trap.")
+	}
+
+	if !state.prepareFunctionWrite() {
+		return false
 	}
 
 	w.defineFunction(e, view, cmd, chain, state)
@@ -651,8 +693,7 @@ func (s *hookSourceState) applyWhileAssignments(names []string, root string) boo
 	}
 
 	for _, name := range names {
-		delete(s.vars, name)
-		delete(s.kinds, name)
+		s.bindValue(name, "", false)
 	}
 
 	return true
@@ -690,14 +731,14 @@ func (w *hookSourceWalk) hookReadOnlyPredicate(stmt *shellsyntax.Statement, stat
 	cmd := stmt.Commands[0]
 	if w.hookSafeTest(cmd, *state) {
 		if cmd.RegexTest && !stmt.Background && stmt.Next != shellsyntax.Background {
-			delete(state.vars, "BASH_REMATCH")
-			delete(state.kinds, "BASH_REMATCH")
+			state.bindValue("BASH_REMATCH", "", false)
 		}
 
 		return true
 	}
 
-	return hookGitProbe(cmd, *state) || hookCommandLookupProbe(cmd, *state)
+	return hookGitProbe(cmd, *state) || hookCommandLookupProbe(cmd, *state) || w.arithmeticBracket(cmd, *state) ||
+		w.indexedStringComparison(cmd, *state)
 }
 
 func hookCommandLookupProbe(cmd *shellsyntax.Command, state hookSourceState) bool {
@@ -720,6 +761,16 @@ func hookCommandLookupProbe(cmd *shellsyntax.Command, state hookSourceState) boo
 	operand := hookTestOperand(cmd.Words[2])
 
 	return name == "command" && (option == "-v" || option == "-V") && operand
+}
+
+func hookNullInput(redirect *shellsyntax.Redirect) bool {
+	if redirect.Op != shellsyntax.RedirectInput || redirect.FD != "" && redirect.FD != shellsyntax.StdinFD {
+		return false
+	}
+
+	target, known := redirect.Target.Literal()
+
+	return known && target == "/dev/null"
 }
 
 func hookDiscardedOutput(redirect *shellsyntax.Redirect) bool {
@@ -774,7 +825,7 @@ func (w *hookSourceWalk) simpleStatement(e *File, view source.View, cmd *shellsy
 	if w.rootChanged(cmd) {
 		state.rootUnknown = true
 		state.vars = nil
-		state.kinds = nil
+		state.kinds, state.bindingVersion = nil, nil
 	}
 
 	switch name {
@@ -795,10 +846,8 @@ func (w *hookSourceWalk) simpleStatement(e *File, view source.View, cmd *shellsy
 		if hookKnownGlobOptions(cmd.Words[1:], *state) {
 			return true
 		}
-	case "trap":
-		if w.applyHookTrap(cmd.Words[1:], state) {
-			return true
-		}
+	case builtinTrap:
+		return w.registerTrap(e, view, cmd, state)
 	case "unset":
 		if state.unsetScalars(cmd.Words[1:], pluginRootParameters[w.scope.Host]) {
 			return true
@@ -986,8 +1035,17 @@ func (w *hookSourceWalk) knownPluginDefault(part shellsyntax.Part, state hookSou
 		rootParameter(w.scope.Host, part.Text, true)
 }
 
-func (w *hookSourceWalk) knownPluginDefaultPath(word *shellsyntax.Word, state hookSourceState) (string, bool) {
-	if word == nil || word.Writes || len(word.Parts) == 0 || !w.knownPluginDefault(word.Parts[0], state) {
+func (w *hookSourceWalk) knownPluginRootPath(word *shellsyntax.Word, state hookSourceState) (string, bool) {
+	if word == nil || len(word.Parts) == 0 {
+		return "", false
+	}
+
+	first := word.Parts[0]
+	if first.Kind == shellsyntax.PartParameterRequired {
+		if !first.Quoted || state.rootUnknown || state.lookupUnknown || !rootParameter(w.scope.Host, first.Text, true) {
+			return "", false
+		}
+	} else if word.Writes || !w.knownPluginDefault(first, state) {
 		return "", false
 	}
 
@@ -1060,7 +1118,7 @@ func (w *hookSourceWalk) modifiedStatement(e *File, view source.View, cmd *shell
 	}
 
 	state.cwd, state.vars, state.positional = "", nil, hookSourceArguments{}
-	state.kinds = nil
+	state.kinds, state.bindingVersion = nil, nil
 
 	if len(cmd.Words) > 0 {
 		name, literal := cmd.Words[0].Literal()
@@ -1074,16 +1132,26 @@ func (w *hookSourceWalk) modifiedStatement(e *File, view source.View, cmd *shell
 
 func (s *hookSourceState) forgetFileBindings() {
 	s.cwd = ""
+	if !s.prepareBindingWrite() {
+		return
+	}
 
-	// Filesystem operations leave the caller's arithmetic values and locale intact.
+	// External file operations do not rebind the shell's scalar values.
+	// Keep the directory of this captured source, never an arbitrary
+	// path to a file that could have just been replaced.
+	sourceDir := path.Dir(s.sourcePath)
 	for name, value := range s.vars {
-		if name != "LC_ALL" && value != hostEnvironmentMarker && value != "false" && value != "true" && !decimalDigits(value) {
+		if strings.HasPrefix(sourceDir, pluginRootMarker) && value == sourceDir {
+			continue
+		}
+
+		if name != "LC_ALL" && value != hostEnvironmentMarker && value != pluginRootValue && value != "false" && value != "true" && !decimalDigits(value) {
 			delete(s.vars, name)
 		}
 	}
 
 	for name, fact := range s.kinds {
-		if fact.kind != hookDecimalScalar && !fact.indexedArray() {
+		if fact.kind != hookDecimalScalar && fact.kind != hookBooleanCommand && !fact.indexedArray() {
 			delete(s.kinds, name)
 		}
 	}
@@ -1105,6 +1173,10 @@ func hookFileOperationWithoutShellWrites(cmd *shellsyntax.Command, state hookSou
 
 	if name == "cat" || name == "tail" {
 		return hookFileOutputReader(name, cmd)
+	}
+
+	if (name == "chmod" || name == "find") && hookFileMetadataCommand(cmd, name) {
+		return true
 	}
 
 	if name == "grep" && !hookCommandWritesDuringExpansion(cmd) {
@@ -1628,8 +1700,24 @@ func (s *hookSourceState) shift(cmd *shellsyntax.Command) {
 }
 
 func (s hookSourceState) expandParameter(part shellsyntax.Part) (string, bool) {
+	if part.Kind == shellsyntax.PartParameterBashSourceDir {
+		// Bash removes the shortest matching suffix without normalizing dots.
+		slash := strings.LastIndexByte(s.sourcePath, '/')
+		if !s.explicitBash || slash < 0 {
+			return "", false
+		}
+
+		return s.sourcePath[:slash], true
+	}
+
 	if part.Kind == shellsyntax.PartParameterBashSource {
 		return s.sourcePath, s.sourcePath != "" && s.explicitBash
+	}
+
+	if part.Kind == shellsyntax.PartParameterDefaultEmpty && s.positional.exact {
+		if index, err := strconv.Atoi(part.Text); err == nil && index > len(s.positional.values) {
+			return "", true
+		}
 	}
 
 	value, ok := s.parameter(part.Text)

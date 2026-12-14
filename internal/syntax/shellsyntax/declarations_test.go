@@ -74,3 +74,178 @@ func TestDeclarationProjectionWhileAndUnknownEffectBarrier(t *testing.T) {
 		t.Fatal("unknown execution effect did not form a variable barrier")
 	}
 }
+
+func TestDeclarationNumericParameters(t *testing.T) {
+	for _, text := range []string{"(( $# > 0 ))", "(( ${#} == 2 ))", "(( $? != 0 ))", "(( ${?} == 0 ))", "(( ${#title} + 1 > 4 ))"} {
+		f, err := shellsyntax.ParseDeclarations(t.Context(), text)
+		if err != nil {
+			t.Fatal(text, err)
+		}
+		cmd := f.Statements[0].Commands[0]
+		if f.OmittedExecution || !cmd.ReadOnlyTest || len(cmd.NumericTest) != 0 {
+			t.Errorf("%s: numeric value not recognized", text)
+		}
+	}
+	for _, text := range []string{"(( ${#items[@]} > 0 ))", "(( ${#items[*]} > 0 ))", "(( ${#items[i++]} > 0 ))", "(( ${title} > 0 ))", "(( ${1} > 0 ))", "(( ${?+word} > 0 ))", "(( ${#title} + i++ ))"} {
+		f, err := shellsyntax.ParseDeclarations(t.Context(), text)
+		if err != nil {
+			t.Fatal(text, err)
+		}
+		cmd := f.Statements[0].Commands[0]
+		if !f.OmittedExecution && len(cmd.NumericTest) == 0 {
+			t.Errorf("%s: lost operand or side effect", text)
+		}
+	}
+}
+
+func TestDeclarationSignedSlice(t *testing.T) {
+	for _, tc := range []struct {
+		expr     string
+		readOnly bool
+	}{
+		{"${name: -2}", true}, {"${name: +1:-1}", true}, {"${name:2:3}", true}, {"${name: -i}", false}, {"${name: -i++}", false}, {"${name:1: -n}", false},
+	} {
+		f, err := shellsyntax.ParseDeclarations(t.Context(), `printf '%s' "`+tc.expr+`"`)
+		if err != nil {
+			t.Fatal(tc.expr, err)
+		}
+		word := f.Statements[0].Commands[0].Words[2]
+		if word.Writes == tc.readOnly || f.OmittedExecution == tc.readOnly || !word.Expands {
+			t.Errorf("%s: writes=%v omitted=%v expands=%v", tc.expr, word.Writes, f.OmittedExecution, word.Expands)
+		}
+	}
+}
+
+func TestDeclarationFilePredicates(t *testing.T) {
+	for _, op := range []string{"-b", "-c", "-p", "-S", "-k", "-g", "-u", "-G", "-O", "-N"} {
+		for _, arg := range []string{`"$path"`, `"${path:=default}"`} {
+			text := "[[ " + op + " " + arg + " ]]"
+			f, err := shellsyntax.ParseDeclarations(t.Context(), text)
+			if err != nil {
+				t.Fatal(text, err)
+			}
+			want := arg == `"$path"`
+			if f.Statements[0].Commands[0].ReadOnlyTest != want || f.OmittedExecution == want {
+				t.Errorf("%s: wrong operand effects", text)
+			}
+		}
+	}
+}
+
+func TestDeclarationArrayAndStringOperands(t *testing.T) {
+	for _, tc := range []struct {
+		expr     string
+		readOnly bool
+	}{
+		{`${!colors[@]}`, true},
+		{`${!colors[*]}`, true},
+		{`${colors[0]:-gray}`, true},
+		{`${colors[1]:-}`, true},
+		{`${colors[@]+present}`, true},
+		{`${title/blue/green}`, true},
+		{`${title/b*/green}`, false},
+		{`${title/blue/&}`, false},
+		{`${title/blue/~}`, false},
+		{`${title//[[:cntrl:]]/}`, true},
+		{`${colors[i++]:-gray}`, false},
+		{`${colors[0]:=gray}`, false},
+		{`${colors[@]+${name:=gray}}`, false},
+		{`${title/blue/${name:=green}}`, false},
+		{`${title/$(printf blue)/green}`, false},
+	} {
+		f, err := shellsyntax.ParseDeclarations(t.Context(), `printf '%s' "`+tc.expr+`"`)
+		if err != nil {
+			t.Fatal(tc.expr, err)
+		}
+		w := f.Statements[0].Commands[0].Words[2]
+		if _, known := w.Literal(); known || w.Writes == tc.readOnly || f.OmittedExecution == tc.readOnly {
+			t.Errorf("%s: literal=%v writes=%v omitted=%v", tc.expr, known, w.Writes, f.OmittedExecution)
+		}
+	}
+}
+
+func TestDeclarationVariableFieldCount(t *testing.T) {
+	for _, tc := range []struct {
+		expr     string
+		readOnly bool
+	}{
+		{`${colors[@]+"${colors[@]}"}`, true},
+		{`"${colors[@]+"${colors[@]}"}"`, true},
+		{`${colors[@]+"${colors[i++]}"}`, false},
+		{`${colors[@]+"${other:=blue}"}`, false},
+		{`${title//[[:space:]]/}`, true},
+		{`${title/blue/green}`, true},
+		{`${title//[[:space:]]/${name:=x}}`, false},
+	} {
+		f, err := shellsyntax.ParseDeclarations(t.Context(), "printf '%s' "+tc.expr)
+		if err != nil {
+			t.Fatal(tc.expr, err)
+		}
+		w := f.Statements[0].Commands[0].Words[2]
+		if !w.Expands || w.Writes == tc.readOnly || f.OmittedExecution == tc.readOnly || len(w.Parts) != 1 || w.Parts[0].SingleField {
+			t.Errorf("%s: variable fields lost or effects misclassified: %+v", tc.expr, w)
+		}
+	}
+}
+
+func TestDeclarationDefaultAssignment(t *testing.T) {
+	const text = `: "${title:=blue}"`
+	tree, err := shellsyntax.ParseDeclarations(t.Context(), text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arg := tree.Statements[0].Commands[0].Words[1]
+	if tree.OmittedExecution || !arg.Writes || len(arg.Parts) != 1 {
+		t.Fatalf("default assignment lost its conditional write: %+v", arg)
+	}
+	part := arg.Parts[0]
+	value, literal := part.Operand.Literal()
+	if part.Kind != shellsyntax.PartParameterAssignDefault || part.Text != "title" || !literal || value != "blue" ||
+		text[part.Span.Start:part.Span.End] != `${title:=blue}` {
+		t.Fatalf("unexpected default assignment: %+v", part)
+	}
+	for _, body := range []string{
+		`: "${title:=${other:=blue}}"`, `: "${title:=$(printf blue)}"`,
+		`: "${title:=blue}" other`, `: "${items[0]:=blue}"`, `printf "${title:=blue}"`,
+	} {
+		f, err := shellsyntax.ParseDeclarations(t.Context(), body)
+		if err != nil || !f.OmittedExecution || !f.Statements[0].Commands[0].Words[1].Writes {
+			t.Errorf("%s: lost unsupported assignment: %v", body, err)
+		}
+	}
+}
+
+func TestDeclarationTildePrefixReplacement(t *testing.T) {
+	const text = `p=${p/#\~/$HOME}; printf '%s' "${p/#\~/$HOME}" ${p/#\~/$HOME}`
+	f, err := shellsyntax.ParseDeclarations(t.Context(), text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignment := f.Statements[0].Commands[0].Assignments[0].Value
+	args := f.Statements[1].Commands[0].Words[2:]
+	if f.OmittedExecution || assignment.Writes || len(args) != 2 {
+		t.Fatalf("unexpected replacement projection: %+v", assignment)
+	}
+	for i, word := range []*shellsyntax.Word{assignment, args[0], args[1]} {
+		if len(word.Parts) != 1 || word.Parts[0].Kind != shellsyntax.PartParameterValue || word.Parts[0].SingleField != (i == 1) {
+			t.Errorf("replacement %d lost field splitting semantics: %+v", i, word)
+		}
+	}
+}
+
+func TestDeclarationArrayLengthDivisors(t *testing.T) {
+	f, err := shellsyntax.ParseDeclarations(t.Context(), `(( ${#a[@]} / (${#b[@]}) + 4 % ${#c[@]} > ${#d[@]} ))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operands := f.Statements[0].Commands[0].NumericTest
+	if f.OmittedExecution || len(operands) != 4 {
+		t.Fatalf("expected four counts, found %d", len(operands))
+	}
+	for i, word := range operands {
+		if len(word.Parts) != 1 || word.Parts[0].Kind != shellsyntax.PartParameterLength ||
+			word.Parts[0].InDivisor != (i == 1 || i == 2) {
+			t.Errorf("incorrect divisor context for operand %d: %+v", i, word)
+		}
+	}
+}

@@ -85,7 +85,7 @@ func (p *declarationProjection) forArraySlice(item *syntax.Word, depth int) *For
 		return nil
 	}
 
-	offset := p.simpleArithmeticIndex(param.Slice.Offset, depth)
+	offset := p.scalarSliceOffset(param.Slice.Offset, depth)
 	if offset == nil || offset.Inner != nil {
 		return nil
 	}

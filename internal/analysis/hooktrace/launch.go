@@ -22,7 +22,82 @@ func ShellLink(tree parse.ShellTree, host string, projectSettings, hasPaths bool
 	shell := hookSourceTree(tree)
 	_, simple := SimpleShellCommand(shell)
 
-	return false, guardedShellLaunch(shell, host) || projectSettings && simple && !shell.OmittedExecution
+	return false, guardedShellLaunch(shell, host) || shellLaunchWithExit(shell, host) || projectSettings && simple && !shell.OmittedExecution
+}
+
+// ShellDataOperand identifies a single captured input to a standalone cat.
+// The operand must be a quoted host root followed by a fixed path.
+func ShellDataOperand(tree parse.ShellTree, host string) (string, bool) {
+	shell := tree.Declarations
+
+	cmd, simple := SimpleShellCommand(shell)
+	if !simple || tree.DeclarationError != nil || shell.OmittedExecution ||
+		shell.Statements[0].Negated || shell.Statements[0].Background {
+		return "", false
+	}
+
+	name, _ := cmd.Words[0].Literal()
+
+	args := hookSkipLiteral(cmd.Words[1:], "--")
+	if name != "cat" || len(args) != 1 {
+		return "", false
+	}
+
+	return quotedHookPath(args[0], host)
+}
+
+func quotedHookPath(word *shellsyntax.Word, host string) (string, bool) {
+	if word.Writes || len(word.Parts) != 2 {
+		return "", false
+	}
+
+	root, suffix := word.Parts[0], word.Parts[1]
+	if root.Kind != shellsyntax.PartParameter || !root.Quoted || !root.PlainParameter || suffix.Kind != shellsyntax.PartLiteral ||
+		!suffix.Quoted || !strings.HasPrefix(suffix.Text, "/") {
+		return "", false
+	}
+
+	return SymbolicWord(word, host, true)
+}
+
+// A literal exit after a synchronous script sets the hook status without
+// introducing another handler. Do not infer this across pipelines or guards.
+func shellLaunchWithExit(tree *shellsyntax.File, host string) bool {
+	if tree == nil || tree.OmittedExecution || len(tree.Statements) != 2 {
+		return false
+	}
+
+	launch := hookSingleCommand(&shellsyntax.File{Statements: tree.Statements[:1]})
+
+	stop := hookNamedCommand(tree.Statements[1], "exit")
+	if launch == nil || stop == nil || len(stop.Redirects) != 0 || len(stop.Words) > 2 ||
+		len(launch.Words) < 2 || len(launch.Assignments)+len(launch.Redirects) != 0 {
+		return false
+	}
+
+	if len(stop.Words) == 2 {
+		code, _ := stop.Words[1].Literal()
+		if !decimalDigits(code) {
+			return false
+		}
+	}
+
+	name, _ := launch.Words[0].Literal()
+	if !IsShellInterpreter(name) {
+		return false
+	}
+
+	args := hookSourceOperands(launch.Words, name)
+	if len(args) == 0 {
+		return false
+	}
+
+	_, rooted := quotedHookPath(args[0], host)
+
+	return rooted && !slices.ContainsFunc(args[1:], func(arg *shellsyntax.Word) bool {
+		_, literal := arg.Literal()
+		return !literal
+	})
 }
 
 // RootedSuffix extracts a path under the plugin root from argv or a symbolic shell word.

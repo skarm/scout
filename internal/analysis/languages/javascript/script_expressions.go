@@ -100,7 +100,10 @@ func (w *scriptWalk) expr(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 
 		out.dynamic = out.dynamic || v.dynamic
 
-		out.shell = out.shell || v.shell
+		if n.Kind == scriptsyntax.KindObject {
+			w.updateShellOption(&out, c, v)
+		}
+
 		if v.text != "" && out.text == "" {
 			out.text = v.text
 		}
@@ -281,8 +284,18 @@ func (w *scriptWalk) call(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 }
 
 func scriptExecCommandText(name string, args []scriptValue) bool {
-	return (name == "child_process.exec" || name == "child_process.execSync") &&
-		len(args) > 0 && (!args[0].known || strings.TrimSpace(args[0].text) != "") && args[0].valueType != scriptNonString
+	if len(args) == 0 || args[0].known && strings.TrimSpace(args[0].text) == "" || args[0].valueType == scriptNonString {
+		return false
+	}
+
+	switch name {
+	case "child_process.exec", "child_process.execSync":
+		return true
+	case "child_process.spawn", "child_process.spawnSync", "child_process.execFile", "child_process.execFileSync":
+		return len(args) >= 2 && args[1].shell || len(args) >= 3 && args[2].shell
+	default:
+		return false
+	}
 }
 
 func scriptShellCall(name string, args []scriptValue) bool {
@@ -417,11 +430,39 @@ func (w *scriptWalk) pair(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 		w.emit(ruleJS006, n, nil)
 	}
 
-	if key == "shell" && value.known && value.text == "true" {
-		value.shell = true
+	return value
+}
+
+// Only an option on the outer object controls the child process. A
+// subsequent spread or computed key may replace an earlier option.
+func (w *scriptWalk) updateShellOption(out *scriptValue, field *scriptsyntax.Node, value scriptValue) {
+	switch field.Kind {
+	case scriptsyntax.KindPair:
+		key := w.text(field.Child(scriptsyntax.FieldKey))
+		if decoded, ok := scriptLiteral(key); ok {
+			key = decoded
+		}
+
+		if strings.HasPrefix(key, "[") {
+			out.shell = false
+			return
+		}
+
+		if key != "shell" {
+			return
+		}
+	case scriptsyntax.KindShorthandPropertyIdentifier:
+		if w.text(field) != "shell" {
+			return
+		}
+	case scriptsyntax.KindSpreadElement:
+		out.shell = false
+		return
+	default:
+		return
 	}
 
-	return value
+	out.shell = value.platformCondition || value.known && value.primitive && value.text == "true"
 }
 
 func (w *scriptWalk) callArguments(arguments *scriptsyntax.Node, s *scriptScope, depth int) []scriptValue {

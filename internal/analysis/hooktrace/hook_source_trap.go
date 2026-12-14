@@ -3,8 +3,10 @@ package hooktrace
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/skarm/scout/internal/syntax/shellsyntax"
+	"github.com/skarm/scout/internal/syntax/source"
 )
 
 const (
@@ -19,6 +21,7 @@ const (
 	hookTrapRemove
 	hookTrapTrue
 	hookTrapRemoveDirectory
+	hookTrapPrintf
 )
 
 func hookTrapCommand(name string) hookTrapCommands {
@@ -27,6 +30,8 @@ func hookTrapCommand(name string) hookTrapCommands {
 		return hookTrapExit
 	case "echo":
 		return hookTrapEcho
+	case "printf":
+		return hookTrapPrintf
 	case "rm":
 		return hookTrapRemove
 	case "rmdir":
@@ -36,6 +41,132 @@ func hookTrapCommand(name string) hookTrapCommands {
 	default:
 		return 0
 	}
+}
+
+// A literal trap action is shell text evaluated on a later event. Keep the
+// evidence at the registration site, separate from the proof of its effects.
+func (w *hookSourceWalk) observeTrapText(e *File, view source.View, stmts []*shellsyntax.Statement, state hookSourceState) {
+	stmt := *stmts[0]
+	if stmt.Next == shellsyntax.AndThen {
+		stmt.Next = ""
+	}
+
+	cmd := hookNamedCommand(&stmt, builtinTrap)
+	if cmd == nil || len(cmd.Redirects) != 0 || state.lookupUnknown || state.hasFunction(builtinTrap) {
+		return
+	}
+
+	args := trapOperands(cmd)
+	if len(args) < 2 || len(args) > maxHookArguments {
+		return
+	}
+
+	action, literal := args[0].Literal()
+	if !literal || len(action) == 0 || len(action) > maxHookTrapTextBytes || strings.HasPrefix(action, "-") || decimalDigits(action) {
+		return
+	}
+
+	possible := false
+
+	for _, arg := range args[1:] {
+		signal, _ := arg.Literal()
+		switch signal {
+		case "0", "EXIT":
+			possible = possible || w.possibleTrapEvent(stmts[1:], false, state)
+		case "ERR":
+			possible = possible || state.explicitBash && w.possibleTrapEvent(stmts[1:], true, state)
+		case "INT", "TERM", "HUP", "PIPE", "SIGINT", "SIGTERM", "SIGHUP", "SIGPIPE":
+			possible = true
+		default:
+			return
+		}
+	}
+
+	if !possible || !w.trace.work.Spend(1) {
+		return
+	}
+
+	body, err := shellsyntax.ParseDeclarations(w.trace.work.Context, action)
+	if err == nil && len(body.Statements) > 0 {
+		w.recordHookCommandText(e, view, cmd.Span, false)
+	}
+}
+
+func trapOperands(cmd *shellsyntax.Command) []*shellsyntax.Word {
+	args := cmd.Words[1:]
+	if len(args) > 0 {
+		if option, _ := args[0].Literal(); option == "--" {
+			args = args[1:]
+		}
+	}
+
+	return args
+}
+
+// An unconditional replacement before any possible event supersedes the
+// action. ERR also needs a fallible statement outside a tested status.
+func (w *hookSourceWalk) possibleTrapEvent(rest []*shellsyntax.Statement, onError bool, state hookSourceState) bool {
+	for _, stmt := range rest {
+		if !w.trace.work.Spend(1) {
+			return false
+		}
+
+		if replacesTrap(stmt, onError) {
+			return false
+		}
+
+		if hookKnownStatus(stmt, state, builtinTrue) || hookKnownStatus(stmt, state, builtinNoop) || trapInertStatement(stmt) {
+			continue
+		}
+
+		if !onError {
+			return true
+		}
+
+		if stmt.Negated || stmt.Background || hookAndOrLink(stmt.Next) {
+			continue
+		}
+
+		if hookNamedCommand(stmt, "exit") != nil && !state.hasFunction("exit") {
+			return false
+		}
+
+		return true
+	}
+
+	return !onError
+}
+
+func trapInertStatement(stmt *shellsyntax.Statement) bool {
+	if len(stmt.Commands) != 1 {
+		return false
+	}
+
+	cmd := stmt.Commands[0]
+
+	return cmd.FunctionName != "" || len(cmd.Assignments) != 0 && len(cmd.Words) == 0 && len(cmd.Redirects) == 0 &&
+		cmd.Declaration == "" && !hookLoopSubstitutions(cmd) && !hookCommandWritesDuringExpansion(cmd)
+}
+
+func replacesTrap(stmt *shellsyntax.Statement, onError bool) bool {
+	cmd := hookNamedCommand(stmt, builtinTrap)
+	if cmd == nil || len(cmd.Redirects) != 0 {
+		return false
+	}
+
+	args := trapOperands(cmd)
+	if len(args) != 2 {
+		return false
+	}
+
+	action, known := args[0].Literal()
+	signal, _ := args[1].Literal()
+
+	return known && action != "-p" && (onError && signal == "ERR" || !onError && (signal == "EXIT" || signal == "0"))
+}
+
+func hookTrapReset(action, signal string, bash bool) bool {
+	return (action == "-" || action == "") && (signal == "EXIT" || signal == "0" || signal == "ERR" && bash)
 }
 
 func (w *hookSourceWalk) applyHookTrap(args []*shellsyntax.Word, state *hookSourceState) bool {
@@ -54,6 +185,12 @@ func (w *hookSourceWalk) applyHookTrap(args []*shellsyntax.Word, state *hookSour
 	action, literal := args[0].Literal()
 
 	signal, _ := args[1].Literal()
+	if literal && hookTrapReset(action, signal, state.explicitBash) {
+		// Previous actions may have been registered on other branches.
+		// Keep their command dependencies until the enclosing scope ends.
+		return true
+	}
+
 	if !literal || len(action) > maxHookTrapTextBytes || (signal != "ERR" && signal != "EXIT") || state.hasFunction("exit") {
 		return false
 	}
@@ -71,7 +208,7 @@ func (w *hookSourceWalk) applyHookTrap(args []*shellsyntax.Word, state *hookSour
 		return true
 	}
 
-	exit := hookTrapStatement(parsed.Statements[len(parsed.Statements)-1], "exit")
+	exit := hookNamedCommand(parsed.Statements[len(parsed.Statements)-1], "exit")
 	if exit == nil || len(exit.Redirects) != 0 || len(exit.Words) != 2 {
 		return false
 	}
@@ -99,6 +236,14 @@ func (w *hookSourceWalk) applyHookTrap(args []*shellsyntax.Word, state *hookSour
 }
 
 func (w *hookSourceWalk) registerCleanupTrap(tree *shellsyntax.File, action string, state *hookSourceState) bool {
+	if len(tree.Statements) == 1 && !state.hasFunction("printf") {
+		output := hookNamedCommand(tree.Statements[0], "printf")
+		if output != nil && len(output.Redirects) == 0 && len(output.Words) == 2 && hookPipelineStage(output, *state) {
+			state.trapCommands |= hookTrapPrintf
+			return true
+		}
+	}
+
 	if commands := hookCleanupTrap(tree, *state); commands != 0 {
 		state.trapCommands |= commands
 		return true
@@ -107,7 +252,7 @@ func (w *hookSourceWalk) registerCleanupTrap(tree *shellsyntax.File, action stri
 	cmd, simple := SimpleShellCommand(tree)
 	fn, known := state.singleFunction(action)
 
-	if !simple || !known || len(cmd.Words) != 1 || hookTrapStatement(tree.Statements[0], action) == nil || !state.explicitBash {
+	if !simple || !known || len(cmd.Words) != 1 || hookNamedCommand(tree.Statements[0], action) == nil || !state.explicitBash {
 		return false
 	}
 
@@ -134,13 +279,13 @@ func (w *hookSourceWalk) registerCleanupTrap(tree *shellsyntax.File, action stri
 }
 
 func cleanupFunctionBody(tree *shellsyntax.File, root string) *shellsyntax.File {
-	group := singleCleanupStatement(tree)
+	group := hookSingleCommand(tree)
 	if group == nil || group.Group == nil || !hookPlainCompound(group) {
 		return nil
 	}
 
 	body := group.Group
-	loop := singleCleanupStatement(body)
+	loop := hookSingleCommand(body)
 
 	if loop == nil || !loop.Loop {
 		return body
@@ -153,7 +298,7 @@ func cleanupFunctionBody(tree *shellsyntax.File, root string) *shellsyntax.File 
 	return loop.Alternatives[0]
 }
 
-func singleCleanupStatement(tree *shellsyntax.File) *shellsyntax.Command {
+func hookSingleCommand(tree *shellsyntax.File) *shellsyntax.Command {
 	if tree == nil || len(tree.Statements) != 1 {
 		return nil
 	}
@@ -193,12 +338,13 @@ func hookCleanupTrap(tree *shellsyntax.File, state hookSourceState) hookTrapComm
 	first.Next = ""
 
 	if link != "&" && !hookAndOrLink(link) && len(statements) == 1 {
-		if cmd := hookTrapStatement(&first, "rmdir"); cmd != nil && hookDirectoryOperation(cmd, state, "rmdir") {
+		if cmd := hookNamedCommand(&first, "rmdir"); cmd != nil && (hookDirectoryOperation(cmd, state, "rmdir") ||
+			!state.hasFunction("rmdir") && len(cmd.Words) == 2 && len(cmd.Redirects) == 0 && hookTestOperand(cmd.Words[1])) {
 			return hookTrapRemoveDirectory
 		}
 	}
 
-	cmd := hookTrapStatement(&first, "rm")
+	cmd := hookNamedCommand(&first, "rm")
 	if state.hasFunction("rm") || cmd == nil || len(cmd.Redirects) > 1 || !hookCleanupOperands(cmd.Words) {
 		return 0
 	}
@@ -258,7 +404,7 @@ func hookCleanupRedirect(r *shellsyntax.Redirect) bool {
 	return r.Op == shellsyntax.RedirectOutput && r.FD == shellsyntax.StderrFD && hookDiscardedOutput(r)
 }
 
-func hookTrapStatement(stmt *shellsyntax.Statement, want string) *shellsyntax.Command {
+func hookNamedCommand(stmt *shellsyntax.Statement, want string) *shellsyntax.Command {
 	if len(stmt.Commands) != 1 || stmt.Negated || stmt.Background || hookAndOrLink(stmt.Next) {
 		return nil
 	}
@@ -277,7 +423,7 @@ func hookTrapStatement(stmt *shellsyntax.Statement, want string) *shellsyntax.Co
 }
 
 func hookTrapPrint(stmt *shellsyntax.Statement) bool {
-	cmd := hookTrapStatement(stmt, "echo")
+	cmd := hookNamedCommand(stmt, "echo")
 	if cmd == nil || len(cmd.Redirects) != 1 {
 		return false
 	}
@@ -296,4 +442,31 @@ func hookTrapPrint(stmt *shellsyntax.Statement) bool {
 	}
 
 	return true
+}
+
+// Registering a literal EXIT action does not execute it in the current
+// frame. Continue with the caller's bindings even for an opaque cleanup.
+func hookDeferredExitTrap(cmd *shellsyntax.Command, state hookSourceState) bool {
+	args := trapOperands(cmd)
+	if state.lookupUnknown || state.hasFunction(builtinTrap) || len(args) != 2 {
+		return false
+	}
+
+	action, known := args[0].Literal()
+	signal, _ := args[1].Literal()
+
+	return known && (signal == "EXIT" || signal == "0") && !strings.HasPrefix(action, "-") && !decimalDigits(action)
+}
+
+func (w *hookSourceWalk) registerTrap(e *File, view source.View, cmd *shellsyntax.Command, state *hookSourceState) bool {
+	if w.applyHookTrap(cmd.Words[1:], state) {
+		return true
+	}
+
+	if hookDeferredExitTrap(cmd, *state) {
+		w.commandGap(e, view, cmd.Span, "hook_source_command_unverified", "The effects of a deferred exit handler remain unverified.")
+		return true
+	}
+
+	return w.unverifiedCommand(e, view, cmd, state, "Shell command effects prevent resolving further source commands.")
 }

@@ -11,16 +11,65 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+// Branches of a single walk share maps until the first write.
+// A common version also lets a join skip two identical map traversals.
+type hookMapVersion struct {
+	shared bool
+}
+
+// vars and kinds describe one binding and are always detached together.
+func (s *hookSourceState) prepareBindingWrite() bool {
+	if v := s.bindingVersion; v != nil {
+		if !v.shared {
+			return true
+		}
+
+		if !s.work.Spend(len(s.vars) + len(s.kinds)) {
+			*s = s.blockTrace()
+			return false
+		}
+
+		s.vars = maps.Clone(s.vars)
+		s.kinds = maps.Clone(s.kinds)
+	}
+
+	s.bindingVersion = &hookMapVersion{}
+
+	return true
+}
+
 func (s hookSourceState) clone() hookSourceState {
-	if !s.work.Spend(len(s.vars) + len(s.kinds) + len(s.locals) + len(s.readonly) + len(s.functions) + len(s.trapFunctions)) {
+	// Charge the state copy, shared table reference and each copied entry.
+	if !s.work.Spend(1 + min(1, len(s.vars)+len(s.kinds)) + len(s.locals) + len(s.readonly) + min(1, len(s.functions)) + len(s.trapFunctions)) {
 		return hookSourceState{work: s.work}.blockTrace()
 	}
 
-	s.vars = maps.Clone(s.vars)
-	s.kinds = maps.Clone(s.kinds)
+	if s.bindingVersion != nil {
+		s.bindingVersion.shared = true
+	} else if len(s.vars)+len(s.kinds) != 0 {
+		// A pre-populated state without a version cannot be shared.
+		if !s.work.Spend(len(s.vars) + len(s.kinds)) {
+			return s.blockTrace()
+		}
+
+		s.vars, s.kinds = maps.Clone(s.vars), maps.Clone(s.kinds)
+		s.bindingVersion = &hookMapVersion{}
+	}
+
 	s.locals = maps.Clone(s.locals)
+
 	s.readonly = maps.Clone(s.readonly)
-	s.functions = maps.Clone(s.functions)
+	if s.functionVersion != nil {
+		s.functionVersion.shared = true
+	} else if s.functions != nil {
+		if !s.work.Spend(len(s.functions)) {
+			return s.blockTrace()
+		}
+
+		s.functions = maps.Clone(s.functions)
+		s.functionVersion = &hookMapVersion{}
+	}
+
 	s.trapFunctions = maps.Clone(s.trapFunctions)
 
 	return s
@@ -97,13 +146,28 @@ func mergeHookReturn(previous *hookSourceState, next hookSourceState) *hookSourc
 
 func (s hookSourceState) joinBindings(other hookSourceState) hookSourceState {
 	// Reserve all map passes before mutating either branch's bindings.
-	cost := len(s.vars) + len(s.kinds) + len(s.functions) + len(other.functions) + len(other.trapFunctions) + len(other.readonly)
+	cost := len(other.trapFunctions) + len(other.readonly)
+
+	mergeBindings := s.bindingVersion == nil || s.bindingVersion != other.bindingVersion
+	if mergeBindings {
+		cost += len(s.vars) + len(s.kinds)
+	}
+
+	mergeFunctions := s.functionVersion != other.functionVersion || s.functionVersion == nil && (s.functions != nil || other.functions != nil)
+	if mergeFunctions {
+		cost += len(s.functions) + len(other.functions)
+	}
+
 	if !s.lookupUnknown && !other.lookupUnknown && s.locals != nil && other.locals != nil {
 		cost += len(s.locals) + len(other.locals)
 	}
 
 	if !s.work.Spend(cost) {
 		return hookSourceState{work: s.work}.blockTrace()
+	}
+
+	if mergeFunctions && !s.prepareFunctionWrite() {
+		return s
 	}
 
 	if s.cwd != other.cwd {
@@ -139,26 +203,51 @@ func (s hookSourceState) joinBindings(other hookSourceState) hookSourceState {
 		maps.Copy(s.trapFunctions, other.trapFunctions)
 	}
 
-	for key, value := range s.vars {
-		if next, ok := other.vars[key]; !ok || next != value {
-			delete(s.vars, key)
-		}
+	if mergeBindings {
+		s.joinVariables(other)
 	}
 
-	for key, kind := range s.kinds {
-		next := other.kinds[key]
-		if merged, known := mergeNotifierOptions(kind, next); known {
-			s.kinds[key] = merged
-		} else if next != kind {
-			delete(s.kinds, key)
-		}
+	if mergeFunctions {
+		s.joinFunctions(other)
 	}
 
-	s.joinFunctions(other)
 	s.joinLocals(other)
 	s.joinReadonly(other.readonly)
 
 	return s
+}
+
+func (s *hookSourceState) joinVariables(other hookSourceState) {
+	// Intersect directly into new maps when the original is still used
+	// by a sibling branch. This avoids copying entries only to delete them.
+	values, kinds := s.vars, s.kinds
+	if s.bindingVersion != nil && s.bindingVersion.shared {
+		s.vars = make(map[string]string, min(len(values), len(other.vars)))
+		s.kinds = make(map[string]hookVariableFact, min(len(kinds), len(other.kinds)))
+	}
+
+	s.bindingVersion = &hookMapVersion{}
+
+	for key, value := range values {
+		if next, ok := other.vars[key]; ok && next == value {
+			s.vars[key] = value
+		} else {
+			delete(s.vars, key)
+		}
+	}
+
+	for key, kind := range kinds {
+		next := other.kinds[key]
+		if merged, known := mergeNotifierOptions(kind, next); known {
+			s.kinds[key] = merged
+		} else if kind.indexedArray() && next.indexedArray() {
+			s.kinds[key] = kind.joinArray(next)
+		} else if next == kind {
+			s.kinds[key] = kind
+		} else {
+			delete(s.kinds, key)
+		}
+	}
 }
 
 func (s *hookSourceState) joinReadonly(other map[string]bool) {
@@ -250,7 +339,11 @@ func (w *hookSourceWalk) andOr(e *File, view source.View, stmts []*shellsyntax.S
 	out := hookOutcomes{success: &state}
 	link := "&&"
 
-	for _, stmt := range stmts {
+	for i, stmt := range stmts {
+		if i > 0 && !hookAndOrLink(link) {
+			break
+		}
+
 		active := &out.success
 		if link == "||" {
 			active = &out.failure
@@ -270,6 +363,9 @@ func (w *hookSourceWalk) andOr(e *File, view source.View, stmts []*shellsyntax.S
 			break
 		}
 
+		// A guard may skip registration entirely. Only a reached operand
+		// can install a trap, and a later statement can still reset it.
+		w.observeTrapText(e, view, stmts[i:], current)
 		w.routeOperand(e, view, stmt, current, chain, entrypoint, &out)
 	}
 
@@ -306,6 +402,25 @@ func (w *hookSourceWalk) routeOperand(e *File, view source.View, stmt *shellsynt
 		return
 	}
 
+	if name := hookBooleanOperand(stmt, state); name != "" {
+		// After a join the flag can be either builtin. Each outgoing
+		// branch recovers the exact binding selected by its exit status.
+		if state.vars[name] != builtinFalse {
+			success := next.clone()
+			success.bindValue(name, builtinTrue, true)
+			success.markVariable(name, hookVariableFact{kind: hookBooleanCommand})
+			out.success = mergeHookPath(out.success, success)
+		}
+
+		if state.vars[name] != builtinTrue {
+			next.bindValue(name, builtinFalse, true)
+			next.markVariable(name, hookVariableFact{kind: hookBooleanCommand})
+			out.failure = mergeHookPath(out.failure, next)
+		}
+
+		return
+	}
+
 	if truth, supported, known := w.unaryTest(stmt, state); supported {
 		if !known || truth {
 			success := next.clone()
@@ -331,7 +446,7 @@ func (w *hookSourceWalk) routeOperand(e *File, view source.View, stmt *shellsynt
 		return
 	}
 
-	if hookKnownStatus(stmt, state, "cd") && !hookCommandWritesDuringExpansion(stmt.Commands[0]) {
+	if hookDirectoryChange(stmt, state) && !hookCommandWritesDuringExpansion(stmt.Commands[0]) {
 		next.changeDirectory(w.directory(stmt.Commands[0].Words[1:], state))
 		out.success = mergeHookPath(out.success, next)
 		out.failure = mergeHookPath(out.failure, state)
@@ -356,6 +471,25 @@ func (w *hookSourceWalk) routeOperand(e *File, view source.View, stmt *shellsynt
 		w.refineDecimalGuard(stmt, &next, false)
 		out.failure = mergeHookPath(out.failure, next)
 	}
+}
+
+func hookBooleanOperand(stmt *shellsyntax.Statement, state hookSourceState) string {
+	if state.lookupUnknown || state.hasFunction(builtinTrue) || state.hasFunction(builtinFalse) ||
+		len(stmt.Commands) != 1 || stmt.Background || stmt.Next == shellsyntax.Background {
+		return ""
+	}
+
+	cmd := stmt.Commands[0]
+	if len(cmd.Words) != 1 || len(cmd.Assignments)+len(cmd.Redirects) != 0 || len(cmd.Words[0].Parts) != 1 {
+		return ""
+	}
+
+	name := cmd.Words[0].Parts[0].Text
+	if state.kinds[name].kind != hookBooleanCommand || !quotedGlobVariable(cmd.Words[0], name) {
+		return ""
+	}
+
+	return name
 }
 
 func (w *hookSourceWalk) unaryTest(stmt *shellsyntax.Statement, state hookSourceState) (truth, supported, known bool) {
@@ -454,10 +588,11 @@ func hookReadOnlyBracket(cmd *shellsyntax.Command, state hookSourceState) bool {
 
 		switch op {
 		case "-eq", "-ne", "-lt", "-le", "-gt", "-ge":
-			// Length, argument count and status expansions supply only
-			// digits. Splitting cannot introduce another test operator.
-			if hookUnsignedExpansion(expr[0]) && hookLiteralDecimal(expr[2]) ||
-				hookLiteralDecimal(expr[0]) && hookUnsignedExpansion(expr[2]) {
+			// Splitting numeric data cannot introduce a test operator.
+			// This establishes no truth value for the comparison.
+			if hookNumericExpansion(expr[0], state) && hookLiteralDecimal(expr[2]) ||
+				hookLiteralDecimal(expr[0]) && hookNumericExpansion(expr[2], state) ||
+				hookNumericExpansion(expr[0], state) && hookNumericExpansion(expr[2], state) {
 				return true
 			}
 
@@ -470,7 +605,7 @@ func hookReadOnlyBracket(cmd *shellsyntax.Command, state hookSourceState) bool {
 	return false
 }
 
-func hookUnsignedExpansion(word *shellsyntax.Word) bool {
+func hookNumericExpansion(word *shellsyntax.Word, state hookSourceState) bool {
 	if hookLengthExpansion(word) {
 		return true
 	}
@@ -481,7 +616,11 @@ func hookUnsignedExpansion(word *shellsyntax.Word) bool {
 
 	part := word.Parts[0]
 
-	return part.Kind == shellsyntax.PartParameter && part.PlainParameter && (part.Text == "?" || part.Text == "#")
+	if part.Kind != shellsyntax.PartParameter || !part.PlainParameter {
+		return false
+	}
+
+	return part.Text == "?" || part.Text == "#" || state.explicitBash && state.kinds[part.Text].kind == hookDecimalScalar
 }
 
 func hookLiteralDecimal(word *shellsyntax.Word) bool {
@@ -538,7 +677,7 @@ func hookQuotedScalarOperand(word *shellsyntax.Word) bool {
 
 func hookGitProbe(cmd *shellsyntax.Command, state hookSourceState) bool {
 	if state.lookupUnknown || state.hasFunction("git") || len(cmd.Assignments) != 0 ||
-		(len(cmd.Words) != 3 && len(cmd.Words) != 5) {
+		(len(cmd.Words) != 3 && len(cmd.Words) != 5 && len(cmd.Words) != 8) {
 		return false
 	}
 
@@ -555,6 +694,19 @@ func hookGitProbe(cmd *shellsyntax.Command, state hookSourceState) bool {
 	}
 
 	third, _ := cmd.Words[3].Literal()
+
+	if len(cmd.Words) == 8 {
+		status, _ := cmd.Words[4].Literal()
+		heads, _ := cmd.Words[5].Literal()
+
+		// Only the status is observed. No assumption about the remote
+		// or its response is needed to preserve caller shell bindings.
+		return len(cmd.Redirects) == 2 && cmd.Redirects[0].Op == shellsyntax.RedirectOutput &&
+			(cmd.Redirects[0].FD == "" || cmd.Redirects[0].FD == shellsyntax.StdoutFD) &&
+			cmd.Redirects[1].FD == shellsyntax.StderrFD &&
+			first == "-C" && hookTestOperand(cmd.Words[2]) && third == "ls-remote" &&
+			status == "--exit-code" && heads == "--heads" && hookTestOperand(cmd.Words[6]) && hookTestOperand(cmd.Words[7])
+	}
 
 	switch first {
 	case "-C":
@@ -605,7 +757,7 @@ func hookPipelineStage(cmd *shellsyntax.Command, state hookSourceState) bool {
 			return false
 		}
 	case "jq":
-		if !hookJQReadOnlyPredicate(cmd.Words[1:], state) {
+		if !hookJQReadOnlyPredicate(cmd.Words[1:], state) && !hookJQDataObject(cmd.Words[1:]) {
 			return false
 		}
 	case "git":
@@ -665,6 +817,74 @@ func hookJQReadOnlyPredicate(words []*shellsyntax.Word, state hookSourceState) b
 
 	return option == "-e" && (filter == "." || hookJQHasKeys.MatchString(filter)) &&
 		(len(words) == 2 || hookKnownFileOperand(words[2], state))
+}
+
+// jq -n --arg binds a single data value. Accept only object construction
+// from that value and constant strings, without evaluating the filter.
+func hookJQDataObject(words []*shellsyntax.Word) bool {
+	if len(words) != 5 || !hookTestOperand(words[3]) {
+		return false
+	}
+
+	mode, _ := words[0].Literal()
+	option, _ := words[1].Literal()
+	key, _ := words[2].Literal()
+	filter, known := words[4].Literal()
+
+	if mode != "-n" || option != "--arg" || !hookVariableName(key) || !known || len(filter) > maxHookSourceValue {
+		return false
+	}
+
+	rest, ok := hookJQObjectFields(strings.TrimSpace(filter), "$"+key, 0)
+
+	return ok && rest == ""
+}
+
+const maxJQObjectDepth = 8
+
+var (
+	jqFieldName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*\s*:\s*`)
+	jqTextValue = regexp.MustCompile(`^"[^"\\[:cntrl:]]*"`)
+)
+
+func hookJQObjectFields(text, arg string, depth int) (string, bool) {
+	if depth >= maxJQObjectDepth || !strings.HasPrefix(text, "{") {
+		return "", false
+	}
+
+	for {
+		text = strings.TrimLeft(text[1:], " \t\n\r")
+		key := jqFieldName.FindString(text)
+
+		if key == "" {
+			return "", false
+		}
+
+		text = text[len(key):]
+		switch {
+		case strings.HasPrefix(text, "{"):
+			rest, ok := hookJQObjectFields(text, arg, depth+1)
+			if !ok {
+				return "", false
+			}
+
+			text = rest
+		case strings.HasPrefix(text, arg):
+			text = text[len(arg):]
+		default:
+			value := jqTextValue.FindString(text)
+			if value == "" {
+				return "", false
+			}
+
+			text = text[len(value):]
+		}
+
+		text = strings.TrimLeft(text, " \t\n\r")
+		if !strings.HasPrefix(text, ",") {
+			return strings.CutPrefix(text, "}")
+		}
+	}
 }
 
 func hookPrintfMayWrite(args []*shellsyntax.Word) bool {
@@ -777,8 +997,6 @@ func (w *hookSourceWalk) conditional(e *File, view source.View, cmd *shellsyntax
 
 func (s *hookSourceState) changeDirectory(cwd string) {
 	s.cwd = cwd
-	delete(s.vars, "PWD")
-	delete(s.vars, "OLDPWD")
-	delete(s.kinds, "PWD")
-	delete(s.kinds, "OLDPWD")
+	s.bindValue("PWD", "", false)
+	s.bindValue("OLDPWD", "", false)
 }

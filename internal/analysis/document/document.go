@@ -17,6 +17,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/filetype"
 	"github.com/skarm/scout/internal/syntax/gobind"
 	"github.com/skarm/scout/internal/syntax/language"
+	"github.com/skarm/scout/internal/syntax/markdown"
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/internal/textmatch"
@@ -305,22 +306,36 @@ func (f File) Context(s source.Span) (kind, lang string) {
 		return OriginHookShell, language.Shell
 	}
 
+	var fileLanguage string
+
 	for _, u := range f.units {
-		if u.HookSource && u.Origin == "file" && s.Start >= u.Span.Start && s.End <= u.Span.End {
+		if u.Origin != "file" || s.Start < u.Span.Start || s.End > u.Span.End {
+			continue
+		}
+
+		if u.HookSource {
 			return "source-file", u.Language
+		}
+
+		if fileLanguage == "" {
+			fileLanguage = u.Language
 		}
 	}
 
 	for _, r := range f.regions {
 		if s.Start >= r.Span.Start && s.End <= r.Span.End {
+			// Indentation alone is common in ordinary source files. Keep
+			// explicit fences and independently identified embedded code.
+			if fileLanguage != "" && r.Kind == markdown.IndentedCode && r.Language == language.Unknown {
+				break
+			}
+
 			return r.Kind, r.Language
 		}
 	}
 
-	for _, u := range f.units {
-		if u.Origin == "file" && s.Start >= u.Span.Start && s.End <= u.Span.End {
-			return "source-file", u.Language
-		}
+	if fileLanguage != "" {
+		return "source-file", fileLanguage
 	}
 
 	return "", ""

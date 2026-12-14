@@ -4,13 +4,47 @@ import "github.com/skarm/scout/internal/syntax/shellsyntax"
 
 const maxHookLocals = 128
 
+func (w *hookSourceWalk) bindDefaultAssignment(cmd *shellsyntax.Command, state *hookSourceState) bool {
+	if len(cmd.Words) != 2 || len(cmd.Words[1].Parts) != 1 || len(cmd.Redirects) != 0 ||
+		len(cmd.Assignments) != 0 || state.lookupUnknown || state.hasFunction(":") {
+		return false
+	}
+
+	part := cmd.Words[1].Parts[0]
+	if part.Kind != shellsyntax.PartParameterAssignDefault || state.readonly[part.Text] ||
+		!hookLocalVariable(part.Text, pluginRootParameters[w.scope.Host]) || state.kinds[part.Text].indexedArray() {
+		return false
+	}
+
+	// A missing binding in the analysis can be a nonempty inherited value.
+	current, known := state.parameter(part.Text)
+	value, literal := part.Operand.Literal()
+
+	if !known {
+		if !literal || !decimalDigits(value) || !w.decimalBinding(part.Text, *state) {
+			state.bindValue(part.Text, "", false)
+		}
+	} else if current == "" {
+		state.bindValue(part.Text, value, literal)
+
+		if literal && decimalDigits(value) {
+			state.markDecimal(part.Text)
+		}
+	}
+
+	return true
+}
+
 type hookSourceLocal struct {
-	shadowed hookSourceArgument
-	maybe    bool // only some paths declared the local
+	shadowed     hookSourceArgument
+	shadowedFact hookVariableFact
+	maybe        bool // only some paths declared the local
 }
 
 func (w *hookSourceWalk) bindShellDeclaration(cmd *shellsyntax.Command, state *hookSourceState) bool {
 	switch cmd.Declaration {
+	case "declare":
+		return w.bindIndexedDeclaration(cmd, state)
 	case "local":
 		return w.bindLocals(cmd, state)
 	case "readonly":
@@ -18,6 +52,28 @@ func (w *hookSourceWalk) bindShellDeclaration(cmd *shellsyntax.Command, state *h
 	default:
 		return false
 	}
+}
+
+// A top-level Bash declaration with just -a and a literal initializer
+// has the same binding as a standalone indexed array assignment.
+func (w *hookSourceWalk) bindIndexedDeclaration(cmd *shellsyntax.Command, state *hookSourceState) bool {
+	if !state.explicitBash || state.locals != nil || state.lookupUnknown || state.hasFunction("declare") ||
+		len(cmd.DeclarationArgs) != 1 || len(cmd.Assignments) != 1 || len(cmd.Invalidates) != 0 {
+		return false
+	}
+
+	option, known := cmd.DeclarationArgs[0].Literal()
+	a := cmd.Assignments[0]
+
+	if !known || option != "-a" || cmd.DeclarationArgs[0].Span.Start >= a.Span.Start ||
+		a.Value == nil || !a.Value.IndexedArray || !a.Value.LiteralElements ||
+		state.readonly[a.Name] || !hookLocalVariable(a.Name, pluginRootParameters[w.scope.Host]) {
+		return false
+	}
+
+	w.bind(cmd, state)
+
+	return true
 }
 
 // Only bare scalar initializers are modeled. Later writes to a possibly
@@ -82,15 +138,49 @@ func (w *hookSourceWalk) bindLocals(cmd *shellsyntax.Command, state *hookSourceS
 
 func (w *hookSourceWalk) canBindLocals(cmd *shellsyntax.Command, state hookSourceState) bool {
 	if state.locals == nil || state.lookupUnknown || state.hasFunction("local") ||
-		cmd.ComplexLocal || len(state.locals)+len(cmd.Assignments) > maxHookLocals {
+		len(state.locals)+len(cmd.Assignments) > maxHookLocals {
 		return false
 	}
 
 	root := pluginRootParameters[w.scope.Host]
+	if cmd.ComplexLocal {
+		return state.explicitBash && hookLocalArrayInitializers(cmd, state, root)
+	}
+
 	for _, assignment := range cmd.Assignments {
+		if assignment.Name == envIFS && state.explicitBash && !state.readonly[envIFS] &&
+			hookLiteralAssignmentWord(assignment.Value) && !assignment.Value.IndexedArray {
+			continue
+		}
+
 		if !hookLocalVariable(assignment.Name, root) {
 			return false
 		}
+	}
+
+	return true
+}
+
+// Allow only a leading -a and complete indexed initializers. Word
+// operands, appends, extra attributes and repeated names stay unverified.
+func hookLocalArrayInitializers(cmd *shellsyntax.Command, state hookSourceState, root string) bool {
+	if len(cmd.DeclarationArgs) != 1 || len(cmd.Assignments) == 0 || len(cmd.Invalidates) != 0 {
+		return false
+	}
+
+	flag := cmd.DeclarationArgs[0]
+	if option, ok := flag.Literal(); !ok || option != "-a" {
+		return false
+	}
+
+	seen := make(map[string]bool, len(cmd.Assignments))
+	for _, a := range cmd.Assignments {
+		if flag.Span.Start >= a.Span.Start || a.Value == nil || !a.Value.IndexedArray ||
+			seen[a.Name] || state.readonly[a.Name] || !hookLocalVariable(a.Name, root) {
+			return false
+		}
+
+		seen[a.Name] = true
 	}
 
 	return true
@@ -107,13 +197,15 @@ func hookLocalVariable(name, root string) bool {
 }
 
 func (s *hookSourceState) unsetScalars(words []*shellsyntax.Word, root string) bool {
-	if s.lookupUnknown || s.canReturn || len(words) == 0 {
+	// A top-level sourced file can return but shares the caller's globals.
+	// Inside a function, unset may expose an outer binding.
+	if s.lookupUnknown || s.locals != nil || len(words) == 0 {
 		return false
 	}
 
 	for _, word := range words {
 		name, known := word.Literal()
-		if !known || !hookVariableName(name) || !hookLocalVariable(name, root) || s.hasFunction(name) {
+		if !known || !hookVariableName(name) || !hookLocalVariable(name, root) || s.hasFunction(name) || s.readonly[name] {
 			return false
 		}
 	}
@@ -131,10 +223,14 @@ func (s *hookSourceState) declareLocal(name string, initialized bool, value hook
 	switch {
 	case !exists:
 		local.shadowed.value, local.shadowed.known = s.vars[name]
+		// Only data properties survive a nested call. Filesystem and lookup
+		// facts can become stale while a variable is shadowed.
+		if fact := s.kinds[name]; fact.kind == hookDecimalScalar || fact.indexedArray() {
+			local.shadowedFact = fact
+		}
 	case local.maybe:
 		// Some paths may have assigned to the outer variable since the join.
-		local.shadowed = hookSourceArgument{}
-		local.maybe = false
+		local = hookSourceLocal{}
 	case !initialized:
 		return // a bare redeclaration keeps the existing local value
 	}
@@ -153,6 +249,10 @@ func (s *hookSourceState) joinLocals(other hookSourceState) {
 		next, exists := other.locals[name]
 		if local.shadowed != next.shadowed {
 			local.shadowed = hookSourceArgument{}
+		}
+
+		if local.shadowedFact != next.shadowedFact {
+			local.shadowedFact = hookVariableFact{}
 		}
 
 		local.maybe = local.maybe || next.maybe || !exists
@@ -174,6 +274,10 @@ func (s *hookSourceState) restoreLocals(caller map[string]hookSourceLocal) {
 
 	for name, local := range s.locals {
 		s.bindValue(name, local.shadowed.value, !local.maybe && local.shadowed.known)
+
+		if !local.maybe && local.shadowedFact.kind != 0 {
+			s.markVariable(name, local.shadowedFact)
+		}
 	}
 
 	s.locals = caller

@@ -14,6 +14,7 @@ const (
 type hookVariableKind uint8
 
 type hookVariableFact struct {
+	utilities      *shellsyntax.Command
 	fixedArraySize int
 	kind           hookVariableKind
 	notifierAction bool
@@ -26,21 +27,68 @@ const (
 	hookDecimalArray
 	hookFreshTemporary
 	hookBunExecutable
+	hookPython3Executable
+	hookBooleanCommand
+	hookUtilityChoice
+	hookRepositoryDirectory
 )
 
 func (fact hookVariableFact) indexedArray() bool {
 	return fact.kind == hookIndexedArray || fact.kind == hookDecimalArray
 }
 
+// Different initializers can still agree on the element type or length.
+func (fact hookVariableFact) joinArray(other hookVariableFact) hookVariableFact {
+	if fact.kind != other.kind {
+		fact.kind = hookIndexedArray
+	}
+
+	if fact.fixedArraySize != other.fixedArraySize {
+		fact.fixedArraySize = 0
+	}
+
+	fact.nonemptyArray = fact.nonemptyArray && other.nonemptyArray
+	fact.notifierAction = fact.notifierAction && other.notifierAction
+
+	return fact
+}
+
 func (s *hookSourceState) forgetAppendedArray(name string) {
 	fact := s.kinds[name]
-	if fact.indexedArray() {
+	if fact.indexedArray() && s.prepareBindingWrite() {
 		s.kinds[name] = hookVariableFact{kind: hookIndexedArray, nonemptyArray: fact.nonemptyArray}
 	}
 }
 
+func (w *hookSourceWalk) indexedStringComparison(cmd *shellsyntax.Command, state hookSourceState) bool {
+	expr, ok := hookBracketExpression(cmd, state)
+	if !state.explicitBash || !ok || len(expr) != 3 {
+		return false
+	}
+
+	op, _ := expr[1].Literal()
+	if op != "=" && op != "==" && op != "!=" {
+		return false
+	}
+
+	return w.singleIndexedTestOperand(expr[0], state) && w.singleIndexedTestOperand(expr[2], state)
+}
+
+func (w *hookSourceWalk) singleIndexedTestOperand(word *shellsyntax.Word, state hookSourceState) bool {
+	return hookSingleBracketWord(word) || word.Quoted && len(word.Parts) == 1 && word.Parts[0].Quoted &&
+		word.Parts[0].ArrayIndex != nil && w.safeIndexedRead(word, state)
+}
+
 func (w *hookSourceWalk) hookSafeTest(cmd *shellsyntax.Command, state hookSourceState) bool {
 	if !cmd.ReadOnlyTest || slices.ContainsFunc(cmd.Redirects, func(r *shellsyntax.Redirect) bool { return !hookDiscardedOutput(r) }) {
+		return false
+	}
+
+	if len(cmd.IndexedTest) != 0 && (!state.explicitBash || slices.ContainsFunc(cmd.IndexedTest, func(word *shellsyntax.Word) bool {
+		return slices.ContainsFunc(word.Parts, func(part shellsyntax.Part) bool {
+			return (part.ArrayIndex != nil || part.SliceOffset != "") && !w.safeIndexedPart(part, state)
+		})
+	})) {
 		return false
 	}
 
@@ -52,7 +100,12 @@ func (w *hookSourceWalk) hookSafeTest(cmd *shellsyntax.Command, state hookSource
 func (w *hookSourceWalk) safeArithmeticOperands(operands []*shellsyntax.Word, state hookSourceState) bool {
 	for _, operand := range operands {
 		if len(operand.Parts) == 1 && operand.Parts[0].Kind == shellsyntax.PartParameterLength {
-			if !state.kinds[operand.Parts[0].Text].nonemptyArray {
+			// A count of zero is valid in a comparison, but cannot be
+			// relied upon as the divisor of a quotient or remainder.
+			count := operand.Parts[0]
+			fact := state.kinds[count.Text]
+
+			if !fact.indexedArray() || count.InDivisor && !fact.nonemptyArray {
 				return false
 			}
 
@@ -68,7 +121,7 @@ func (w *hookSourceWalk) safeArithmeticOperands(operands []*shellsyntax.Word, st
 		}
 
 		if len(operand.Parts) == 2 && operand.Parts[0].Kind == shellsyntax.PartLiteral && operand.Parts[0].Text == "10#" {
-			if !hookDecimalClockField(operand.Parts[1].Tree, state) {
+			if !w.decimalPrefixedValue(operand.Parts[1], state) {
 				return false
 			}
 
@@ -90,9 +143,42 @@ func (w *hookSourceWalk) safeArithmeticOperands(operands []*shellsyntax.Word, st
 	return true
 }
 
+func (w *hookSourceWalk) decimalPrefixedValue(part shellsyntax.Part, state hookSourceState) bool {
+	if part.Kind == shellsyntax.PartSubstitution {
+		return hookDecimalClockField(part.Tree, state)
+	}
+
+	return part.Kind == shellsyntax.PartParameter && part.PlainParameter &&
+		w.decimalBinding(part.Text, state) && decimalDigits(state.vars[part.Text])
+}
+
 func (w *hookSourceWalk) decimalBinding(name string, state hookSourceState) bool {
 	return !state.lookupUnknown && hookLocalVariable(name, pluginRootParameters[w.scope.Host]) &&
 		(state.kinds[name].kind == hookDecimalScalar || decimalDigits(state.vars[name]))
+}
+
+// An arithmetic expansion contributes numeric data to the test. Its
+// operands still need validation on the path that reaches this command.
+func (w *hookSourceWalk) arithmeticBracket(cmd *shellsyntax.Command, state hookSourceState) bool {
+	if !state.explicitBash || len(cmd.Words) != 5 {
+		return false
+	}
+
+	expr, ok := hookBracketExpression(cmd, state)
+	if !ok {
+		return false
+	}
+
+	operator, _ := expr[1].Literal()
+	switch operator {
+	case "-eq", "-ne", "-lt", "-le", "-gt", "-ge":
+		left, right := arithmeticOperands(expr[0]), arithmeticOperands(expr[2])
+
+		return left != nil && (hookSingleBracketWord(expr[2]) || hookNumericExpansion(expr[2], state)) && w.safeArithmeticOperands(left, state) ||
+			right != nil && (hookSingleBracketWord(expr[0]) || hookNumericExpansion(expr[0], state)) && w.safeArithmeticOperands(right, state)
+	default:
+		return false
+	}
 }
 
 func (w *hookSourceWalk) hasUnverifiedExpansion(cmd *shellsyntax.Command, state hookSourceState) bool {
@@ -104,7 +190,7 @@ func (w *hookSourceWalk) hasUnverifiedExpansion(cmd *shellsyntax.Command, state 
 		!slices.ContainsFunc(cmd.Redirects, func(redirect *shellsyntax.Redirect) bool { return !hookDiscardedOutput(redirect) }) {
 		return slices.ContainsFunc(cmd.Words, func(word *shellsyntax.Word) bool {
 			return word.Writes && !w.safeIndirectWord(word, state) && !w.safeArithmeticText(word, state) &&
-				!(word.Quoted && w.safeArrayLookup(word, state))
+				!(word.Quoted && w.safeIndexedRead(word, state)) && !w.safeRequiredRoot(word, state)
 		})
 	}
 
@@ -126,12 +212,31 @@ func (w *hookSourceWalk) safeAssignmentExpansion(assignment shellsyntax.Assignme
 		return false
 	}
 
-	operands := arithmeticOperands(assignment.Value)
+	if assignment.Value != nil && assignment.Value.ArraySlice != nil {
+		return w.safeArraySlice(assignment.Value.ArraySlice, state)
+	}
+
+	operands := hookAssignmentArithmetic(assignment.Value)
 	if operands != nil {
 		return w.safeArithmeticOperands(operands, state)
 	}
 
-	return w.safeArrayLookup(assignment.Value, state) || w.safeIndirectWord(assignment.Value, state)
+	return w.safeIndexedRead(assignment.Value, state) || w.safeIndirectWord(assignment.Value, state) || w.safeRequiredRoot(assignment.Value, state)
+}
+
+func (w *hookSourceWalk) safeArraySlice(slice *shellsyntax.ForArraySlice, state hookSourceState) bool {
+	return state.explicitBash && !state.lookupUnknown && state.kinds[slice.Name].indexedArray() &&
+		(slice.OffsetVariable == "" || w.decimalBinding(slice.OffsetVariable, state))
+}
+
+func (w *hookSourceWalk) safeRequiredRoot(word *shellsyntax.Word, state hookSourceState) bool {
+	if word == nil || len(word.Parts) == 0 || word.Parts[0].Kind != shellsyntax.PartParameterRequired {
+		return false
+	}
+
+	_, ok := w.knownPluginRootPath(word, state)
+
+	return ok
 }
 
 func (w *hookSourceWalk) safeArithmeticText(word *shellsyntax.Word, state hookSourceState) bool {
@@ -183,17 +288,33 @@ func (w *hookSourceWalk) safeIndirectWord(word *shellsyntax.Word, state hookSour
 }
 
 func (w *hookSourceWalk) plainIndirectReferent(name string, state hookSourceState) bool {
-	referent, known := state.vars[name]
+	if decimalDigits(name) && !state.explicitBash {
+		return false
+	}
+
+	referent, known := state.parameter(name)
 
 	return !state.lookupUnknown && known && hookVariableName(referent) && hookLocalVariable(referent, pluginRootParameters[w.scope.Host])
 }
 
-func (w *hookSourceWalk) safeArrayLookup(word *shellsyntax.Word, state hookSourceState) bool {
-	if word == nil || len(word.Parts) != 1 || word.Parts[0].ArrayIndex == nil {
+func (w *hookSourceWalk) safeIndexedRead(word *shellsyntax.Word, state hookSourceState) bool {
+	if word == nil || len(word.Parts) != 1 {
 		return false
 	}
 
-	part := word.Parts[0]
+	return w.safeIndexedPart(word.Parts[0], state)
+}
+
+func (w *hookSourceWalk) safeIndexedPart(part shellsyntax.Part, state hookSourceState) bool {
+	if part.SliceOffset != "" {
+		return state.explicitBash && w.decimalBinding(part.SliceOffset, state) &&
+			(part.Kind != shellsyntax.PartParameterArraySliceJoin || state.kinds[part.Text].indexedArray())
+	}
+
+	if part.ArrayIndex == nil {
+		return false
+	}
+
 	if part.ArrayIndex.Decimal {
 		return hookLocalVariable(part.Text, pluginRootParameters[w.scope.Host])
 	}
@@ -209,6 +330,14 @@ func (w *hookSourceWalk) safeArrayIndex(index *shellsyntax.ArithmeticIndex, stat
 	}
 
 	return index.Decimal || w.decimalBinding(index.Name, state)
+}
+
+func hookAssignmentArithmetic(word *shellsyntax.Word) []*shellsyntax.Word {
+	if word != nil && len(word.Parts) == 1 && word.Parts[0].DefaultIfUnset {
+		return arithmeticOperands(word.Parts[0].Operand)
+	}
+
+	return arithmeticOperands(word)
 }
 
 func arithmeticOperands(word *shellsyntax.Word) []*shellsyntax.Word {
@@ -274,6 +403,10 @@ func (w *hookSourceWalk) refineNonemptyArray(expr []*shellsyntax.Word, operator 
 
 	fact := state.kinds[name]
 	if limit == "0" && (fact.kind == hookIndexedArray || fact.kind == hookDecimalArray) {
+		if !state.prepareBindingWrite() {
+			return
+		}
+
 		fact.nonemptyArray = true
 		state.kinds[name] = fact
 	}
@@ -287,6 +420,7 @@ func (s *hookSourceState) markAssignmentKind(assignment shellsyntax.Assignment, 
 	fact := hookVariableFact{kind: kind}
 	if assignment.Value != nil && assignment.Value.IndexedArray {
 		fact.fixedArraySize = assignment.Value.FixedArraySize
+		fact.nonemptyArray = fact.fixedArraySize > 1
 		fact.notifierAction = hookNotifierAction(assignment.Value.ArrayWords)
 	}
 
@@ -295,6 +429,10 @@ func (s *hookSourceState) markAssignmentKind(assignment shellsyntax.Assignment, 
 
 func (s *hookSourceState) markVariable(name string, fact hookVariableFact) {
 	if s.readonly[name] || len(s.kinds) >= maxHookVariableFacts {
+		return
+	}
+
+	if s.kinds[name] == fact || !s.prepareBindingWrite() {
 		return
 	}
 
@@ -330,17 +468,40 @@ func decimalDigits(value string) bool {
 	return value != "" && strings.Trim(value, "0123456789") == ""
 }
 
+func hookLiteralKind(value string) hookVariableKind {
+	switch value {
+	case builtinTrue, builtinFalse:
+		return hookBooleanCommand
+	case "/usr/bin/python3", "/usr/local/bin/python3", "python3":
+		return hookPython3Executable
+	}
+
+	if value == "" || decimalDigits(value) {
+		return hookDecimalScalar
+	}
+
+	return 0
+}
+
 func (w *hookSourceWalk) assignmentKind(word *shellsyntax.Word, state hookSourceState) hookVariableKind {
 	if word == nil {
 		return 0
 	}
 
-	if value, literal := word.Literal(); literal && (value == "" || decimalDigits(value)) {
-		return hookDecimalScalar
+	if word.ArraySlice != nil && w.safeArraySlice(word.ArraySlice, state) {
+		return hookIndexedArray
+	}
+
+	if value, literal := word.Literal(); literal {
+		return hookLiteralKind(value)
 	}
 
 	if hookBunAssignment(word, state) {
 		return hookBunExecutable
+	}
+
+	if hookRuntimeLookup(word, state, "python3") {
+		return hookPython3Executable
 	}
 
 	if word.IndexedArray {
@@ -355,6 +516,10 @@ func (w *hookSourceWalk) assignmentKind(word *shellsyntax.Word, state hookSource
 		part := word.Parts[0]
 		if part.Kind == shellsyntax.PartSubstitution && hookFreshTemporaryCommand(part.Tree, state) {
 			return hookFreshTemporary
+		}
+
+		if part.Kind == shellsyntax.PartSubstitution && hookRepositoryRoot(part.Tree, state) {
+			return hookRepositoryDirectory
 		}
 
 		if part.Kind == shellsyntax.PartParameter && part.Text == "?" {
@@ -417,8 +582,12 @@ func (w *hookSourceWalk) hookGrepCount(tree *shellsyntax.File, state hookSourceS
 	}
 
 	stmt := tree.Statements[0]
-	if stmt.Background || stmt.Negated || len(stmt.Commands) != 1 {
+	if stmt.Background || stmt.Negated || len(stmt.Commands) == 0 {
 		return false
+	}
+
+	if len(stmt.Commands) > 1 {
+		return hookPipedGrepCount(tree, state)
 	}
 
 	if len(tree.Statements) == 2 && (stmt.Next != shellsyntax.OrElse || (!hookGrepZeroFallback(tree.Statements[1], state) && !hookKnownStatus(tree.Statements[1], state, "true"))) {
@@ -428,6 +597,28 @@ func (w *hookSourceWalk) hookGrepCount(tree *shellsyntax.File, state hookSourceS
 	cmd := stmt.Commands[0]
 
 	return w.hookGrepCountCommand(cmd, state)
+}
+
+// With standard input as the only source, grep -c prints a single count.
+// A no-match result already prints zero, so a fallback must add no output.
+func hookPipedGrepCount(tree *shellsyntax.File, state hookSourceState) bool {
+	stmt := tree.Statements[0]
+	if len(stmt.Commands) != 2 || len(stmt.Pipes) != 1 || stmt.Next == shellsyntax.Background ||
+		len(tree.Statements) == 2 && (stmt.Next != shellsyntax.OrElse || !hookKnownStatus(tree.Statements[1], state, "true")) {
+		return false
+	}
+
+	input, count := stmt.Commands[0], stmt.Commands[1]
+	if len(input.Redirects) != 0 || !hookPipelineStage(input, state) ||
+		len(count.Words) != 3 || len(count.Assignments) != 0 || len(count.Redirects) != 0 {
+		return false
+	}
+
+	name, _ := count.Words[0].Literal()
+	flag, _ := count.Words[1].Literal()
+	pattern, literal := count.Words[2].Literal()
+
+	return name == "grep" && flag == "-c" && literal && !strings.HasPrefix(pattern, "-")
 }
 
 func (w *hookSourceWalk) hookGrepCountCommand(cmd *shellsyntax.Command, state hookSourceState) bool {

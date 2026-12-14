@@ -4,8 +4,22 @@ import (
 	"context"
 	"testing"
 
+	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/report"
 )
+
+func TestOperationLimitPreservesEarlierFileFailure(t *testing.T) {
+	out := outcome{
+		check:      report.Check{AnalyzerID: "example", Status: report.OutcomeFailed},
+		fileChecks: []report.FileCheck{{Status: report.OutcomeFailed}, {Status: report.OutcomeNotRun}},
+	}
+	out.operationLimit(1, "second.txt")
+
+	if out.check.Status != report.OutcomeFailed || out.fileChecks[0].Status != report.OutcomeFailed ||
+		out.fileChecks[1].Status != report.OutcomePartial {
+		t.Fatalf("later quota stop changed an earlier failure: %+v", out)
+	}
+}
 
 func TestCoverageReducerUsesOutcomesWithoutDiagnostics(t *testing.T) {
 	for _, tc := range []struct {
@@ -73,4 +87,16 @@ func completeAnalysis() report.Analysis {
 	}}
 	r.Coverage.Checks = []report.Check{{AnalyzerID: "test", Status: "completed"}}
 	return r
+}
+
+func TestSkippedHookSourceDoesNotInventParserOrAnalyzerGaps(t *testing.T) {
+	gaps := map[string]bool{}
+	addShellFileGaps(report.FileCoverage{ReadStatus: report.CaptureSkipped, Gaps: []string{report.GapAnalysisUnitLimit}}, document.File{}, gaps)
+	if len(gaps) != 2 || !gaps["hook_source_not_captured"] || !gaps[report.GapAnalysisUnitLimit] {
+		t.Fatalf("unexpected skipped file gaps: %v", gaps)
+	}
+	addShellFileGaps(report.FileCoverage{ReadStatus: report.CaptureCaptured}, document.File{}, gaps)
+	if !gaps["hook_shell_unit_missing"] || !gaps["SH003:coverage_unavailable"] {
+		t.Fatalf("lost missing checks for a captured file: %v", gaps)
+	}
 }

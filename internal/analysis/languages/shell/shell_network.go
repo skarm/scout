@@ -1,6 +1,10 @@
 package shell
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/skarm/scout/internal/syntax/shellsyntax"
+)
 
 //nolint:gochecknoglobals // Read-only rule and command classification tables are shared by scans.
 var curlOptionKinds = map[string]curlOptionKind{
@@ -73,6 +77,31 @@ const (
 	curlUploadFile
 	curlDataLiteral
 )
+
+// CurlWritesStdout reports whether a transfer can feed a shell pipeline.
+// A final quoted variable may supply the URL if the preceding options
+// are complete. Never treat an unknown output filename as stdout.
+func CurlWritesStdout(words []*shellsyntax.Word) bool {
+	args := make([]shellValue, 0, len(words))
+	for i, word := range words {
+		value, known := word.Literal()
+		if !known {
+			if i != len(words)-1 || !word.Quoted || word.Expands || word.Writes {
+				return false
+			}
+
+			prefix := curlArguments(args)
+
+			return prefix.valid && prefix.stdout
+		}
+
+		args = append(args, shellValue{text: value, known: true})
+	}
+
+	request := curlArguments(args)
+
+	return request.valid && request.stdout && request.urls > 0
+}
 
 // This is a finite option model, not execution or a complete curl CLI parser.
 // Unknown options invalidate the model rather than shifting argument positions.

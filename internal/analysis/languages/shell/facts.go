@@ -79,7 +79,8 @@ func walkShellFacts(ctx context.Context, doc document.File, outputs map[string]*
 
 	walk.tracedCommands(doc)
 
+	err := walk.resultError()
 	for _, output := range outputs {
-		output.Finish(errors.Join(walk.err, walk.gap, ctx.Err()), false)
+		output.Finish(err, false)
 	}
 }

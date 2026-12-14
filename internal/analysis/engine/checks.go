@@ -58,14 +58,7 @@ func (e *Engine) runCheck(ctx context.Context, a check.Analyzer, rule report.Rul
 		}
 
 		if !analysisbudget.Consume(ctx, 1) {
-			out.check.Status = report.OutcomePartial
-			out.fileChecks[i].Status = report.OutcomePartial
-			out.diagnostics = append(out.diagnostics, report.Diagnostic{
-				Code:         "operation_limit",
-				Path:         f.Metadata().Path,
-				Message:      rule.ID + ": analysis operation budget exhausted.",
-				AffectsScope: true,
-			})
+			out.operationLimit(i, f.Metadata().Path)
 
 			return out
 		}
@@ -86,11 +79,31 @@ func (e *Engine) runCheck(ctx context.Context, a check.Analyzer, rule report.Rul
 	return out
 }
 
+func (out *outcome) operationLimit(index int, path string) {
+	if out.check.Status != report.OutcomeFailed {
+		out.check.Status = report.OutcomePartial
+	}
+
+	out.fileChecks[index].Status = report.OutcomePartial
+	out.diagnostics = append(out.diagnostics, report.Diagnostic{
+		Code:         "operation_limit",
+		Path:         path,
+		Message:      out.check.AnalyzerID + ": analysis operation budget exhausted.",
+		AffectsScope: true,
+	})
+}
+
 func acceptAnalyzerResult(out *outcome, rule report.Rule, doc document.File, result check.Result, err error, byPath map[string]document.File, budget, index int) {
 	f := doc.Artifact()
 
-	failed := err != nil
-	if err != nil {
+	// Only a standalone quota stop is partial. A joined failure must win.
+	limited := err == check.ErrOperationLimit //nolint:errorlint // Exact sentinel by contract.
+	if limited {
+		out.operationLimit(index, f.Metadata().Path)
+	}
+
+	failed := err != nil && !limited
+	if failed {
 		out.check.Status = report.OutcomeFailed
 		out.diagnostics = append(out.diagnostics, report.Diagnostic{
 			Code:         "analyzer_failed",
@@ -132,7 +145,7 @@ func acceptAnalyzerResult(out *outcome, rule report.Rule, doc document.File, res
 	switch {
 	case failed || !valid:
 		out.fileChecks[index].Status = report.OutcomeFailed
-	case result.Truncated:
+	case limited || result.Truncated:
 		out.fileChecks[index].Status = report.OutcomePartial
 	default:
 		out.fileChecks[index].Status = report.OutcomeCompleted

@@ -13,7 +13,7 @@ import (
 
 func (w *hookSourceWalk) traceRuntimeLaunch(e *File, view source.View, cmd *shellsyntax.Command, state hookSourceState, chain []report.SourceRef) (replaces, traced bool) {
 	if state.lookupUnknown || len(cmd.Words) < 2 || len(cmd.Assignments) != 0 ||
-		slices.ContainsFunc(cmd.Redirects, func(r *shellsyntax.Redirect) bool { return !hookDiscardedOutput(r) }) {
+		slices.ContainsFunc(cmd.Redirects, func(r *shellsyntax.Redirect) bool { return !hookDiscardedOutput(r) && !hookNullInput(r) }) {
 		return false, false
 	}
 
@@ -63,6 +63,10 @@ func (w *hookSourceWalk) traceRuntimeLaunch(e *File, view source.View, cmd *shel
 	}
 
 	steps := append(slices.Clone(chain), *at)
+	if launch.maySplit {
+		w.gap(*at, "hook_source_command_unverified", "The unquoted interpreter name may split before the shell launches the script.")
+	}
+
 	w.recordRuntimeScript(target, rel, launch.language, w.nodeHookFirstArgument(launch.operands, state), launch.isolatedPythonArgs, steps)
 
 	return launch.replaces, true
@@ -132,6 +136,7 @@ type hookRuntimeLaunch struct {
 	language           string
 	isolatedPythonArgs int // -1 unless Python's isolation, startup and argv can be verified
 	replaces           bool
+	maySplit           bool
 }
 
 func (w *hookSourceWalk) runtimeLaunchWords(cmd *shellsyntax.Command, state hookSourceState) hookRuntimeLaunch {
@@ -140,7 +145,16 @@ func (w *hookSourceWalk) runtimeLaunchWords(cmd *shellsyntax.Command, state hook
 		return hookRuntimeLaunch{}
 	}
 
-	launch := hookRuntimeLaunch{language: hookRuntime(name), replaces: replaces, isolatedPythonArgs: -1}
+	name, maySplit := possiblePythonName(name, words[0], state)
+
+	launch := hookRuntimeLaunch{language: hookRuntime(name), replaces: replaces, isolatedPythonArgs: -1, maySplit: maySplit}
+	if name == "py" {
+		launch.language = language.Python
+		launch.operands = hookSkipLiteral(words[1:], "-3")
+
+		return launch
+	}
+
 	switch launch.language {
 	case language.Python:
 		launch.operands, launch.isolatedPythonArgs = pythonFileLaunchOperands(cmd, words[1:], name)
@@ -168,6 +182,26 @@ func (w *hookSourceWalk) runtimeLaunchWords(cmd *shellsyntax.Command, state hook
 	}
 
 	return hookRuntimeLaunch{}
+}
+
+// Follow the single-field path without assuming the caller's separators.
+func possiblePythonName(name string, word *shellsyntax.Word, state hookSourceState) (string, bool) {
+	if name != "" || len(word.Parts) != 1 || word.Parts[0].Quoted || !word.Parts[0].PlainParameter {
+		return name, false
+	}
+
+	value := state.vars[word.Parts[0].Text]
+	if value == "py -3" && !state.hasFunction("py") {
+		if ifs, known := state.vars[envIFS]; !known || strings.Contains(ifs, " ") && !strings.ContainsAny(ifs, "py-3") {
+			return "python3", true
+		}
+	}
+
+	if hookRuntime(value) != language.Python || state.hasFunction(value) || strings.ContainsAny(value, state.vars[envIFS]) {
+		return name, false
+	}
+
+	return value, true
 }
 
 func pythonFileLaunchOperands(cmd *shellsyntax.Command, words []*shellsyntax.Word, name string) ([]*shellsyntax.Word, int) {
@@ -224,6 +258,13 @@ func (w *hookSourceWalk) runtimeCommand(words []*shellsyntax.Word, state hookSou
 		name = "bun"
 	}
 
+	if name == "" && len(words[0].Parts) == 1 {
+		key := words[0].Parts[0].Text
+		if state.kinds[key].kind == hookPython3Executable && quotedGlobVariable(words[0], key) {
+			name = "python3"
+		}
+	}
+
 	if !external && state.hasFunction(name) {
 		return nil, "", false
 	}
@@ -262,17 +303,26 @@ func hookBunAssignment(word *shellsyntax.Word, state hookSourceState) bool {
 			suffix.Kind == shellsyntax.PartLiteral && suffix.Quoted && suffix.Text == "/.bun/bin/bun"
 	}
 
-	if len(word.Parts) != 1 || word.Parts[0].Kind != shellsyntax.PartSubstitution || state.hasFunction("bun") {
+	return hookRuntimeLookup(word, state, "bun")
+}
+
+func hookRuntimeLookup(word *shellsyntax.Word, state hookSourceState, runtime string) bool {
+	if state.lookupUnknown || word.Writes || word.Expands || len(word.Parts) != 1 ||
+		word.Parts[0].Kind != shellsyntax.PartSubstitution || state.hasFunction(runtime) {
 		return false
 	}
 
 	tree := word.Parts[0].Tree
-	if tree == nil || tree.OmittedExecution || len(tree.Statements) != 1 {
+	if tree == nil || tree.OmittedExecution || len(tree.Statements) == 0 || len(tree.Statements) > 2 {
 		return false
 	}
 
 	stmt := tree.Statements[0]
-	if stmt.Negated || stmt.Background || stmt.Next == shellsyntax.Background || hookAndOrLink(stmt.Next) || len(stmt.Commands) != 1 {
+	if stmt.Negated || stmt.Background || stmt.Next == shellsyntax.Background || len(stmt.Commands) != 1 {
+		return false
+	}
+
+	if len(tree.Statements) == 2 && (stmt.Next != shellsyntax.OrElse || !hookKnownStatus(tree.Statements[1], state, builtinTrue)) {
 		return false
 	}
 
@@ -286,7 +336,7 @@ func hookBunAssignment(word *shellsyntax.Word, state hookSourceState) bool {
 	flag, _ := cmd.Words[1].Literal()
 	name, _ := cmd.Words[2].Literal()
 
-	return flag == "-v" && name == "bun"
+	return flag == "-v" && name == runtime
 }
 
 func hookRuntime(name string) string {
@@ -336,6 +386,7 @@ func (w *hookSourceWalk) traceRuntimeInline(e *File, view source.View, cmd *shel
 		return false, false
 	}
 
+	name, maySplit := possiblePythonName(name, words[0], state)
 	lang := hookRuntime(name)
 
 	if slices.ContainsFunc(cmd.Redirects, func(r *shellsyntax.Redirect) bool {
@@ -367,6 +418,10 @@ func (w *hookSourceWalk) traceRuntimeInline(e *File, view source.View, cmd *shel
 
 	switch {
 	case lang == language.Python && option == "-c":
+		if maySplit {
+			w.commandGap(e, view, cmd.Span, "hook_source_command_unverified", "The unquoted interpreter name may split before the shell launches the script.")
+		}
+
 		argc := -1
 		if isolated && hookProvenPythonLaunch(cmd, words[5:], name) {
 			argc = len(words) - 5
@@ -468,32 +523,43 @@ func (w *hookSourceWalk) projectRuntimeBody(e *File, view source.View, command, 
 	return isolatedArgs >= 0 && knownIsolatedPythonProgram(doc.Units(), scope, isolatedArgs)
 }
 
-func (w *hookSourceWalk) noteUnverifiedRuntimeLaunch(e *File, view source.View, cmd *shellsyntax.Command, state hookSourceState, chain []report.SourceRef) {
+// A Python child that reads a quoted here-document cannot rebind the
+// caller's variables. Its import scope is a separate coverage question.
+func (w *hookSourceWalk) traceRuntimeInput(e *File, view source.View, cmd *shellsyntax.Command, state hookSourceState, chain []report.SourceRef) bool {
 	if state.lookupUnknown || len(cmd.Words) == 0 {
-		return
+		return false
 	}
 
-	words, name, _ := w.runtimeCommand(cmd.Words, state)
+	words, name, replaces := w.runtimeCommand(cmd.Words, state)
 	if hookBun(name) {
 		w.commandGap(e, view, cmd.Span, "hook_source_bun_scope_unverified", "The Bun program or its module scope could not be verified.")
-		return
+		return false
 	}
 
 	if len(words) == 0 || hookRuntime(name) != language.Python {
-		return
+		return false
 	}
 
-	if w.tracePythonStdin(e, view, cmd, words, name, chain) {
-		return
+	recognized, verified := w.tracePythonStdin(e, view, cmd, words, name, chain)
+	if !verified {
+		w.commandGap(e, view, cmd.Span, "hook_source_python_scope_unverified", "The Python program or its import scope could not be verified.")
 	}
 
-	w.commandGap(e, view, cmd.Span, "hook_source_python_scope_unverified", "The Python program or its import scope could not be verified.")
+	if !recognized || replaces || hookCommandWritesDuringExpansion(cmd) {
+		return false
+	}
+
+	root := pluginRootParameters[w.scope.Host]
+
+	return !slices.ContainsFunc(cmd.Assignments, func(a shellsyntax.Assignment) bool {
+		return !hookOrdinaryVariable(a.Name, root)
+	})
 }
 
-func (w *hookSourceWalk) tracePythonStdin(e *File, view source.View, cmd *shellsyntax.Command, words []*shellsyntax.Word, name string, chain []report.SourceRef) bool {
+func (w *hookSourceWalk) tracePythonStdin(e *File, view source.View, cmd *shellsyntax.Command, words []*shellsyntax.Word, name string, chain []report.SourceRef) (recognized, verified bool) {
 	body := hookQuotedRuntimeStdin(cmd.Redirects)
 	if body == nil {
-		return false
+		return false, false
 	}
 
 	argc := -1
@@ -508,7 +574,7 @@ func (w *hookSourceWalk) tracePythonStdin(e *File, view source.View, cmd *shells
 	if len(operands) != 0 {
 		arg, _ := operands[0].Literal()
 		if arg != "-" {
-			return false
+			return false, false
 		}
 
 		if isolated && hookProvenPythonLaunch(cmd, operands[1:], name) {
@@ -516,7 +582,7 @@ func (w *hookSourceWalk) tracePythonStdin(e *File, view source.View, cmd *shells
 		}
 	}
 
-	return w.projectRuntimeBody(e, view, cmd.Span, body.Span, language.Python, chain, argc)
+	return true, w.projectRuntimeBody(e, view, cmd.Span, body.Span, language.Python, chain, argc)
 }
 
 func hookQuotedRuntimeStdin(redirects []*shellsyntax.Redirect) *shellsyntax.Word {

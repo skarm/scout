@@ -394,6 +394,18 @@ func (p *plugin) linkTracedHook(e *entry, h *jsonconfig.Node, event, matcher, id
 			return true
 		}
 
+		if target := p.hookDataFile(tree); target != nil {
+			// Only the command is executable. Link its input as data and
+			// retain the unresolved dependency on the external utility.
+			p.linkInlineHook(e, unit, id, activation, s)
+			data := p.component("hook_data", target, activation, basisStaticReference, whole(target), "data")
+			p.b.edge(id, data, relationIncludes, basisStaticReference, activation, s)
+			p.reference(id, referenceKindComponentPath, report.ReferenceResolved, reasonCapturedFile, data, s)
+			p.reference(id, referenceKindRuntime, report.ReferenceUnresolved, report.ReferenceReasonRuntimeNotMaterialized, "", s)
+
+			return true
+		}
+
 		if file {
 			for _, traced := range paths {
 				if target := p.ns.entries[traced.Target]; len(traced.Steps) == 1 && target != nil {
@@ -407,6 +419,28 @@ func (p *plugin) linkTracedHook(e *entry, h *jsonconfig.Node, event, matcher, id
 	}
 
 	return false
+}
+
+func (p *plugin) hookDataFile(tree parse.ShellTree) *entry {
+	operand, known := hooktrace.ShellDataOperand(tree, p.host)
+	if !known {
+		return nil
+	}
+
+	rel, _, reason := p.handlerPath(operand, false, true)
+	// Cleaning a path can skip a missing directory or a non-directory.
+	// Only attribute bytes to the literal package path we captured.
+	raw, rooted := hooktrace.RootedSuffix(operand, p.host, false, true)
+	if reason != "" || !rooted || raw != rel {
+		return nil
+	}
+
+	target := p.entry(rel)
+	if target == nil || target.Doc == nil {
+		return nil
+	}
+
+	return target
 }
 
 func (p *plugin) linkInlineHook(e *entry, unit document.Unit, id, activation string, s *report.SourceRef) {

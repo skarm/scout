@@ -12,7 +12,7 @@ import (
 // Keep a constant fallback separate from the unvalidated input arm when an
 // immediately following arithmetic assignment reads the selector.
 func (w *hookSourceWalk) numericCaseContinuation(e *File, view source.View, stmts []*shellsyntax.Statement, state hookSourceState, chain []report.SourceRef, entrypoint bool) (hookSourceState, bool) {
-	if w.splitNumericCase || !state.explicitBash || state.lookupUnknown || len(stmts) < 2 {
+	if w.numericCaseDepth >= 2 || !state.explicitBash || state.lookupUnknown || len(stmts) < 2 {
 		return state, false
 	}
 
@@ -22,17 +22,23 @@ func (w *hookSourceWalk) numericCaseContinuation(e *File, view source.View, stmt
 
 	cmd, arith := stmts[0].Commands[0], stmts[1].Commands[0]
 	if !hookPlainCompound(cmd) || cmd.Case == nil || len(cmd.Case.Patterns) != 1 || len(cmd.Alternatives) != 2 ||
-		len(cmd.Alternatives[1].Statements) != 0 || len(arith.Assignments) != 1 || len(arith.Words) != 0 {
+		len(cmd.Alternatives[1].Statements) != 0 {
 		return state, false
 	}
 
-	name := arith.Assignments[0].Name
-	if !quotedGlobVariable(cmd.Case.Word, name) || !hookLocalVariable(name, pluginRootParameters[w.scope.Host]) ||
+	// A case selector undergoes neither field splitting nor glob expansion.
+	word := cmd.Case.Word
+	if word == nil || len(word.Parts) != 1 || word.Writes || !word.Parts[0].PlainParameter {
+		return state, false
+	}
+
+	name := word.Parts[0].Text
+	if !hookVariableName(name) || !hookLocalVariable(name, pluginRootParameters[w.scope.Host]) ||
 		w.decimalBinding(name, state) || state.readonly[name] {
 		return state, false
 	}
 
-	operands := arithmeticOperands(arith.Assignments[0].Value)
+	operands := caseFollowingArithmetic(arith, state)
 	if !slices.ContainsFunc(operands, func(operand *shellsyntax.Word) bool {
 		return len(operand.Parts) == 1 && operand.Parts[0].Kind == shellsyntax.PartArithmeticVariable && operand.Parts[0].Text == name
 	}) || !hookStaticCasePatterns(cmd.Case) || !numericCaseFallback(cmd, name) {
@@ -50,8 +56,8 @@ func (w *hookSourceWalk) numericCaseContinuation(e *File, view source.View, stmt
 		return state, false
 	}
 
-	w.splitNumericCase = true
-	defer func() { w.splitNumericCase = false }()
+	w.numericCaseDepth++
+	defer func() { w.numericCaseDepth-- }()
 
 	arms := cmd.Alternatives
 	fallback := w.commands(e, view, arms[0], state.clone(), chain, entrypoint)
@@ -60,6 +66,23 @@ func (w *hookSourceWalk) numericCaseContinuation(e *File, view source.View, stmt
 	unmatched := w.commands(e, view, rest, state, chain, entrypoint)
 
 	return matched.join(unmatched), true
+}
+
+func caseFollowingArithmetic(cmd *shellsyntax.Command, state hookSourceState) []*shellsyntax.Word {
+	if len(cmd.Assignments) == 1 && len(cmd.Words) == 0 {
+		return hookAssignmentArithmetic(cmd.Assignments[0].Value)
+	}
+
+	if cmd.ExclusiveBranches && cmd.Prelude != nil && len(cmd.Prelude.Statements) == 1 {
+		test := cmd.Prelude.Statements[0]
+		if len(test.Commands) == 1 {
+			if expr, ok := hookBracketExpression(test.Commands[0], state); ok && len(expr) == 3 {
+				return arithmeticOperands(expr[0])
+			}
+		}
+	}
+
+	return nil
 }
 
 func hookNumericCaseStatement(stmt *shellsyntax.Statement) bool {

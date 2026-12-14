@@ -301,3 +301,89 @@ func TestShellHookJoinReservesWorkBeforeChangingBindings(t *testing.T) {
 		}
 	}
 }
+
+func TestPreloadedFunctionBranchIsolation(t *testing.T) {
+	work := &analysisbudget.Sequence{Context: t.Context(), Limit: 100}
+	state := hookSourceState{work: work, functions: map[string][]hookSourceFunction{"original": nil}}
+	child := state.clone()
+	if !child.prepareFunctionWrite() {
+		t.Fatal("function map copy failed")
+	}
+	child.functions["added"] = nil
+	if state.hasFunction("added") {
+		t.Error("adding a function to a branch mutated its parent")
+	}
+	other := hookSourceState{work: work, functions: map[string][]hookSourceFunction{"other": nil}}
+	if joined := state.join(other); !joined.hasFunction("other") {
+		t.Error("join discarded an unversioned function binding")
+	}
+}
+
+func TestFunctionBranchIsolation(t *testing.T) {
+	work := &analysisbudget.Sequence{Context: t.Context(), Limit: 5000}
+	walk := hookSourceWalk{trace: &Tracer{work: work}}
+	run := func(script string, state hookSourceState) hookSourceState {
+		t.Helper()
+		tree, err := shellsyntax.ParseDeclarations(t.Context(), script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := source.NewView(script, []source.Span{{End: len(script)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return walk.commands(&File{}, view, tree, state, nil, false)
+	}
+
+	var declarations strings.Builder
+	for i := range 64 {
+		fmt.Fprintf(&declarations, "task%d() { :; }\n", i)
+	}
+	parent := run(declarations.String(), hookSourceState{})
+	before := work.Used()
+	left, right := parent.clone(), parent.clone()
+	if left.join(right).traceBlocked || work.Used()-before >= 64 {
+		t.Fatal("unchanged branches traversed all definitions")
+	}
+	left = run("task1() { true; }\nother() { :; }", left)
+	joined := left.clone().join(right)
+	if len(joined.functions["task1"]) != 2 || !joined.hasFunction("other") || len(joined.functions["other"]) != 0 {
+		t.Fatal("branch choices were lost")
+	}
+	if len(left.functions["other"]) != 1 || right.hasFunction("other") || parent.hasFunction("other") {
+		t.Fatal("function definition escaped its branch")
+	}
+	work.Limit = work.Used() + 8
+	failed := run("extra() { :; }", parent.clone())
+	if !work.Stopped() || !failed.traceBlocked || parent.hasFunction("extra") {
+		t.Fatal("copy on write exceeded budget or changed parent")
+	}
+}
+
+func TestBindingBranchIsolation(t *testing.T) {
+	work := &analysisbudget.Sequence{Context: t.Context(), Limit: 2000}
+	parent := hookSourceState{work: work}
+	for i := range 64 {
+		name := fmt.Sprintf("key%d", i)
+		parent.bindValue(name, "1", true)
+		parent.markDecimal(name)
+	}
+	before := work.Used()
+	left, right := parent.clone(), parent.clone()
+	if left.join(right).traceBlocked || work.Used()-before >= 64 {
+		t.Fatal("unchanged branches traversed all bindings")
+	}
+	left.bindValue("key0", "value", true)
+	joined := left.clone().join(right)
+	if _, known := joined.vars["key0"]; known || joined.kinds["key0"].kind != 0 || joined.vars["key1"] != "1" {
+		t.Fatal("divergent binding survived the join or stable binding lost")
+	}
+	if left.vars["key0"] != "value" || right.vars["key0"] != "1" || parent.kinds["key0"].kind != hookDecimalScalar {
+		t.Fatal("write leaked into sibling state")
+	}
+	work.Limit = work.Used() + 8
+	right.bindValue("key1", "", false)
+	if !work.Stopped() || !right.traceBlocked || parent.vars["key1"] != "1" {
+		t.Fatal("failed copy changed parent or left branch active")
+	}
+}

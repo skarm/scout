@@ -223,3 +223,21 @@ func has(f document.File, code string) bool {
 	}
 	return false
 }
+
+func TestIndentedContext(t *testing.T) {
+	for _, tc := range []struct{ file, body, kind, lang string }{
+		{"handler.js", "if (ready) {\n\n    run();\n}", "source-file", "javascript"},
+		{"module.py", "def main():\n\n    run()\n", "source-file", "python"},
+		{"SKILL.md", "Example\n\n    run()\n", "indented-code", "unknown"},
+		{"sample.js", "/*\n```python\nrun()\n```\n*/", "fenced-code", "python"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			doc := document.Prepare(t.Context(), artifact.NewFile(tc.file, []byte(tc.body), false))
+			at := strings.Index(tc.body, "run()")
+			kind, lang := doc.Context(source.Span{Start: at, End: at + 5})
+			if kind != tc.kind || lang != tc.lang {
+				t.Fatalf("got %s/%s, want %s/%s", kind, lang, tc.kind, tc.lang)
+			}
+		})
+	}
+}

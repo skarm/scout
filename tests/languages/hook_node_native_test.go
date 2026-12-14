@@ -233,3 +233,42 @@ func TestHookCommonJSInvocationOrderPreservesFindingOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestHookNodeShellOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"enabled", "spawnSync('tool', ['list'], {shell:true})", true},
+		{"platform", "const useShell=process.platform==='win32'; spawnSync(tool, args, {shell:useShell, timeout:500})", true},
+		{"reverse comparison", "spawnSync('tool', {shell: 'linux' === process.platform})", true},
+		{"disabled", "spawnSync('tool', ['list'], {shell:false})", false},
+		{"overwritten", "spawnSync('tool', [], {shell:true,shell:false})", false},
+		{"nested", "spawnSync('tool', [], {config:{shell:true}})", false},
+		{"not options", "spawnSync('tool', [{shell:true}])", false},
+		{"shell file", "spawnSync('bash', ['task.sh'])", false},
+		{"shadowed", "const process={platform:'linux'}; spawnSync('tool', {shell:process.platform==='win32'})", false},
+		{"unknown key", "spawnSync('tool', [], {shell:true, ...overrides})", false},
+		{"not a platform", "spawnSync('tool', [], {shell:process.platform==='no-such-os'})", false},
+		{"aliased", "const opts={shell:true}; spawnSync('tool', opts)", true},
+		{"false flag", "let useShell=process.platform==='win32'; useShell=false; spawnSync('tool', {shell:useShell})", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			scenario.WriteFile(t, root, ".claude-plugin/plugin.json", `{"name":"example"}`)
+			scenario.WriteFile(t, root, "hooks/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node \"${CLAUDE_PLUGIN_ROOT}/handler.js\""}]}]}}`)
+			scenario.WriteFile(t, root, "handler.js", "const {spawnSync}=require('node:child_process');\n"+tc.body+";\n")
+			result, err := scenario.Scanner(t, scantest.FullConfig()).Scan(t.Context(), root)
+			if err != nil && !errors.Is(err, scantest.ErrIncomplete) {
+				t.Fatal(err)
+			}
+			got := slices.ContainsFunc(result.Findings, func(f report.Finding) bool {
+				return f.RuleID == "JS001" && f.Location.StartLine == 2 && f.Location.Path == "handler.js" &&
+					slices.Contains(f.ContextSignals, check.ShellCommandText) && len(f.HookSources) == 1 && f.HookSources[0].Event == "Stop"
+			})
+			if got != tc.want {
+				t.Errorf("linked command text = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

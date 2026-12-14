@@ -3,10 +3,15 @@ package check
 
 import (
 	"context"
+	"errors"
 
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/report"
 )
+
+// ErrOperationLimit signals a partial result when the only reason for
+// stopping was the operation quota. Matches still require validation.
+var ErrOperationLimit = errors.New("analysis operation budget exceeded")
 
 const (
 	// ShellEval marks an observed eval command in a shell finding.

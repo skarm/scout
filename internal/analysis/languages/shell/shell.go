@@ -88,12 +88,13 @@ type shellValue struct {
 	credential, download *shellOrigin
 }
 type shellState struct {
-	vars      map[string]shellValue
-	functions map[string]*shellsyntax.File
-	files     map[string]*shellOrigin
-	cwd       string
-	ambient   bool
-	mayWrite  bool
+	vars            map[string]shellValue
+	functions       map[string]*shellsyntax.File
+	files           map[string]*shellOrigin
+	cwd             string
+	functionsShared bool
+	ambient         bool
+	mayWrite        bool
 }
 
 type shellWalk struct {
@@ -178,7 +179,8 @@ func (a shellCheck) Rule() report.Rule {
 		r.Title, r.Category, r.Severity = "Sensitive data reaches a supported curl request argument", report.CategoryCredentialEgress, report.High
 	case ruleSH003:
 		r.Title, r.Category = "Shell evaluates text or sources a file", report.CategoryDynamicExecution
-		r.Version = "7"
+		r.Version = "8"
+		r.Limitation += " A literal hook trap action is deferred shell text. Its registration does not establish that the event occurred."
 	case ruleSH004:
 		r.Title, r.Category = "Shell command reads a sensitive credential path", report.CategoryCredentialAccess
 	}
@@ -224,7 +226,15 @@ func (a shellCheck) Find(ctx context.Context, f document.File, limit int) (resul
 	walk.units(f.Units())
 	walk.tracedCommands(f)
 
-	return walk.result, errors.Join(walk.err, walk.gap, ctx.Err())
+	return walk.result, walk.resultError()
+}
+
+func (a *shellWalk) resultError() error {
+	if err := a.ctx.Err(); err != nil || a.gap != nil {
+		return errors.Join(a.err, a.gap, err)
+	}
+
+	return a.err
 }
 
 func (a shellCheck) WithLanguageFacts(facts check.LanguageFacts) analyzer {
@@ -233,24 +243,26 @@ func (a shellCheck) WithLanguageFacts(facts check.LanguageFacts) analyzer {
 }
 
 func (a *shellWalk) cloneState(s *shellState) *shellState {
-	// The file table is shared. The new scope and every copied binding are local work.
-	if !a.charge(1 + len(s.vars) + len(s.functions)) {
+	// Most scopes only read function definitions. Charge for copying them
+	// only when a scope actually changes its inherited table.
+	if !a.charge(1 + len(s.vars)) {
 		return nil
 	}
 
-	n := &shellState{
-		vars:      make(map[string]shellValue, len(s.vars)),
-		functions: map[string]*shellsyntax.File{},
-		ambient:   s.ambient,
-		files:     s.files,
-		mayWrite:  true,
-		cwd:       s.cwd,
+	vars := make(map[string]shellValue, len(s.vars))
+	maps.Copy(vars, s.vars)
+
+	s.functionsShared = true
+
+	return &shellState{
+		vars:            vars,
+		functions:       s.functions,
+		functionsShared: true,
+		ambient:         s.ambient,
+		files:           s.files,
+		mayWrite:        true,
+		cwd:             s.cwd,
 	}
-	maps.Copy(n.vars, s.vars)
-
-	maps.Copy(n.functions, s.functions)
-
-	return n
 }
 func (s *shellState) barrier() { clear(s.vars); s.ambient = false }
 
@@ -326,7 +338,7 @@ func (a *shellWalk) charge(units int) bool {
 
 	a.operations += units
 	if units < 0 || a.operations > MaxShellOperations || !analysisbudget.Consume(a.ctx, uint64(units)) {
-		a.err = errors.New("shell analysis operation budget exceeded")
+		a.err = check.ErrOperationLimit
 		return false
 	}
 
@@ -630,6 +642,15 @@ func (a *shellWalk) command(c *shellsyntax.Command, s *shellState, input shellVa
 	}
 
 	if c.FunctionName != "" {
+		if s.functionsShared {
+			if !a.charge(len(s.functions)) {
+				return shellValue{}
+			}
+
+			s.functions = maps.Clone(s.functions)
+			s.functionsShared = false
+		}
+
 		s.functions[c.FunctionName] = c.FunctionBody
 		a.function(c.FunctionBody, a.cloneState(s), shellValue{})
 

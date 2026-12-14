@@ -3,8 +3,7 @@ package shellsyntax
 import "mvdan.cc/sh/v3/syntax"
 
 func plainIndexedParameter(n *syntax.ParamExp) bool {
-	return n.Param != nil && shellIdentifier(n.Param.Value) && !n.Excl && !n.Length &&
-		n.Exp == nil && n.Repl == nil && n.Slice == nil && n.NestedParam == nil
+	return simpleNamedParameter(n) && n.Exp == nil
 }
 
 func arithmeticUpdate(expr syntax.ArithmExpr) string {
@@ -54,6 +53,22 @@ func (p *declarationProjection) simpleArithmeticIndex(expr syntax.ArithmExpr, de
 	}
 
 	return nil
+}
+
+// Only a single variable, optionally shifted by a literal decimal, is
+// admitted here. The consumer must still verify the variable's binding.
+func (p *declarationProjection) scalarSliceOffset(expr syntax.ArithmExpr, depth int) *ArithmeticIndex {
+	if word, ok := expr.(*syntax.Word); ok && len(word.Parts) == 1 {
+		if expansion, ok := word.Parts[0].(*syntax.ArithmExp); ok && !expansion.Unsigned {
+			expr = expansion.X
+		}
+	}
+
+	if binary, ok := expr.(*syntax.BinaryArithm); ok && (binary.Op == syntax.Add || binary.Op == syntax.Sub) && p.literalSliceIndex(binary.Y) {
+		expr = binary.X
+	}
+
+	return p.simpleArithmeticIndex(expr, depth+1)
 }
 
 func (p *declarationProjection) decimalGuard(expr syntax.TestExpr, depth int) *DecimalGuard {
@@ -107,7 +122,22 @@ func (p *declarationProjection) arithmeticPredicate(c *Command, expr syntax.Arit
 	case *syntax.BinaryArithm:
 		switch n.Op {
 		case syntax.Add, syntax.Sub, syntax.Mul, syntax.Quo, syntax.Rem, syntax.Lss, syntax.Leq, syntax.Gtr, syntax.Geq, syntax.Eql, syntax.Neq, syntax.AndArit, syntax.OrArit:
-			return p.arithmeticPredicate(c, n.X, depth+1) && p.arithmeticPredicate(c, n.Y, depth+1)
+			if !p.arithmeticPredicate(c, n.X, depth+1) {
+				return false
+			}
+
+			start := len(c.NumericTest)
+			if !p.arithmeticPredicate(c, n.Y, depth+1) {
+				return false
+			}
+
+			if n.Op == syntax.Quo || n.Op == syntax.Rem {
+				for _, operand := range c.NumericTest[start:] {
+					operand.Parts[0].InDivisor = true
+				}
+			}
+
+			return true
 		case syntax.TernQuest:
 			arms, ok := n.Y.(*syntax.BinaryArithm)
 
@@ -128,6 +158,20 @@ func (p *declarationProjection) arithmeticPredicate(c *Command, expr syntax.Arit
 	return false
 }
 
+// Counts of array elements still require a separate check of the array state.
+func (p *declarationProjection) numericScalarParameter(value *Word) bool {
+	if value.Writes || len(value.Parts) != 1 {
+		return false
+	}
+
+	part := value.Parts[0]
+	if part.Kind == PartParameterLength {
+		return p.text[value.Span.Start:value.Span.End] == "${#"+part.Text+"}"
+	}
+
+	return part.Kind == PartParameter && part.PlainParameter && (part.Text == "#" || part.Text == "?")
+}
+
 func (p *declarationProjection) arithmeticOperand(c *Command, n *syntax.Word, depth int) bool {
 	if name := p.decimalArithmeticDefault(n); name != "" {
 		c.NumericTest = append(c.NumericTest, &Word{
@@ -142,14 +186,17 @@ func (p *declarationProjection) arithmeticOperand(c *Command, n *syntax.Word, de
 		return true
 	}
 
+	if p.numericScalarParameter(value) {
+		return true
+	}
+
 	if len(value.Parts) == 1 && !value.Writes && value.Parts[0].Kind == PartParameterLength &&
 		p.text[value.Span.Start:value.Span.End] == "${#"+value.Parts[0].Text+"[@]}" {
 		c.NumericTest = append(c.NumericTest, value)
 		return true
 	}
 
-	if !value.Writes && len(value.Parts) == 2 && value.Parts[0].Kind == PartLiteral && value.Parts[0].Text == "10#" &&
-		value.Parts[1].Kind == PartSubstitution && value.Parts[1].Tree != nil {
+	if decimalPrefixedOperand(value) {
 		c.NumericTest = append(c.NumericTest, value)
 		return true
 	}
@@ -177,6 +224,17 @@ func (p *declarationProjection) arithmeticOperand(c *Command, n *syntax.Word, de
 	return true
 }
 
+func decimalPrefixedOperand(value *Word) bool {
+	if value.Writes || len(value.Parts) != 2 || value.Parts[0].Kind != PartLiteral || value.Parts[0].Text != "10#" {
+		return false
+	}
+
+	part := value.Parts[1]
+
+	return part.Kind == PartSubstitution && part.Tree != nil ||
+		part.Kind == PartParameter && part.PlainParameter && shellIdentifier(part.Text)
+}
+
 func (p *declarationProjection) decimalArithmeticDefault(word *syntax.Word) string {
 	if len(word.Parts) != 1 {
 		return ""
@@ -194,4 +252,26 @@ func (p *declarationProjection) decimalArithmeticDefault(word *syntax.Word) stri
 	}
 
 	return param.Param.Value
+}
+
+// Project a default operand separately. Its arithmetic needs an independent
+// proof and says nothing about the other (already populated) alternative.
+func (p *declarationProjection) arithmeticDefault(n *syntax.ParamExp, part *Part, depth int) bool {
+	if n.Exp == nil || n.Exp.Op != syntax.DefaultUnsetOrNull || n.Exp.Word == nil || len(n.Exp.Word.Parts) != 1 ||
+		n.Index != nil || n.Excl || n.Length || !shellIdentifier(part.Text) {
+		return false
+	}
+
+	if _, ok := n.Exp.Word.Parts[0].(*syntax.ArithmExp); !ok {
+		return false
+	}
+
+	word := p.word(n.Exp.Word, depth+1)
+	if len(word.Parts) != 1 || word.Parts[0].ArithmeticOperands == nil {
+		return false
+	}
+
+	part.Kind, part.DefaultIfUnset, part.Operand = PartParameterValue, true, word
+
+	return true
 }

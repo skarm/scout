@@ -2,7 +2,9 @@ package hooktrace
 
 import (
 	"strconv"
+	"strings"
 
+	"github.com/skarm/scout/internal/analysis/languages/shell"
 	"github.com/skarm/scout/internal/syntax/shellsyntax"
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/report"
@@ -81,6 +83,10 @@ func (w *hookSourceWalk) traceForkedStatement(e *File, view source.View, stmt *s
 			break
 		}
 
+		if i > 0 && hookPipedShellInput(stmt.Commands[i-1], cmd, *state) {
+			w.recordHookCommandText(e, view, cmd.Span, false)
+		}
+
 		if !state.lookupUnknown && hookPipelineStage(cmd, *state) {
 			w.traceSubstitutions(e, view, cmd, *state, chain)
 			continue
@@ -130,10 +136,24 @@ func (w *hookSourceWalk) traceRedirectedGroup(e *File, view source.View, cmd *sh
 		return false
 	}
 
+	localOutput := false
+
 	for _, redirect := range cmd.Redirects {
-		if !hookDiscardedOutput(redirect) && !hookStdinRedirect(redirect) &&
-			(state.locals != nil || cmd.Case != nil || !hookGroupFileOutput(redirect)) {
+		if hookDiscardedOutput(redirect) || hookStdinRedirect(redirect) {
+			continue
+		}
+
+		if cmd.Case != nil || !hookGroupFileOutput(redirect) {
 			return false
+		}
+
+		if state.locals != nil {
+			if cmd.Group == nil || cmd.FunctionRedirect || len(cmd.Redirects) != 1 || redirect.FD != "" || redirect.Op != shellsyntax.RedirectOutput ||
+				hookWordHasSubstitution(redirect.Target) || hookEnvironmentOutput(cmd.Redirects) != nil {
+				return false
+			}
+
+			localOutput = true
 		}
 	}
 
@@ -144,6 +164,10 @@ func (w *hookSourceWalk) traceRedirectedGroup(e *File, view source.View, cmd *sh
 	body := &shellsyntax.Statement{Span: cmd.Span, Commands: []*shellsyntax.Command{&inner}}
 	success := state.clone()
 	success.hookOutput = state.hookOutput && hookKeepsOutput(cmd.Redirects)
+
+	if localOutput {
+		success.forgetFileBindings()
+	}
 
 	w.command(e, view, body, chain, entrypoint, &success)
 	success.hookOutput = state.hookOutput
@@ -157,4 +181,91 @@ func hookGroupFileOutput(r *shellsyntax.Redirect) bool {
 	// variable or change command lookup. Substitutions are traced by command.
 	return (r.Op == shellsyntax.RedirectOutput || r.Op == shellsyntax.RedirectAppend) && (r.FD == "" || r.FD == shellsyntax.StdoutFD || r.FD == shellsyntax.StderrFD) &&
 		hookSingleBracketWord(r.Target)
+}
+
+// An explicit -s selects stdin as the script even when positional
+// arguments follow --. Require the original pipe on both ends.
+func hookPipedShellInput(producer, cmd *shellsyntax.Command, state hookSourceState) bool {
+	if state.lookupUnknown || len(cmd.Words) < 2 || len(cmd.Assignments) != 0 || len(cmd.Redirects) != 0 ||
+		len(producer.Words) == 0 || !hookKeepsOutput(producer.Redirects) {
+		return false
+	}
+
+	from, literal := producer.Words[0].Literal()
+	if !literal || state.hasFunction(from) || !hookScriptProducer(from, producer.Words[1:]) {
+		return false
+	}
+
+	name, _ := cmd.Words[0].Literal()
+	option, _ := cmd.Words[1].Literal()
+
+	if !IsShellInterpreter(name) || state.hasFunction(name) || option != "-s" {
+		return false
+	}
+
+	if len(cmd.Words) == 2 {
+		return true
+	}
+
+	end, _ := cmd.Words[2].Literal()
+
+	return end == "--"
+}
+
+func hookScriptProducer(name string, args []*shellsyntax.Word) bool {
+	switch name {
+	case builtinPrintf:
+		if len(args) == 0 {
+			return false
+		}
+
+		format, known := args[0].Literal()
+		if !known || strings.TrimSpace(format) == "" || strings.HasPrefix(format, "-") {
+			return false
+		}
+
+		if format != "%s" && format != `%s\n` {
+			return true
+		}
+
+		args = args[1:]
+	case builtinEcho:
+	case "cat":
+		for _, arg := range args {
+			if value, known := arg.Literal(); !known || value != "--" && value != "/dev/null" && value != "" {
+				return true
+			}
+		}
+
+		return false
+	case "curl":
+		return shell.CurlWritesStdout(args)
+	default:
+		return false
+	}
+
+	for _, arg := range args {
+		value, known := arg.Literal()
+		if !known || strings.TrimSpace(value) != "" && (name != builtinEcho || value != "-n") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func hookDisownLastJob(cmd *shellsyntax.Command, state hookSourceState) bool {
+	if !state.explicitBash || state.lookupUnknown || state.hasFunction("disown") ||
+		len(cmd.Words) != 2 || len(cmd.Words[1].Parts) != 1 || len(cmd.Assignments) != 0 {
+		return false
+	}
+
+	name, _ := cmd.Words[0].Literal()
+
+	part := cmd.Words[1].Parts[0]
+	if name != "disown" || !part.PlainParameter || part.Text != "!" {
+		return false
+	}
+
+	return len(cmd.Redirects) == 0 || len(cmd.Redirects) == 1 && hookDiscardedOutput(cmd.Redirects[0])
 }

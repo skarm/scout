@@ -27,13 +27,39 @@ func (w *hookSourceWalk) applyArgumentLoop(e *File, view source.View, cmd *shell
 	}
 
 	body := cmd.Alternatives[0]
+	if state.applyUtilitySearch(cmd, body, root) {
+		return true
+	}
+
+	// The empty list never evaluates the body, even if a substitution
+	// could otherwise be inspected without simulating the loop.
+	if state.explicitBash && cmd.ForArray != "" && state.kinds[cmd.ForArray].fixedArraySize == 1 {
+		return true
+	}
+
 	if cmd.ForPositional && w.applyPositionalCases(e, view, cmd.ForArguments, body, state, chain) {
+		return true
+	}
+
+	// A runtime can be used solely inside a substitution. Preserve its
+	// identity before the general loop summary forgets the loop variable.
+	if w.applyRuntimeLoop(e, view, cmd, state, chain) {
 		return true
 	}
 
 	effects := hookLoopEffects{writes: []string{cmd.ForArguments}}
 	if !w.hookReadLoopWrites(body, &effects, *state, root) {
-		if w.applyRuntimeLoop(e, view, cmd, state, chain) {
+		if w.applyFileTimeLoop(e, view, cmd, state, chain) {
+			return true
+		}
+
+		if hookAppendsFileArgument(body, cmd.ForArguments, *state) {
+			// A glob can produce zero or many names. Existing arguments
+			// remain a valid prefix, but the final length is unknown.
+			w.traceSubstitutions(e, view, cmd, *state, chain)
+			state.positional.exact = false
+			state.bindValue(cmd.ForArguments, "", false)
+
 			return true
 		}
 
@@ -41,7 +67,13 @@ func (w *hookSourceWalk) applyArgumentLoop(e *File, view source.View, cmd *shell
 			return true
 		}
 
-		if cmd.ForArray != "" && hookSingleCaseBody(body) {
+		if name := hookReadCallbackName(body); cmd.ForArray != "" && name != "" && state.kinds[cmd.ForArray].indexedArray() {
+			if _, known := state.singleFunction(name); known {
+				return w.traceLoopInvariant(e, view, cmd, body, []string{cmd.ForArguments}, state, chain)
+			}
+		}
+
+		if cmd.ForArray != "" && (hookSingleCaseBody(body) || hookArrayDataBody(body, *state, root) || hookArrayCallbackTest(body, *state)) {
 			return w.traceLoopInvariant(e, view, cmd, body, []string{cmd.ForArguments}, state, chain)
 		}
 
@@ -61,13 +93,107 @@ func (w *hookSourceWalk) applyArgumentLoop(e *File, view source.View, cmd *shell
 	return true
 }
 
-func (w *hookSourceWalk) applyRuntimeLoop(e *File, view source.View, cmd *shellsyntax.Command, state *hookSourceState, chain []report.SourceRef) bool {
-	if len(cmd.ForWords) == 0 || w.boundedArrayDepth >= 2 {
+func hookAppendsFileArgument(body *shellsyntax.File, name string, state hookSourceState) bool {
+	if len(body.Statements) != 2 || state.hasFunction("set") {
 		return false
 	}
 
-	args := w.arguments(cmd.ForWords, *state)
-	if !args.exact || len(args.values) != len(cmd.ForWords) ||
+	guard, appendArg := body.Statements[0], body.Statements[1]
+	if guard.Next != shellsyntax.AndThen || guard.Negated || guard.Background || len(guard.Commands) != 1 {
+		return false
+	}
+
+	test, ok := hookBracketExpression(guard.Commands[0], state)
+	if !ok || len(test) != 2 || !quotedGlobVariable(test[1], name) {
+		return false
+	}
+
+	op, _ := test[0].Literal()
+
+	set := hookNamedCommand(appendArg, "set")
+	if (op != "-r" && op != "-f") || set == nil || len(set.Redirects) != 0 || len(set.Words) != 4 {
+		return false
+	}
+
+	sep, _ := set.Words[1].Literal()
+
+	return sep == "--" && hookQuotedPositionalSpread(set.Words[2]) && quotedGlobVariable(set.Words[3], name)
+}
+
+// A callback in an assignment test runs in a substitution before either
+// arm of the if. Its output is unknown, but its local changes are isolated.
+func hookArrayCallbackTest(body *shellsyntax.File, state hookSourceState) bool {
+	cond := hookSingleCommand(body)
+	if cond == nil || !cond.ExclusiveBranches || cond.Prelude == nil || len(cond.Prelude.Statements) != 1 {
+		return false
+	}
+
+	stmt := cond.Prelude.Statements[0]
+	if len(stmt.Commands) != 1 || stmt.Background || stmt.Next == shellsyntax.Background {
+		return false
+	}
+
+	test := stmt.Commands[0]
+	if len(test.Words)+len(test.Redirects) != 0 || len(test.Assignments) != 1 {
+		return false
+	}
+
+	value := test.Assignments[0].Value
+	if value == nil || len(value.Parts) != 1 || value.Parts[0].Kind != shellsyntax.PartSubstitution || value.Parts[0].Tree == nil {
+		return false
+	}
+
+	_, known := state.singleFunction(hookReadCallbackName(value.Parts[0].Tree))
+
+	return known
+}
+
+// Assignments may rely on a count computed earlier in the same iteration.
+// Let the bounded fixed-point walk verify their order and the zero-trip path.
+func hookArrayDataBody(body *shellsyntax.File, state hookSourceState, root string) bool {
+	for _, stmt := range body.Statements {
+		if len(stmt.Commands) != 1 || stmt.Background || stmt.Next == shellsyntax.Background || stmt.Negated {
+			return false
+		}
+
+		cmd := stmt.Commands[0]
+		if len(cmd.Redirects) != 0 || cmd.Declaration != "" {
+			return false
+		}
+
+		if len(cmd.Words) == 0 && len(cmd.Assignments) == 1 && hookLocalVariable(cmd.Assignments[0].Name, root) ||
+			hookReadOnlyBracket(cmd, state) {
+			continue
+		}
+
+		if len(cmd.Words) != 2 || len(cmd.Words[1].Parts) != 1 || cmd.Words[1].Parts[0].Kind != shellsyntax.PartParameterAssignDefault {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (w *hookSourceWalk) applyRuntimeLoop(e *File, view source.View, cmd *shellsyntax.Command, state *hookSourceState, chain []report.SourceRef) bool {
+	if len(cmd.ForWords) == 0 || w.boundedArrayDepth >= 2 || state.readonly[cmd.ForArguments] || state.kinds[cmd.ForArguments].indexedArray() {
+		return false
+	}
+
+	words := cmd.ForWords
+	unknownPreference := false
+
+	if optional := optionalRuntime(view, words[0]); optional != "" {
+		preferred, known := state.parameter(optional)
+		if known && preferred != "" {
+			return false
+		}
+
+		unknownPreference = !known
+		words = words[1:]
+	}
+
+	args := w.arguments(words, *state)
+	if !args.exact || len(args.values) != len(words) ||
 		!slices.ContainsFunc(args.values, func(arg hookSourceArgument) bool {
 			return arg.known && (hookRuntime(arg.value) != "" || hookUV(arg.value))
 		}) {
@@ -79,17 +205,73 @@ func (w *hookSourceWalk) applyRuntimeLoop(e *File, view source.View, cmd *shells
 	w.boundedArrayDepth++
 	defer func() { w.boundedArrayDepth-- }()
 
+	if unknownPreference {
+		w.commandGap(e, view, cmd.Span, "hook_source_control_unverified", "The optional interpreter supplied by the environment remains unverified.")
+	}
+
+	w.runRuntimeChoices(e, view, cmd, state, chain, args)
+
+	return true
+}
+
+func (w *hookSourceWalk) runRuntimeChoices(e *File, view source.View, cmd *shellsyntax.Command, state *hookSourceState, chain []report.SourceRef, args hookSourceArguments) {
+	body := cmd.Alternatives[0]
+	stmts := body.Statements
+	stopOnSuccess := len(stmts) == 2 && stmts[0].Next == shellsyntax.AndThen && !stmts[1].Negated &&
+		hookKnownStatus(stmts[1], *state, "break")
+
+	var finished *hookSourceState
+
 	// The loop evaluates the entire list before running its first iteration.
 	for _, arg := range args.values {
 		state.bindValue(cmd.ForArguments, arg.value, arg.known)
-		*state = w.commands(e, view, cmd.Alternatives[0], *state, chain, false)
+
+		if stopOnSuccess && !state.hasFunction("break") {
+			// A terminal "try && break" advances only on failure. Merge
+			// completed paths after inspecting the remaining candidates.
+			out := w.andOr(e, view, stmts[:1], *state, chain, false)
+			if out.success != nil {
+				finished = mergeHookPath(finished, *out.success)
+			}
+
+			if out.stopped != nil {
+				finished = mergeHookPath(finished, *out.stopped)
+			}
+
+			if out.failure == nil {
+				*state = *finished
+				return
+			}
+
+			*state = *out.failure
+		} else {
+			*state = w.commands(e, view, body, *state, chain, false)
+		}
 
 		if state.exited || state.returned || state.traceBlocked || state.lookupUnknown {
 			break
 		}
 	}
 
-	return true
+	if finished != nil {
+		*state = state.join(*finished)
+	}
+}
+
+// ${name:+"$name"} contributes no word when name is unset or empty.
+func optionalRuntime(view source.View, word *shellsyntax.Word) string {
+	if !word.Expands || word.Writes || len(word.Parts) != 1 {
+		return ""
+	}
+
+	raw := view.Text()[word.Span.Start:word.Span.End]
+
+	name, _, ok := strings.Cut(strings.TrimPrefix(raw, "${"), ":+")
+	if !ok || !hookVariableName(name) || raw != "${"+name+`:+"$`+name+`"}` {
+		return ""
+	}
+
+	return name
 }
 
 // An early file guard and trailing continue only skip the rest of the current
@@ -218,13 +400,25 @@ func (w *hookSourceWalk) applyShiftCaseLoop(e *File, view source.View, cmd *shel
 		return false
 	}
 
-	selection := positionalCase(cmd.Alternatives[0], "1")
+	body := cmd.Alternatives[0]
+	if len(body.Statements) == 2 && !args.exact {
+		first, last := body.Statements[0], body.Statements[1]
+		if first.Next == shellsyntax.Background || hookAndOrLink(first.Next) || hookAndOrLink(last.Next) || !hookKnownStatus(last, *state, "shift") {
+			return false
+		}
+
+		selection := positionalCase(&shellsyntax.File{Statements: body.Statements[:1]}, "1")
+
+		return selection != nil && w.summarizeShiftCaseLoop(selection, state, true)
+	}
+
+	selection := positionalCase(body, "1")
 	if selection == nil {
 		return false
 	}
 
 	if !args.exact || len(args.values) > maxPositionalCaseItems || slices.ContainsFunc(args.values, func(arg hookSourceArgument) bool { return !arg.known }) {
-		return w.summarizeShiftCaseLoop(selection, state)
+		return w.summarizeShiftCaseLoop(selection, state, false)
 	}
 
 	root := pluginRootParameters[w.scope.Host]
@@ -259,8 +453,9 @@ func (w *hookSourceWalk) applyShiftCaseLoop(e *File, view source.View, cmd *shel
 }
 
 // Unknown argv can select any arm. Keep unrelated bindings only when each
-// arm is limited to local data assignments, a shift, and an optional break.
-func (w *hookSourceWalk) summarizeShiftCaseLoop(selection *shellsyntax.Command, state *hookSourceState) bool {
+// continuing arm contains only data assignments and argument shifts.
+// A shared shift follows the case, so an arm can omit its own shift.
+func (w *hookSourceWalk) summarizeShiftCaseLoop(selection *shellsyntax.Command, state *hookSourceState, sharedShift bool) bool {
 	if state.lookupUnknown || state.hasFunction("shift") || !hookStaticCasePatterns(selection.Case) {
 		return false
 	}
@@ -273,7 +468,15 @@ func (w *hookSourceWalk) summarizeShiftCaseLoop(selection *shellsyntax.Command, 
 			return false
 		}
 
+		if sharedShift && hookOptionErrorExit(arm, *state) {
+			continue
+		}
+
 		prefix := hookShiftLoopPrefix(arm, *state)
+		if sharedShift && prefix == nil {
+			prefix = arm
+		}
+
 		if prefix == nil || !w.plainOptionArm(prefix, *state, root, &effects) {
 			return false
 		}
@@ -283,6 +486,46 @@ func (w *hookSourceWalk) summarizeShiftCaseLoop(selection *shellsyntax.Command, 
 	state.positional = hookSourceArguments{}
 
 	return true
+}
+
+// A terminal usage error cannot contribute bindings to later iterations.
+// Permit only an optional diagnostic on stderr and a literal exit status.
+func hookOptionErrorExit(arm *shellsyntax.File, state hookSourceState) bool {
+	stmts := arm.Statements
+	if len(stmts) == 0 || len(stmts) > 2 || state.hasFunction("exit") {
+		return false
+	}
+
+	last := stmts[len(stmts)-1]
+	cmd, ok := SimpleShellCommand(&shellsyntax.File{Statements: []*shellsyntax.Statement{last}})
+
+	if !ok || last.Background || last.Negated || len(cmd.Words) != 2 || !hookLiteralDecimal(cmd.Words[1]) {
+		return false
+	}
+
+	name, _ := cmd.Words[0].Literal()
+	if name != "exit" {
+		return false
+	}
+
+	if len(stmts) == 1 {
+		return true
+	}
+
+	msg := stmts[0]
+	if msg.Negated || msg.Background || msg.Next == shellsyntax.Background || hookAndOrLink(msg.Next) || len(msg.Commands) != 1 {
+		return false
+	}
+
+	echo := msg.Commands[0]
+	if len(echo.Words) != 2 || len(echo.Assignments) != 0 || len(echo.Redirects) != 1 || !hookTestOperand(echo.Words[1]) || state.hasFunction("echo") {
+		return false
+	}
+
+	verb, _ := echo.Words[0].Literal()
+	red := echo.Redirects[0]
+
+	return verb == "echo" && red.Op == shellsyntax.RedirectDuplicateOutput && red.FD != shellsyntax.StderrFD && hookDiscardedOutput(red)
 }
 
 func hookShiftLoopPrefix(arm *shellsyntax.File, state hookSourceState) *shellsyntax.File {

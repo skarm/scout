@@ -1,6 +1,7 @@
 package hooktrace
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 
@@ -8,6 +9,25 @@ import (
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/report"
 )
+
+func (s *hookSourceState) prepareFunctionWrite() bool {
+	if v := s.functionVersion; v != nil {
+		if !v.shared {
+			return true
+		}
+
+		if !s.work.Spend(len(s.functions)) {
+			*s = s.blockTrace()
+			return false
+		}
+
+		s.functions = maps.Clone(s.functions)
+	}
+
+	s.functionVersion = &hookMapVersion{}
+
+	return true
+}
 
 type hookSourceFunction struct {
 	entry  *File
@@ -112,6 +132,11 @@ func (w *hookSourceWalk) callFunctions(e *File, view source.View, cmd *shellsynt
 			return false
 		}
 
+		if !next.prepareFunctionWrite() {
+			*state = next
+			return false
+		}
+
 		next.functions[name] = []hookSourceFunction{definition}
 		w.callFunction(e, view, cmd, definition, chain, &next)
 		merged = mergeHookPath(merged, next)
@@ -188,10 +213,79 @@ func (w *hookSourceWalk) applyReadCallbackLoop(e *File, view source.View, cmd *s
 	name := hookReadCallbackName(body)
 
 	if _, known := state.singleFunction(name); name == "" || !known {
-		return false
+		if guarded := w.guardedReadCallback(cmd, body, *state); guarded != nil {
+			return w.traceLoopInvariant(e, view, cmd, guarded, readNames, state, chain, "continue")
+		}
+
+		// A conditional callback can run for only some input rows.
+		// Preserve the gap for a general loop even when the remaining
+		// paths converge to the same set of bindings.
+		if cmd.Until || len(cmd.Redirects) != 1 || (cmd.Redirects[0].Op != shellsyntax.RedirectHereDoc && cmd.Redirects[0].Op != shellsyntax.RedirectHereString) ||
+			!w.hasLoopCallback(body, *state, true) {
+			return false
+		}
+
+		w.commandGap(e, view, cmd.Span, "hook_source_control_unverified", "Not all paths through the inline input loop could be verified.")
 	}
 
 	return w.traceLoopInvariant(e, view, cmd, body, readNames, state, chain)
+}
+
+// In a read loop, a leading test || continue is equivalent to an if
+// around the rest of the iteration. Retain the test on both paths so
+// substitutions and BASH_REMATCH changes are included in the fixed point.
+func (w *hookSourceWalk) guardedReadCallback(loop *shellsyntax.Command, body *shellsyntax.File, state hookSourceState) *shellsyntax.File {
+	stmts := body.Statements
+	if loop.Until || len(loop.Redirects) != 1 || loop.Redirects[0].Op != shellsyntax.RedirectInput ||
+		!hookProcessInput(loop.Redirects[0].Target) || len(stmts) < 3 || !hookLoopFallthrough(stmts[0], stmts[1], state) {
+		return nil
+	}
+
+	then := &shellsyntax.File{Statements: stmts[2:]}
+	if !w.hookSafeTest(stmts[0].Commands[0], state) || !w.hasLoopCallback(then, state, true) {
+		return nil
+	}
+
+	test := *stmts[0]
+	test.Next = ""
+	branch := &shellsyntax.Command{
+		Span: loop.Span, ExclusiveBranches: true,
+		Prelude:      &shellsyntax.File{Statements: []*shellsyntax.Statement{&test}},
+		Alternatives: []*shellsyntax.File{then, {}},
+	}
+
+	return &shellsyntax.File{Statements: []*shellsyntax.Statement{{Span: loop.Span, Commands: []*shellsyntax.Command{branch}}}}
+}
+
+// Only retry an unsupported inline loop if a local callback can be
+// reached directly or through one conditional. In particular, do not
+// speculate on arithmetic tests rejected by the ordinary loop walk.
+func (w *hookSourceWalk) hasLoopCallback(body *shellsyntax.File, state hookSourceState, conditional bool) bool {
+	if body == nil {
+		return false
+	}
+
+	for _, stmt := range body.Statements {
+		for _, cmd := range stmt.Commands {
+			if !w.trace.work.Spend(1) {
+				return false
+			}
+
+			if len(cmd.Words) > 0 {
+				name, _ := cmd.Words[0].Literal()
+				if _, known := state.singleFunction(name); known {
+					return true
+				}
+			}
+
+			if conditional && cmd.ExclusiveBranches && (w.hasLoopCallback(cmd.Prelude, state, false) ||
+				slices.ContainsFunc(cmd.Alternatives, func(arm *shellsyntax.File) bool { return w.hasLoopCallback(arm, state, false) })) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func (w *hookSourceWalk) traceLoopInvariant(e *File, view source.View, cmd *shellsyntax.Command, body *shellsyntax.File, names []string, state *hookSourceState, chain []report.SourceRef, fixedBuiltins ...string) bool {
@@ -227,7 +321,7 @@ func (w *hookSourceWalk) traceLoopInvariant(e *File, view source.View, cmd *shel
 		next = invariant.clone().join(next)
 		next.forgetIterationValues(names)
 
-		if reflect.DeepEqual(next, invariant) {
+		if sameHookBindings(next, invariant) {
 			*state = next
 			return true
 		}
@@ -236,6 +330,14 @@ func (w *hookSourceWalk) traceLoopInvariant(e *File, view source.View, cmd *shel
 	}
 
 	return false
+}
+
+func sameHookBindings(a, b hookSourceState) bool {
+	// Copy-on-write bookkeeping is not part of the shell state.
+	a.bindingVersion, b.bindingVersion = nil, nil
+	a.functionVersion, b.functionVersion = nil, nil
+
+	return reflect.DeepEqual(a, b)
 }
 
 func (s *hookSourceState) forgetIterationValues(names []string) {

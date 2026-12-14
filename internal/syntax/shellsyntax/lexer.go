@@ -384,7 +384,9 @@ func (p *parser) bracedParameter(w *Word, quoted bool, start int) error {
 	p.at++
 
 	begin := p.at
-	if p.at < p.end && p.text[p.at] >= '0' && p.text[p.at] <= '9' {
+	if p.at+1 < p.end && p.text[p.at+1] == '}' && strings.ContainsRune("@*#?$!-", rune(p.text[p.at])) {
+		p.at++
+	} else if p.at < p.end && p.text[p.at] >= '0' && p.text[p.at] <= '9' {
 		for p.at < p.end && p.text[p.at] >= '0' && p.text[p.at] <= '9' {
 			p.at++
 		}

@@ -104,20 +104,20 @@ func addHookReferenceGaps(graph report.ComponentGraph, gaps map[string]bool) {
 func addShellFileGaps(file report.FileCoverage, doc document.File, gaps map[string]bool) {
 	if file.ReadStatus != report.CaptureCaptured {
 		gaps["hook_source_not_captured"] = true
-	}
+	} else {
+		addHookShellUnitGaps(doc.Units(), gaps)
 
-	addHookShellUnitGaps(doc.Units(), gaps)
-
-	for _, check := range file.Checks {
-		if (check.AnalyzerID == shell.HookEvalRule || check.AnalyzerID == shell.HookGeneratedExecutionRule) && check.Status != report.OutcomeCompleted && check.Status != report.OutcomeNotApplicable {
-			gaps[check.AnalyzerID+":"+check.Status] = true
+		if !slices.ContainsFunc(file.Checks, func(check report.FileCheck) bool {
+			return check.AnalyzerID == shell.HookEvalRule && check.Status == report.OutcomeCompleted
+		}) {
+			gaps[shell.HookEvalRule+":coverage_unavailable"] = true
 		}
 	}
 
-	if !slices.ContainsFunc(file.Checks, func(check report.FileCheck) bool {
-		return check.AnalyzerID == shell.HookEvalRule && check.Status == report.OutcomeCompleted
-	}) {
-		gaps[shell.HookEvalRule+":coverage_unavailable"] = true
+	for _, fileCheck := range file.Checks {
+		if (fileCheck.AnalyzerID == shell.HookEvalRule || fileCheck.AnalyzerID == shell.HookGeneratedExecutionRule) && fileCheck.Status != report.OutcomeCompleted && fileCheck.Status != report.OutcomeNotApplicable {
+			gaps[fileCheck.AnalyzerID+":"+fileCheck.Status] = true
+		}
 	}
 
 	for _, gap := range file.Gaps {

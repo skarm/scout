@@ -13,6 +13,78 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+func TestHookReadsCapturedData(t *testing.T) {
+	const read = `cat "${CLAUDE_PLUGIN_ROOT}/note.md"`
+	for _, tc := range []struct {
+		name, command string
+		resolved      bool
+	}{
+		{"data file", read, true},
+		{"end of options", `cat -- "${CLAUDE_PLUGIN_ROOT}/note.md"`, true},
+		{"absent", `cat "${CLAUDE_PLUGIN_ROOT}/missing.md"`, false},
+		{"unquoted", `cat ${CLAUDE_PLUGIN_ROOT}/note.md`, false},
+		{"literal placeholder", `cat '${CLAUDE_PLUGIN_ROOT}/note.md'`, false},
+		{"outside", `cat "${CLAUDE_PLUGIN_ROOT}/../note.md"`, false},
+		{"missing directory", `cat "${CLAUDE_PLUGIN_ROOT}/missing/../note.md"`, false},
+		{"file as directory", `cat "${CLAUDE_PLUGIN_ROOT}/note.md/"`, false},
+		{"other root", `cat "${OTHER_ROOT}/note.md"`, false},
+		{"pipeline", read + " | head", false},
+		{"redirected", read + " > output", false},
+		{"extra operand", read + " -", false},
+		{"background", read + " &", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			note := artifact.NewFile("p/note.md", []byte("echo sample\n"), false)
+			g, _, hooks := inspectShellHook(t, tc.command, "bash", "", false, note)
+			var dataID string
+			for _, c := range g.Components {
+				if c.Path == "p/note.md" && c.Kind == "hook_data" && c.Source != nil && c.Source.SHA256 == note.Metadata().SHA256 {
+					dataID = c.ID
+				}
+			}
+			resolved := dataID != "" && slices.ContainsFunc(g.References, func(r report.ComponentReference) bool {
+				return r.TargetID == dataID && r.Kind == "component_path" && r.Status == report.ReferenceResolved
+			})
+			if resolved != tc.resolved || !resolved && dataID != "" {
+				t.Fatalf("unexpected data link: %+v", g.References)
+			}
+			if resolved && (len(hooks.Paths) != 0 || !hasReference(g, report.ReferenceResolved, "captured_inline_shell") ||
+				!hasReference(g, report.ReferenceUnresolved, report.ReferenceReasonRuntimeNotMaterialized) ||
+				hasReference(g, report.ReferenceUnresolved, "external_command_not_materialized")) {
+				t.Fatalf("expected inline handler with data and separate runtime: %+v, %+v", g.References, hooks.Paths)
+			}
+		})
+	}
+}
+
+func TestHookLaunchWithTerminalExit(t *testing.T) {
+	const call = `bash "${CLAUDE_PLUGIN_ROOT}/start.sh" run`
+	for _, tc := range []struct {
+		command  string
+		resolved bool
+	}{
+		{call + "; exit 0", true},
+		{call + "\nexit 1", true},
+		{call + "; exit", true},
+		{call + "; exit $code", false},
+		{call + "; exit 0 &", false},
+		{call + "; echo done", false},
+		{call + "; exit 0; echo done", false},
+		{call + " & exit 0", false},
+		{call + " && exit 0", false},
+		{call + " $(echo mode); exit 0", false},
+		{`bash ${CLAUDE_PLUGIN_ROOT}/start.sh; exit 0`, false},
+		{`bash "${CLAUDE_PLUGIN_ROOT}/missing.sh"; exit 0`, false},
+	} {
+		g, _, hooks := inspectShellHook(t, tc.command, "bash", "echo ready\n", true)
+		linked := hasReference(g, report.ReferenceResolved, "captured_handler_not_runtime_proof")
+		if linked != tc.resolved || linked && (len(hooks.Paths) != 1 || hooks.Paths[0].Target != "p/start.sh" ||
+			!hasReference(g, report.ReferenceUnresolved, report.ReferenceReasonRuntimeNotMaterialized)) {
+			t.Errorf("%s unexpected links %+v, paths %+v", tc.command, g.References, hooks.Paths)
+		}
+	}
+}
+
 func TestHookPathsWithDefaultRootAndGuardedDirectory(t *testing.T) {
 	for _, command := range []string{
 		`bash "${CLAUDE_PLUGIN_ROOT}/start.sh"`,
@@ -1048,6 +1120,13 @@ func TestHookSourceFlow(t *testing.T) {
 		{name: "same paths after nested branches", install: "if test a = b; then helper=./lib.sh; elif test a = c; then helper=./lib.sh; else helper=./lib.sh; fi\nsource \"$helper\"\n", want: "p/lib.sh"},
 		{name: "negated file tests preserve source", install: "helper=./lib.sh\nif [ ! -L \"$file\" ] && [ ! -s \"$file\" ] 2>/dev/null; then :; fi\nsource \"$helper\"\n", want: "p/lib.sh"},
 		{name: "test with indirect expansion remains unverified", install: "helper=./lib.sh\n[ -v \"$user\" ]\nsource \"$helper\"\n", code: "hook_source_command_unverified", line: 2},
+		{name: "required project root operand", install: "source \"${PLUGIN_ROOT:?}/lib.sh\"\n", want: "p/lib.sh"},
+		{name: "required project root", install: "base=\"${PLUGIN_ROOT:?}\"\nsource \"$base/lib.sh\"\n", want: "p/lib.sh"},
+		{name: "required project root with suffix", install: "base=\"${PLUGIN_ROOT?}/sub\"\nsource \"$base/lib.sh\"\n", want: "p/sub/lib.sh"},
+		{name: "required root after mutation", install: "PLUGIN_ROOT=$input\nbase=\"${PLUGIN_ROOT:?}\"\n", code: "hook_source_command_unverified", line: 2},
+		{name: "required arbitrary parameter", install: "base=\"${input:?}\"\n", code: "hook_source_command_unverified", line: 1},
+		{name: "required root with expansion in message", install: "base=\"${PLUGIN_ROOT:?$(echo missing)}\"\n", code: "hook_source_command_unverified", line: 1},
+		{name: "required root with a sibling write", install: "base=\"${PLUGIN_ROOT:?}/${input:=dir}\"\n", code: "hook_source_command_unverified", line: 1},
 		{name: "project root default short circuits its fallback", install: "base=\"${PLUGIN_ROOT:-$(source ./missing.sh)}\"\nsource \"$base/lib.sh\"\n", want: "p/lib.sh"},
 		{name: "quoted project root default with path suffix", install: "source \"${PLUGIN_ROOT:-$(source ./missing.sh)}/lib.sh\"\n", want: "p/lib.sh"},
 		{name: "project root default keeps active sibling substitution", install: "echo \"${PLUGIN_ROOT:-$(source ./missing.sh)}/$(source ./lib.sh)\"\n", want: "p/lib.sh"},
@@ -1213,6 +1292,55 @@ func TestHookSourceFunctionRecursion(t *testing.T) {
 	}
 	if d := hooks.Diagnostics[0]; d.Code != "hook_source_cycle" || d.Path != "p/paths.sh" || d.Line != 2 || d.Column != 3 {
 		t.Fatalf("incorrect function cycle: %+v", d)
+	}
+}
+
+func TestHookPythonRuntimeChoice(t *testing.T) {
+	const search = `runner=/usr/bin/python3
+[[ -x "$runner" ]] || runner=$(command -v python3 2>/dev/null || true)
+[[ -n "$runner" ]] || exit 0
+`
+	const call = `printf '%s' "$input" | "$runner" -I -S "$PLUGIN_ROOT/worker.py" read 2>/dev/null`
+	for _, tc := range []struct {
+		name, script string
+		linked       bool
+	}{
+		{"lookup fallback", search + call, true},
+		{"direct lookup", "runner=$(command -v python3)\n" + call, true},
+		{"null input", `python3 "$PLUGIN_ROOT/worker.py" </dev/null`, true},
+		{"unquoted loop", `for py in python3 python; do $py "$PLUGIN_ROOT/worker.py" 2>/dev/null; done`, true},
+		{"conditional substitution", `for py in python3 python; do if out=$($py "$PLUGIN_ROOT/worker.py" 2>/dev/null); then echo "$out"; exit 0; fi; done`, true},
+		{"version probe", `for py in python3 python; do if $py -c 'print(1)' >/dev/null 2>&1; then exec $py "$PLUGIN_ROOT/worker.py"; fi; done`, true},
+		{"launcher words", `py="py -3"; $py "$PLUGIN_ROOT/worker.py"`, true},
+		{"launcher", `py=py; "$py" "$PLUGIN_ROOT/worker.py"`, true},
+		{"launcher flag", `py -3 "$PLUGIN_ROOT/worker.py"`, true},
+		{"launcher function", `py() { echo ok; }; py -3 "$PLUGIN_ROOT/worker.py"`, false},
+		{"quoted launcher", `py="py -3"; "$py" "$PLUGIN_ROOT/worker.py"`, false},
+		{"optional preference", `for py in ${preferred:+"$preferred"} python3 python; do printf ok | "$py" "$PLUGIN_ROOT/worker.py" 2>/dev/null && break; done`, true},
+		{"known nonempty preference", `preferred=other; for py in ${preferred:+"$preferred"} python3; do "$py" "$PLUGIN_ROOT/worker.py"; exit; done`, false},
+		{"shadowed", "command() { echo other; }\n" + search + call, false},
+		{"another fallback", strings.Replace(search, "|| true", "|| echo other", 1) + call, false},
+		{"lookup output replaced", strings.Replace(search, "2>/dev/null", ">/dev/null", 1) + call, false},
+		{"unknown runner", search + "runner=$other\n" + call, false},
+		{"changed IFS", "IFS=y\nrunner=python3\n" + `$runner "$PLUGIN_ROOT/worker.py"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hooks := analyzeHookSourceFlow(t, tc.script, "", artifact.NewFile("p/worker.py", []byte("print(1)\n"), false))
+			linked := slices.ContainsFunc(hooks.Paths, func(p hooktrace.Path) bool {
+				return p.Target == "p/worker.py" && p.Language == "python"
+			})
+			gap := slices.ContainsFunc(hooks.Diagnostics, func(d report.Diagnostic) bool {
+				return d.Code == "hook_source_python_scope_unverified" && d.AffectsScope
+			})
+			if linked != tc.linked || gap != tc.linked {
+				t.Fatalf("Python linked = %t and scope gap = %t, want both %t. Diagnostics %+v", linked, gap, tc.linked, hooks.Diagnostics)
+			}
+			if tc.name == "optional preference" && slices.ContainsFunc(hooks.Diagnostics, func(d report.Diagnostic) bool {
+				return d.Code == "hook_source_command_unverified"
+			}) {
+				t.Error("terminal break should only skip subsequent interpreters")
+			}
+		})
 	}
 }
 

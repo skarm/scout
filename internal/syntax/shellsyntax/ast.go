@@ -83,6 +83,7 @@ type Command struct {
 	Case               *CaseSelection
 	FunctionName       string
 	FunctionBody       *File
+	FunctionRedirect   bool    // redirects attached to a function definition
 	Declaration        string  // declaration builtin, when projected by the broader grammar
 	DeclarationArgs    []*Word // options and unresolved arguments in a declaration
 	ComplexLocal       bool    // a local operand is not a plain scalar declaration
@@ -93,6 +94,7 @@ type Command struct {
 	NumericTest        []*Word  // arithmetic operands requiring proven numeric values
 	ArithmeticUpdate   string   // scalar changed by a standalone increment or decrement
 	IndirectTest       []string // variables whose contents must name a plain parameter
+	IndexedTest        []*Word  // indexed expansions requiring a verified subscript
 	PositionalNonempty bool     // exact Bash test [[ $# -gt 0 ]]
 	NonemptyParameter  string   // exact Bash test [[ -n "$name" ]]
 	DecimalGuard       *DecimalGuard
@@ -147,13 +149,15 @@ type Word struct {
 	Span            source.Span
 	Parts           []Part
 	Quoted          bool
-	Expands         bool    // unquoted glob/tilde/brace expansion: value is not a static word
-	Writes          bool    // expansion may change a variable in the current shell
-	IndexedArray    bool    // complete replacement with an indexed array
-	ArrayAppend     bool    // append to an already indexed array
-	ArrayWords      []*Word // indexed array replacement words before shell expansion
-	DecimalElements bool    // every element is a literal decimal digit string
-	FixedArraySize  int     // number of elements plus one, or zero if unknown
+	Expands         bool           // unquoted glob/tilde/brace expansion: value is not a static word
+	Writes          bool           // expansion may change a variable in the current shell
+	IndexedArray    bool           // complete replacement with an indexed array
+	ArrayAppend     bool           // append to an already indexed array
+	ArraySlice      *ForArraySlice // replacement from a single quoted slice
+	ArrayWords      []*Word        // indexed array replacement words before shell expansion
+	LiteralElements bool           // every array element is literal, even beyond the ArrayWords limit
+	DecimalElements bool           // every element is a literal decimal digit string
+	FixedArraySize  int            // number of elements plus one, or zero if unknown
 }
 
 type Part struct {
@@ -169,7 +173,9 @@ type Part struct {
 	PlainParameter     bool // exact $name or ${name} without a transformation or subscript
 	Replacement        *LiteralReplacement
 	ArithmeticOperands []*Word // non-nil only for projected arithmetic expansions
+	InDivisor          bool    // operand occurs on the right of / or %
 	ArrayIndex         *ArithmeticIndex
+	SliceOffset        string // scalar offset requiring a decimal binding
 }
 
 // ArithmeticIndex is one subscript atom, which may itself read an indexed array.

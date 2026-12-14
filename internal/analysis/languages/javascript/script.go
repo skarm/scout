@@ -22,13 +22,14 @@ type scriptCheck struct {
 }
 
 type scriptValue struct {
-	name, text     string
-	known, dynamic bool
-	shell          bool
-	stringValue    bool
-	primitive      bool // number, boolean, null or undefined; never an object coercion
-	valueType      scriptType
-	secret         *scriptsyntax.Node
+	name, text        string
+	known, dynamic    bool
+	shell             bool
+	platformCondition bool
+	stringValue       bool
+	primitive         bool // number, boolean, null or undefined; never an object coercion
+	valueType         scriptType
+	secret            *scriptsyntax.Node
 }
 type scriptType uint8
 
@@ -103,7 +104,7 @@ func (a scriptCheck) Rule() report.Rule {
 	switch a.id {
 	case ruleJS001:
 		title, category = "JavaScript constructs a shell command", report.CategoryProcessExecution
-		version = "2"
+		version = "3"
 	case ruleJS002:
 		title, category = "JavaScript evaluates code dynamically", report.CategoryDynamicExecution
 	case ruleJS003:
@@ -382,6 +383,8 @@ func (w *scriptWalk) joinScopes(dst, left, right *scriptScope) {
 
 func joinScriptValues(a, b scriptValue) scriptValue {
 	v := scriptValue{secret: a.secret, dynamic: a.dynamic || b.dynamic, shell: a.shell || b.shell, primitive: a.primitive && b.primitive}
+	v.platformCondition = a.platformCondition || b.platformCondition
+
 	if v.secret == nil {
 		v.secret = b.secret
 	}

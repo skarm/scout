@@ -473,3 +473,24 @@ func TestHeredocDoubleQuotedBackslashes(t *testing.T) {
 		}
 	}
 }
+
+func TestBracedSpecialParameters(t *testing.T) {
+	for _, name := range []string{"#", "?", "@", "*", "$", "!", "-"} {
+		text := `printf "цвет ${` + name + `}"`
+		tree, err := shellsyntax.Parse(t.Context(), text)
+		if err != nil {
+			t.Error(text, err)
+			continue
+		}
+		parts := tree.Statements[0].Commands[0].Words[1].Parts
+		last := parts[len(parts)-1]
+		if last.Text != name || last.Kind != shellsyntax.PartParameter || !last.Quoted || text[last.Span.Start:last.Span.End] != "${"+name+"}" {
+			t.Errorf("%s: %+v", text, parts)
+		}
+	}
+	for _, text := range []string{`echo ${!name}`, `echo ${?x}`, `echo ${#`, `echo ${}`} {
+		if _, err := shellsyntax.Parse(t.Context(), text); err == nil {
+			t.Errorf("accepted %s", text)
+		}
+	}
+}

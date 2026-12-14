@@ -3,6 +3,7 @@ package hooktrace
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/skarm/scout/internal/syntax/shellsyntax"
@@ -42,10 +43,34 @@ func (w *hookSourceWalk) applyWhile(e *File, view source.View, cmd *shellsyntax.
 			return w.applyReadCallbackLoop(e, view, cmd, readNames, state, chain)
 		}
 
-		return w.applyDirectoryRetry(e, view, cmd, state, chain)
+		if hookFileRetry(cmd, *state) {
+			// A successful first write skips the entire retry body. Keep
+			// that path live without claiming coverage of failed attempts.
+			w.commands(e, view, cmd.Prelude, state.clone(), chain, false)
+			state.forgetFileBindings()
+			w.commandGap(e, view, cmd.Span, "hook_source_control_unverified", "The effects of retrying a failed file write remain unverified.")
+
+			return true
+		}
+
+		if w.applyDirectoryRetry(e, view, cmd, state, chain) {
+			return true
+		}
+
+		w.traceFirstWhileBody(e, view, cmd, *state, chain)
+
+		return false
 	}
 
 	w.traceSubstitutions(e, view, cmd, *state, chain)
+
+	// A link walk may run zero times when the captured script itself is
+	// opened directly. Keep that path separate from the unknown link target.
+	direct := w.directSourceLoop(cmd, *state, effects)
+	if direct {
+		iteration := state.clone()
+		state = &iteration
+	}
 
 	effects.forgetWrites(state)
 	iteration := *state
@@ -57,7 +82,92 @@ func (w *hookSourceWalk) applyWhile(e *File, view source.View, cmd *shellsyntax.
 
 	w.traceReadLoopBody(e, view, body, iteration, chain)
 
+	if direct {
+		w.commandGap(e, view, cmd.Span, "hook_source_dynamic", "The handler path after following symbolic links remains unverified.")
+	}
+
 	return true
+}
+
+func (w *hookSourceWalk) directSourceLoop(cmd *shellsyntax.Command, state hookSourceState, effects hookLoopEffects) bool {
+	if cmd.Until || !hookPlainCompound(cmd) || len(cmd.Prelude.Statements) != 1 || !strings.HasPrefix(state.sourcePath, pluginRootMarker) {
+		return false
+	}
+
+	stmt := cmd.Prelude.Statements[0]
+	if stmt.Negated || stmt.Background || len(stmt.Commands) != 1 || len(stmt.Commands[0].Redirects) != 0 {
+		return false
+	}
+
+	expr, ok := hookBracketExpression(stmt.Commands[0], state)
+	if !ok || len(expr) != 2 || len(expr[1].Parts) != 1 {
+		return false
+	}
+
+	op, _ := expr[0].Literal()
+
+	part := expr[1].Parts[0]
+	if (op != "-L" && op != "-h") || !part.PlainParameter || !part.Quoted || !slices.Contains(effects.writes, part.Text) {
+		return false
+	}
+
+	value, known := w.value(expr[1], state, false)
+
+	return known && value == state.sourcePath
+}
+
+// A shell function can isolate a write in a subshell so that noclobber
+// and other child state do not persist in the caller.
+func hookFileRetry(cmd *shellsyntax.Command, state hookSourceState) bool {
+	if !cmd.Until || state.lookupUnknown || !state.explicitBash || state.hasFunction("printf") {
+		return false
+	}
+
+	call := hookSingleCommand(cmd.Prelude)
+	if call == nil || len(call.Words) != 1 || len(call.Assignments)+len(call.Redirects) != 0 {
+		return false
+	}
+
+	name, _ := call.Words[0].Literal()
+
+	fn, ok := state.singleFunction(name)
+	if !ok {
+		return false
+	}
+
+	group := hookSingleCommand(fn.body)
+	if group == nil || !hookPlainCompound(group) {
+		return false
+	}
+
+	child := hookSingleCommand(group.Group)
+	if child == nil || child.Subshell == nil || slices.ContainsFunc(child.Redirects, func(r *shellsyntax.Redirect) bool { return !hookDiscardedOutput(r) }) {
+		return false
+	}
+
+	stmts := child.Subshell.Statements
+	if len(stmts) == 2 {
+		set := hookNamedCommand(stmts[0], "set")
+		if set == nil || len(set.Redirects) != 0 || len(set.Words) != 2 || state.hasFunction("set") {
+			return false
+		}
+
+		if opt, _ := set.Words[1].Literal(); opt != "-C" {
+			return false
+		}
+
+		stmts = stmts[1:]
+	}
+
+	if len(stmts) != 1 {
+		return false
+	}
+
+	write := hookNamedCommand(stmts[0], "printf")
+
+	return write != nil && len(write.Redirects) == 1 && hookGroupFileOutput(write.Redirects[0]) &&
+		!hookLoopSubstitutions(write) && !hookCommandWritesDuringExpansion(write) &&
+		!hookPrintfMayWrite(write.Words[1:]) && hookEnvironmentOutput(write.Redirects) == nil
 }
 
 // An until loop can retry directory creation. The condition changes only the
@@ -306,11 +416,23 @@ func hookReadLoopInput(cmd *shellsyntax.Command) bool {
 		return true
 	}
 
-	if len(cmd.Redirects) != 1 || hookCommandWritesDuringExpansion(cmd) {
+	if len(cmd.Redirects) > 2 || hookCommandWritesDuringExpansion(cmd) {
 		return false
 	}
 
-	return hookStdinRedirect(cmd.Redirects[0])
+	input := false
+	for _, r := range cmd.Redirects {
+		if !input && hookStdinRedirect(r) {
+			input = true
+			continue
+		}
+
+		if r.FD != shellsyntax.StderrFD || r.Op != shellsyntax.RedirectOutput || !hookDiscardedOutput(r) {
+			return false
+		}
+	}
+
+	return input
 }
 
 func hookStdinRedirect(r *shellsyntax.Redirect) bool {
@@ -341,6 +463,7 @@ type hookLoopEffects struct {
 	counters       []string
 	foldedExports  []string
 	indexedAppends []string
+	indexedReads   []*shellsyntax.Word
 	helperDepth    int
 	fileWrites     bool
 	statusOnly     bool
@@ -382,6 +505,10 @@ func (effects hookLoopEffects) hasFoldedExport(name string) bool {
 }
 
 func (effects hookLoopEffects) forgetFoldedExports(state *hookSourceState) {
+	if len(effects.foldedExports) == 0 || !state.prepareBindingWrite() {
+		return
+	}
+
 	for name := range state.vars {
 		if effects.hasFoldedExport(name) {
 			delete(state.vars, name)
@@ -422,6 +549,7 @@ func (w *hookSourceWalk) hookReadLoopWrites(body *shellsyntax.File, effects *hoo
 		return false
 	}
 
+	state.bindingVersion = &hookMapVersion{}
 	state.vars = maps.Clone(state.vars)
 	state.kinds = maps.Clone(state.kinds)
 
@@ -445,7 +573,25 @@ func (w *hookSourceWalk) hookReadLoopWrites(body *shellsyntax.File, effects *hoo
 		state.markDecimal(counter)
 	}
 
-	return !slices.ContainsFunc(effects.tests, func(cmd *shellsyntax.Command) bool { return !w.hookSafeTest(cmd, state) })
+	// Both the indexed array and its subscript must survive all paths
+	// through an iteration, including writes after the lookup.
+	for _, word := range effects.indexedReads {
+		if !w.safeIndexedRead(word, state) {
+			return false
+		}
+	}
+
+	for _, cmd := range effects.tests {
+		if cmd.ReadOnlyTest {
+			if !w.hookSafeTest(cmd, state) {
+				return false
+			}
+		} else if !hookReadOnlyBracket(cmd, state) && !w.arithmeticBracket(cmd, state) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (w *hookSourceWalk) scanReadLoop(body *shellsyntax.File, effects *hookLoopEffects, state hookSourceState, root string) bool {
@@ -474,12 +620,18 @@ func (w *hookSourceWalk) scanReadLoop(body *shellsyntax.File, effects *hookLoopE
 	return true
 }
 
+// A helper's positional arguments belong to the call. A top-level shift
+// would instead affect the next iteration and the caller.
+func (effects *hookLoopEffects) localArgumentShift(stmt *shellsyntax.Statement, state hookSourceState) bool {
+	return effects.statusOnly && effects.helperDepth > 0 && hookKnownStatus(stmt, state, "shift")
+}
+
 func (w *hookSourceWalk) scanLoopCommand(stmt *shellsyntax.Statement, effects *hookLoopEffects, state hookSourceState, root string) bool {
 	cmd := stmt.Commands[0]
 	plain := hookPlainCompound(cmd)
 
 	if effects.statusOnly && hookLoopSubstitutions(cmd) {
-		return false
+		return w.recordTextPipeline(cmd, effects, state, root)
 	}
 
 	counter := hookLoopCounter(cmd, root, state.explicitBash)
@@ -489,13 +641,13 @@ func (w *hookSourceWalk) scanLoopCommand(stmt *shellsyntax.Statement, effects *h
 		return w.scanReadLoop(cmd.Group, effects, state, root)
 	case plain && cmd.ExclusiveBranches:
 		return w.scanReadLoop(cmd.Prelude, effects, state, root) && w.scanLoopArms(cmd, effects, state, root)
-	case plain && cmd.ReadOnlyTest:
+	case plain && cmd.ReadOnlyTest, hookReadOnlyBracket(cmd, state), w.arithmeticBracket(cmd, state):
 		effects.tests = append(effects.tests, cmd)
 
 		if cmd.RegexTest {
 			effects.writes = append(effects.writes, "BASH_REMATCH")
 		}
-	case w.loopReadOnly(stmt, state):
+	case effects.localArgumentShift(stmt, state), w.loopReadOnly(stmt, state):
 	case effects.allowsFileOperation(cmd, state):
 		effects.fileWrites = true
 	case w.collectLoopFunctionWrites(cmd, effects, state, root):
@@ -516,13 +668,91 @@ func (w *hookSourceWalk) scanLoopCommand(stmt *shellsyntax.Statement, effects *h
 		return w.scanLoopCase(cmd, effects, state, root)
 	case counter != "":
 		effects.counters = append(effects.counters, counter)
-	case len(cmd.Assignments) > 0 && len(cmd.Words) == 0 && len(cmd.Redirects) == 0 && !hookCommandWritesDuringExpansion(cmd):
+	case len(cmd.Assignments) > 0 && len(cmd.Words) == 0 && len(cmd.Redirects) == 0:
+		if hookCommandWritesDuringExpansion(cmd) && !w.recordIndexedReads(cmd, effects, state) {
+			return false
+		}
+
 		return w.recordLoopWrites(cmd, effects, state, root)
 	default:
 		return recordLoopRead(cmd, effects, state, root)
 	}
 
 	return true
+}
+
+func (w *hookSourceWalk) recordIndexedReads(cmd *shellsyntax.Command, effects *hookLoopEffects, state hookSourceState) bool {
+	if !state.explicitBash || effects.statusOnly || cmd.Declaration != "local" && len(cmd.Assignments) != 1 {
+		return false
+	}
+
+	for _, assignment := range cmd.Assignments {
+		if value := assignment.Value; value != nil && value.Writes {
+			if !w.safeIndexedRead(value, state) {
+				return false
+			}
+
+			effects.indexedReads = append(effects.indexedReads, value)
+		}
+	}
+
+	return true
+}
+
+// A single text pipeline in an assignment runs in a child shell. Forget
+// the destination in the caller without inferring the pipeline's output.
+func (w *hookSourceWalk) recordTextPipeline(cmd *shellsyntax.Command, effects *hookLoopEffects, state hookSourceState, root string) bool {
+	if state.lookupUnknown || len(cmd.Assignments) != 1 || len(cmd.Words) != 0 || len(cmd.Redirects) != 0 || cmd.Declaration != "" {
+		return false
+	}
+
+	value := cmd.Assignments[0].Value
+	if value == nil || value.Writes || value.Expands || len(value.Parts) != 1 || value.Parts[0].Kind != shellsyntax.PartSubstitution {
+		return false
+	}
+
+	tree := value.Parts[0].Tree
+	if tree == nil || tree.OmittedExecution || len(tree.Statements) != 1 {
+		return false
+	}
+
+	stmt := tree.Statements[0]
+	if stmt.Background || stmt.Next == shellsyntax.Background || len(stmt.Commands) < 2 || len(stmt.Pipes) != len(stmt.Commands)-1 {
+		return false
+	}
+
+	for _, stage := range stmt.Commands {
+		if !w.trace.work.Spend(1) || len(stage.Redirects) != 0 || hookLoopSubstitutions(stage) ||
+			(!hookPipelineStage(stage, state) && !hookLiteralSedDeletion(stage, state)) {
+			return false
+		}
+	}
+
+	return w.recordLoopWrites(cmd, effects, state, root)
+}
+
+// Only the literal form sed -E 's/pattern//' with no trailing instructions.
+func hookLiteralSedDeletion(cmd *shellsyntax.Command, state hookSourceState) bool {
+	if len(cmd.Words) != 3 || len(cmd.Assignments) != 0 || state.hasFunction("sed") {
+		return false
+	}
+
+	name, _ := cmd.Words[0].Literal()
+	option, _ := cmd.Words[1].Literal()
+	script, known := cmd.Words[2].Literal()
+
+	if name != "sed" || option != "-E" || !known || len(script) > maxHookSourceValue {
+		return false
+	}
+
+	pattern, ok := strings.CutPrefix(script, "s/")
+	if !ok {
+		return false
+	}
+
+	pattern, ok = strings.CutSuffix(pattern, "//")
+
+	return ok && pattern != "" && !strings.ContainsAny(pattern, "/\\\n\r\x00")
 }
 
 func recordLoopRead(cmd *shellsyntax.Command, effects *hookLoopEffects, state hookSourceState, root string) bool {
@@ -578,7 +808,7 @@ func hookLoopCounter(cmd *shellsyntax.Command, root string, explicitBash bool) s
 }
 
 func hookScalarCaseSelector(word *shellsyntax.Word) bool {
-	if hookTestOperand(word) {
+	if hookTestOperand(word) || hookQuotedScalarOperand(word) && !hookWordHasSubstitution(word) {
 		return true
 	}
 
@@ -600,10 +830,12 @@ func (w *hookSourceWalk) collectLoopFunctionWrites(cmd *shellsyntax.Command, eff
 		return false
 	}
 
-	// A status helper can read paths, write ordinary variables, and append
-	// output. Substitutions in its body need their own execution contexts.
+	// Helpers may update ordinary variables and append output. Only
+	// self-contained text pipelines are accepted as substitutions.
 	child := state.child()
 	child.canReturn = true
+	// This summary covers every call, including calls with different argv.
+	child.positional = hookSourceArguments{}
 	child.locals = map[string]hookSourceLocal{}
 	helper := hookLoopEffects{statusOnly: true, helperDepth: effects.helperDepth + 1}
 
@@ -615,6 +847,7 @@ func (w *hookSourceWalk) collectLoopFunctionWrites(cmd *shellsyntax.Command, eff
 	// caller unless a stronger model can prove that it was local.
 	effects.writes = append(effects.writes, helper.writes...)
 	effects.writes = append(effects.writes, helper.counters...)
+	effects.indexedAppends = append(effects.indexedAppends, helper.indexedAppends...)
 	effects.tests = append(effects.tests, helper.tests...)
 	effects.foldedExports = append(effects.foldedExports, helper.foldedExports...)
 	effects.fileWrites = effects.fileWrites || helper.fileWrites
@@ -785,6 +1018,13 @@ func (w *hookSourceWalk) recordLoopWrites(cmd *shellsyntax.Command, effects *hoo
 			return false
 		}
 
+		if cmd.Declaration == "" && assignment.Value != nil && w.decimalBinding(assignment.Name, state) {
+			if literal, known := assignment.Value.Literal(); known && decimalDigits(literal) {
+				effects.counters = append(effects.counters, assignment.Name)
+				continue
+			}
+		}
+
 		if cmd.Declaration == "" && assignment.Value != nil && assignment.Value.ArrayAppend &&
 			state.explicitBash && state.kinds[assignment.Name].indexedArray() {
 			effects.indexedAppends = append(effects.indexedAppends, assignment.Name)
@@ -806,7 +1046,7 @@ func (w *hookSourceWalk) loopReadOnly(stmt *shellsyntax.Statement, state hookSou
 		return true
 	}
 
-	if hookReadOnlyBracket(cmd, state) || hookCommandLookupProbe(cmd, state) || hookGitProbe(cmd, state) ||
+	if hookCommandLookupProbe(cmd, state) || hookGitProbe(cmd, state) ||
 		hookKnownStatus(stmt, state, "continue") || hookKnownStatus(stmt, state, "break") ||
 		hookKnownStatus(stmt, state, ":") || hookKnownStatus(stmt, state, "true") || hookKnownStatus(stmt, state, "false") {
 		return true
@@ -892,4 +1132,54 @@ func hookVariableName(name string) bool {
 	}
 
 	return true
+}
+
+// A first iteration can be reachable even if the body has no proven
+// invariant. Keep the loop gap and never export this speculative state.
+func (w *hookSourceWalk) traceFirstWhileBody(e *File, view source.View, cmd *shellsyntax.Command, state hookSourceState, chain []report.SourceRef) {
+	if cmd.Until || w.tracingLoop || !state.explicitBash || len(cmd.Prelude.Statements) != 1 {
+		return
+	}
+
+	call := hookSingleCommand(cmd.Prelude)
+	if call == nil || len(call.Words) == 0 || len(call.Redirects)+len(call.Assignments) != 0 {
+		return
+	}
+
+	name, _ := call.Words[0].Literal()
+
+	fn, ok := state.singleFunction(name)
+	if !ok || hookPredicateFails(fn.body, state) {
+		return
+	}
+
+	w.tracingLoop = true
+	defer func() { w.tracingLoop = false }()
+
+	out := w.andOr(e, view, cmd.Prelude.Statements, state.clone(), chain, false)
+	if out.success != nil {
+		w.commands(e, view, cmd.Alternatives[0], *out.success, chain, false)
+	}
+}
+
+// A simple predicate with an unconditional failure cannot enter the
+// loop. Function calls normally merge their return statuses.
+func hookPredicateFails(body *shellsyntax.File, state hookSourceState) bool {
+	if group := hookSingleCommand(body); group != nil && group.Group != nil {
+		body = group.Group
+	}
+
+	cmd := hookSingleCommand(body)
+	if cmd == nil {
+		return false
+	}
+
+	if hookFixedReturn(cmd, state) {
+		value, _ := cmd.Words[1].Literal()
+		status, err := strconv.ParseUint(value, 10, 8)
+
+		return err == nil && status != 0
+	}
+
+	return hookKnownStatus(body.Statements[0], state, builtinFalse)
 }

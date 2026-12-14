@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/skarm/scout/internal/syntax/source"
@@ -144,6 +145,10 @@ func (p *declarationProjection) projectCommand(c *Command, cmd syntax.Command, d
 	case *syntax.CallExpr:
 		p.projectAssignments(c, n.Assigns, depth)
 
+		if len(n.Assigns) == 0 && len(n.Args) == 2 && p.projectDefaultAssignment(c, n.Args, depth) {
+			return
+		}
+
 		for _, w := range n.Args {
 			c.Words = append(c.Words, p.word(w, depth+1))
 		}
@@ -153,6 +158,48 @@ func (p *declarationProjection) projectCommand(c *Command, cmd syntax.Command, d
 	default:
 		p.projectCompound(c, cmd, depth)
 	}
+}
+
+// Only the two-word form : "${name:=literal}" has no other operands
+// whose evaluation could depend on when this assignment takes place.
+func (p *declarationProjection) projectDefaultAssignment(c *Command, args []*syntax.Word, depth int) bool {
+	if p.text[args[0].Pos().Offset():args[0].End().Offset()] != ":" || len(args[1].Parts) != 1 {
+		return false
+	}
+
+	quoted, ok := args[1].Parts[0].(*syntax.DblQuoted)
+	if !ok || quoted.Dollar || len(quoted.Parts) != 1 {
+		return false
+	}
+
+	param, ok := quoted.Parts[0].(*syntax.ParamExp)
+	if !ok || !simpleNamedParameter(param) || param.Index != nil || param.Exp == nil || param.Exp.Op != syntax.AssignUnsetOrNull {
+		return false
+	}
+
+	operand := param.Exp.Word
+	if operand == nil || len(operand.Parts) != 1 {
+		return false
+	}
+
+	if _, ok := operand.Parts[0].(*syntax.Lit); !ok {
+		return false
+	}
+
+	value := p.word(operand, depth+1)
+	if text, literal := value.Literal(); !literal || text != p.text[value.Span.Start:value.Span.End] {
+		return false
+	}
+
+	part := Part{Span: declarationSpan(param), Kind: PartParameterAssignDefault, Text: param.Param.Value, Quoted: true, Operand: value}
+	c.Words = []*Word{p.word(args[0], depth+1), {Span: declarationSpan(args[1]), Quoted: true, Writes: true, Parts: []Part{part}}}
+
+	return true
+}
+
+func simpleNamedParameter(n *syntax.ParamExp) bool {
+	return n.Param != nil && shellIdentifier(n.Param.Value) && !n.Excl && !n.Length &&
+		n.Repl == nil && n.Slice == nil && n.NestedParam == nil
 }
 
 func (p *declarationProjection) declarationAssignments(c *Command, n *syntax.DeclClause, depth int) {
@@ -188,6 +235,11 @@ func (p *declarationProjection) declarationAssignments(c *Command, n *syntax.Dec
 		}
 
 		if a.Naked {
+			if c.Declaration == "declare" {
+				// Keep extra names visible when checking a single array initializer.
+				c.DeclarationArgs = append(c.DeclarationArgs, &Word{Span: declarationSpan(a), Parts: []Part{{Kind: PartLiteral, Text: a.Name.Value}}})
+			}
+
 			if a.Index != nil || a.Array != nil {
 				p.omittedExecution = true
 				c.Invalidates = []string{"*"}
@@ -245,6 +297,12 @@ func (p *declarationProjection) projectCompound(c *Command, cmd syntax.Command, 
 		if n.Name != nil {
 			c.FunctionName = n.Name.Value
 			c.FunctionBody = &File{Statements: p.statement(n.Body, depth+1)}
+
+			if len(n.Body.Redirs) > 0 && len(c.FunctionBody.Statements) == 1 {
+				for _, body := range c.FunctionBody.Statements[0].Commands {
+					body.FunctionRedirect = true
+				}
+			}
 		}
 	default:
 		p.projectControl(c, cmd, depth)
@@ -316,7 +374,8 @@ func whileAssignmentNames(cond, body *File) []string {
 	}
 
 	predicate := plainLoopCommand(cond.Statements[0])
-	if predicate == nil || !predicate.ReadOnlyTest || predicate.RegexTest || len(predicate.NumericTest) != 0 || len(predicate.IndirectTest) != 0 {
+	if predicate == nil || !predicate.ReadOnlyTest || predicate.RegexTest ||
+		len(predicate.NumericTest)+len(predicate.IndirectTest)+len(predicate.IndexedTest) != 0 {
 		return nil
 	}
 
@@ -403,7 +462,9 @@ func (p *declarationProjection) readOnlyTest(c *Command, test syntax.TestExpr, d
 		}
 	case *syntax.UnaryTest:
 		switch n.Op {
-		case syntax.TsNot, syntax.TsEmpStr, syntax.TsNempStr, syntax.TsDirect, syntax.TsExists, syntax.TsRegFile, syntax.TsRead, syntax.TsWrite, syntax.TsExec, syntax.TsNoEmpty, syntax.TsSmbLink:
+		case syntax.TsNot, syntax.TsEmpStr, syntax.TsNempStr, syntax.TsDirect, syntax.TsExists, syntax.TsRegFile, syntax.TsRead, syntax.TsWrite, syntax.TsExec, syntax.TsNoEmpty, syntax.TsSmbLink,
+			syntax.TsCharSp, syntax.TsBlckSp, syntax.TsNmPipe, syntax.TsSocket, syntax.TsSticky,
+			syntax.TsGIDSet, syntax.TsUIDSet, syntax.TsGrpOwn, syntax.TsUsrOwn, syntax.TsModif:
 			return p.readOnlyTest(c, n.X, depth+1)
 		case syntax.TsFdTerm:
 			word, ok := n.X.(*syntax.Word)
@@ -492,6 +553,11 @@ func (p *declarationProjection) nonemptyParameterTest(expr syntax.TestExpr) stri
 }
 
 func projectControlOperand(c *Command, word *Word) bool {
+	if indexedControlOperand(word) {
+		c.IndexedTest = append(c.IndexedTest, word)
+		return true
+	}
+
 	if len(word.Parts) == 1 && word.Parts[0].Kind == PartParameterIndirect {
 		c.IndirectTest = append(c.IndirectTest, word.Parts[0].Text)
 		return true
@@ -505,6 +571,23 @@ func projectControlOperand(c *Command, word *Word) bool {
 	return safe
 }
 
+func indexedControlOperand(word *Word) bool {
+	checked := false
+
+	for _, part := range word.Parts {
+		if part.ArrayIndex != nil || part.SliceOffset != "" {
+			checked = true
+			continue
+		}
+
+		if !sideEffectFreePart(part.Kind) || part.Tree != nil || part.Operand != nil {
+			return false
+		}
+	}
+
+	return checked
+}
+
 func readOnlyExpansion(word *Word, allowArray bool) (hasSubstitution, safe bool) {
 	if word.Writes {
 		return false, false
@@ -516,7 +599,7 @@ func readOnlyExpansion(word *Word, allowArray bool) (hasSubstitution, safe bool)
 			continue
 		}
 
-		if !sideEffectFreePart(part.Kind) && !(allowArray && (part.Kind == PartParameterArrayAll || part.Kind == PartParameterArrayAllDefaultEmpty)) {
+		if !sideEffectFreePart(part.Kind) && !(allowArray && (part.Kind == PartParameterArrayAll || part.Kind == PartParameterArrayAllDefaultEmpty || part.Kind == partParameterArrayFields)) {
 			return false, false
 		}
 	}
@@ -541,7 +624,7 @@ func sideEffectFreeWord(word *Word) bool {
 func sideEffectFreePart(kind string) bool {
 	switch kind {
 	case PartLiteral, PartParameter, PartParameterDefaultDot, PartParameterDefaultEmpty, PartParameterTrimNewline,
-		PartParameterScriptDir, PartParameterReplaceAll, PartParameterBashSource, PartParameterValue, PartParameterLength, partParameterArrayJoin:
+		PartParameterScriptDir, PartParameterReplaceAll, PartParameterBashSource, PartParameterBashSourceDir, PartParameterValue, PartParameterLength, partParameterArrayJoin:
 		return true
 	default:
 		return false
@@ -648,23 +731,38 @@ func (p *declarationProjection) wordPart(out *Word, x syntax.WordPart, quoted bo
 
 		return nil
 	case *syntax.ParamExp:
+		if p.projectArraySliceJoin(n, &part, depth) {
+			out.Writes = true
+			break
+		}
+
+		if p.projectArrayRead(n, &part, depth) {
+			out.Expands = true
+			break
+		}
+
 		if p.projectIndirectParameter(n, &part, depth) {
 			out.Writes = true // Requires a proof of the referent at runtime.
 			break
 		}
 
-		if p.projectReadOnlyReplacement(n, &part) {
+		p.parameterPart(out, n, &part)
+
+		if part.Replacement == nil && p.projectReadOnlyReplacement(n, &part) {
 			break
 		}
 
-		p.parameterPart(out, n, &part)
+		if p.arithmeticDefault(n, &part, depth) {
+			out.Writes = true
+			break
+		}
 
 		if !p.readOnlyParameter(n, &part, depth) {
 			out.Writes = true
 			p.omittedExecution = true
 		}
 
-		out.Writes = out.Writes || part.ArrayIndex != nil
+		out.Writes = out.Writes || part.ArrayIndex != nil || part.SliceOffset != ""
 	case *syntax.ArithmExp:
 		out.Expands, out.Writes = true, true
 
@@ -700,13 +798,13 @@ func (p *declarationProjection) wordPart(out *Word, x syntax.WordPart, quoted bo
 // These replacements read shell data without evaluating arithmetic or commands.
 // Their values still depend on runtime data or locale.
 func (p *declarationProjection) projectReadOnlyReplacement(n *syntax.ParamExp, part *Part) bool {
-	if !part.Quoted || n.Param == nil || !shellIdentifier(n.Param.Value) || n.Repl == nil || n.Index != nil || n.Excl {
+	if n.Repl == nil || n.Index != nil || n.Excl || n.NestedParam != nil || n.Length || n.Param == nil || !(shellIdentifier(n.Param.Value) || digits(n.Param.Value)) {
 		return false
 	}
 
 	raw := p.text[part.Span.Start:part.Span.End]
-	if raw == "${"+n.Param.Value+"//[[:space:]]/}" {
-		part.Kind, part.Text, part.SingleField = PartParameterValue, n.Param.Value, true
+	if readOnlyPatternReplacement(n.Repl) || (!n.Repl.All || digits(n.Param.Value)) && literalReplacementOperands(n.Repl) != nil {
+		part.Kind, part.SingleField = PartParameterValue, part.Quoted
 		return true
 	}
 
@@ -717,7 +815,9 @@ func (p *declarationProjection) projectReadOnlyReplacement(n *syntax.ParamExp, p
 		return false
 	}
 
-	part.Kind, part.Text, part.SingleField = PartParameterValue, n.Param.Value, true
+	// Replacing a leading tilde with a scalar is read-only. Outside an
+	// assignment, the unquoted result can still split into several words.
+	part.Kind, part.Text, part.SingleField = PartParameterValue, n.Param.Value, part.Quoted
 
 	return true
 }
@@ -729,7 +829,7 @@ func (p *declarationProjection) readOnlyParameter(n *syntax.ParamExp, part *Part
 
 	if n.Index != nil {
 		if !p.readOnlyArrayParameter(n, *part) {
-			if !plainIndexedParameter(n) {
+			if !plainIndexedParameter(n) && !p.readOnlyIndexedExpansion(n, depth) {
 				return false
 			}
 
@@ -745,7 +845,26 @@ func (p *declarationProjection) readOnlyParameter(n *syntax.ParamExp, part *Part
 	}
 
 	if n.Slice != nil {
-		return p.literalSliceIndex(n.Slice.Offset) && p.literalSliceIndex(n.Slice.Length)
+		if !p.literalSliceBound(n.Slice.Length) {
+			return false
+		}
+
+		if p.literalSliceBound(n.Slice.Offset) {
+			return true
+		}
+
+		if !part.Quoted || n.Index != nil || n.Length || !shellIdentifier(part.Text) {
+			return false
+		}
+
+		offset := p.scalarSliceOffset(n.Slice.Offset, depth+1)
+		if offset == nil || offset.Inner != nil || offset.Name == "" {
+			return false
+		}
+
+		part.Kind, part.SliceOffset = PartParameterValue, offset.Name
+
+		return true
 	}
 
 	if n.Exp == nil || part.Kind != PartParameter {
@@ -779,6 +898,40 @@ func (p *declarationProjection) readOnlyParameter(n *syntax.ParamExp, part *Part
 	}
 }
 
+// The index needs the same proof as an ordinary indexed read. Keep the
+// result unknown since pattern matching and fallback depend on the input.
+func (p *declarationProjection) readOnlyIndexedExpansion(n *syntax.ParamExp, depth int) bool {
+	if !simpleNamedParameter(n) || n.Exp == nil {
+		return false
+	}
+
+	switch n.Exp.Op {
+	case syntax.DefaultUnset, syntax.DefaultUnsetOrNull:
+		_, literal := p.word(n.Exp.Word, depth+1).Literal()
+
+		return literal
+	case syntax.RemSmallPrefix, syntax.RemLargePrefix, syntax.RemSmallSuffix, syntax.RemLargeSuffix:
+		if n.Exp.Word == nil {
+			return true
+		}
+
+		// Literal glob syntax and quoted text can be used as patterns.
+		// Reject every expansion here, including dynamic glob fragments.
+		return !slices.ContainsFunc(n.Exp.Word.Parts, func(part syntax.WordPart) bool {
+			switch part := part.(type) {
+			case *syntax.Lit:
+				return strings.ContainsAny(part.Value, "$`~")
+			case *syntax.SglQuoted:
+				return part.Dollar
+			default:
+				return true
+			}
+		})
+	default:
+		return false
+	}
+}
+
 func literalParameterPrefix(op syntax.ParExpOperator, word *Word) string {
 	if op != syntax.RemSmallPrefix {
 		return ""
@@ -799,7 +952,7 @@ func singleFieldParameterOperand(n *syntax.ParamExp, operand *Word) bool {
 
 	for _, part := range operand.Parts {
 		switch part.Kind {
-		case PartLiteral, PartSubstitution, PartParameterDefaultDot, PartParameterDefaultEmpty, PartParameterScriptDir, PartParameterBashSource:
+		case PartLiteral, PartSubstitution, PartParameterDefaultDot, PartParameterDefaultEmpty, PartParameterScriptDir, PartParameterBashSource, PartParameterBashSourceDir:
 		case PartParameter:
 			if part.Text == "@" || part.Text == "*" || operand.Expands {
 				return false
@@ -816,6 +969,82 @@ func singleFieldParameterOperand(n *syntax.ParamExp, operand *Word) bool {
 	return true
 }
 
+// Keep key enumeration and conditional array expansion separate from
+// scalar reads. Both can produce a variable number of fields.
+func (p *declarationProjection) projectArrayRead(n *syntax.ParamExp, part *Part, depth int) bool {
+	if n.Index == nil || n.Length || n.Slice != nil || n.Repl != nil || n.NestedParam != nil || n.Param == nil || !shellIdentifier(n.Param.Value) {
+		return false
+	}
+
+	name := n.Param.Value
+	if n.Exp != nil && n.Exp.Op == syntax.AlternateUnset && p.text[part.Span.Start:part.Span.End] == "${"+name+`[@]+"${`+name+`[@]}"}` {
+		part.Kind, part.Text = partParameterArrayFields, name
+		return true
+	}
+
+	index := p.text[n.Index.Pos().Offset():n.Index.End().Offset()]
+	all := index == "@" || index == "*"
+
+	if n.Excl {
+		if !part.Quoted || !all || n.Exp != nil {
+			return false
+		}
+
+		part.Kind, part.Text = partParameterArrayFields, n.Param.Value
+
+		return true
+	}
+
+	if n.Exp == nil || (!all && !digits(index)) {
+		return false
+	}
+
+	switch n.Exp.Op {
+	case syntax.DefaultUnset, syntax.DefaultUnsetOrNull:
+		// A fixed subscript with a literal fallback is read-only even
+		// outside quotes. The caller still marks the word as expanding.
+		if all {
+			return false
+		}
+	case syntax.AlternateUnset, syntax.AlternateUnsetOrNull:
+		if !part.Quoted {
+			return false
+		}
+	default:
+		return false
+	}
+
+	if _, literal := p.word(n.Exp.Word, depth+1).Literal(); !literal {
+		return false
+	}
+
+	part.Kind, part.Text = PartParameterValue, n.Param.Value
+
+	return true
+}
+
+func (p *declarationProjection) projectArraySliceJoin(n *syntax.ParamExp, part *Part, depth int) bool {
+	index, ok := n.Index.(*syntax.Word)
+	if !ok || !part.Quoted || !simpleNamedSlice(n) || !p.literalSliceBound(n.Slice.Length) ||
+		p.text[index.Pos().Offset():index.End().Offset()] != "*" {
+		return false
+	}
+
+	offset := p.scalarSliceOffset(n.Slice.Offset, depth+1)
+	if offset == nil || offset.Inner != nil || offset.Name == "" {
+		return false
+	}
+
+	part.Kind, part.Text, part.SliceOffset = PartParameterArraySliceJoin, n.Param.Value, offset.Name
+
+	return true
+}
+
+func simpleNamedSlice(n *syntax.ParamExp) bool {
+	return n.Param != nil && shellIdentifier(n.Param.Value) && !n.Excl && !n.Length &&
+		n.Repl == nil && n.Exp == nil && n.NestedParam == nil && n.Slice != nil
+}
+
 func (p *declarationProjection) readOnlyArrayParameter(n *syntax.ParamExp, part Part) bool {
 	index, ok := n.Index.(*syntax.Word)
 	if !ok || n.Param == nil || n.Repl != nil || n.Slice != nil {
@@ -823,7 +1052,7 @@ func (p *declarationProjection) readOnlyArrayParameter(n *syntax.ParamExp, part 
 	}
 
 	if part.Kind == PartParameterArrayAll || part.Kind == PartParameterArrayAllDefaultEmpty ||
-		part.Kind == partParameterArrayJoin || part.Kind == PartParameterLength || part.Kind == PartParameterBashSource {
+		part.Kind == partParameterArrayJoin || part.Kind == PartParameterLength || part.Kind == PartParameterBashSource || part.Kind == PartParameterBashSourceDir {
 		return true
 	}
 
@@ -835,6 +1064,14 @@ func (p *declarationProjection) readOnlyArrayParameter(n *syntax.ParamExp, part 
 		n.Param.Value == "BASH_VERSINFO" && (n.Exp == nil || n.Exp.Op == syntax.DefaultUnsetOrNull && p.literalSliceIndex(n.Exp.Word))
 }
 
+func (p *declarationProjection) literalSliceBound(expr syntax.ArithmExpr) bool {
+	if unary, ok := expr.(*syntax.UnaryArithm); ok && (unary.Op == syntax.Plus || unary.Op == syntax.Minus) {
+		expr = unary.X
+	}
+
+	return p.literalSliceIndex(expr)
+}
+
 func (p *declarationProjection) literalSliceIndex(expr syntax.ArithmExpr) bool {
 	if expr == nil {
 		return true
@@ -843,6 +1080,10 @@ func (p *declarationProjection) literalSliceIndex(expr syntax.ArithmExpr) bool {
 	word, ok := expr.(*syntax.Word)
 
 	return ok && (word == nil || digits(p.text[word.Pos().Offset():word.End().Offset()]))
+}
+
+func requiredScalar(raw, name string) bool {
+	return shellIdentifier(name) && (raw == "${"+name+":?}" || raw == "${"+name+"?}")
 }
 
 func (p *declarationProjection) parameterPart(out *Word, n *syntax.ParamExp, part *Part) {
@@ -869,6 +1110,9 @@ func (p *declarationProjection) parameterPart(out *Word, n *syntax.ParamExp, par
 			case raw == "${BASH_SOURCE[0]}" || raw == "${BASH_SOURCE[0]:-$0}":
 				part.Kind = PartParameterBashSource
 				return
+			case raw == "${BASH_SOURCE[0]%/*}":
+				part.Kind = PartParameterBashSourceDir
+				return
 			case raw == "${"+part.Text+"[@]}" && shellIdentifier(part.Text):
 				part.Kind, out.Expands = PartParameterArrayAll, true
 				return
@@ -881,7 +1125,12 @@ func (p *declarationProjection) parameterPart(out *Word, n *syntax.ParamExp, par
 			case raw == "${"+part.Text+":-.}":
 				part.Kind = PartParameterDefaultDot
 				return
-			case raw == "${"+part.Text+":-}":
+			case requiredScalar(raw, part.Text):
+				// The shell may terminate here. Require proof of the binding
+				// before allowing a consumer to continue through the word.
+				part.Kind, out.Writes = PartParameterRequired, true
+				return
+			case raw == "${"+part.Text+":-}" || raw == "${"+part.Text+"-}" && digits(part.Text):
 				part.Kind = PartParameterDefaultEmpty
 				return
 			case raw == "${"+part.Text+`%$'\n'}`:
@@ -905,7 +1154,7 @@ func (p *declarationProjection) parameterPart(out *Word, n *syntax.ParamExp, par
 // Project the shape, not the effect. The referenced parameter name may
 // contain an arithmetic index until the hook walk proves a plain identifier.
 func (p *declarationProjection) projectIndirectParameter(n *syntax.ParamExp, part *Part, depth int) bool {
-	if !part.Quoted || !n.Excl || n.Param == nil || !shellIdentifier(n.Param.Value) || n.Index != nil || n.Slice != nil ||
+	if !part.Quoted || !n.Excl || n.Param == nil || !indirectParameterName(n.Param.Value) || n.Index != nil || n.Slice != nil ||
 		n.Repl != nil || n.Length || n.NestedParam != nil {
 		return false
 	}
@@ -926,6 +1175,10 @@ func (p *declarationProjection) projectIndirectParameter(n *syntax.ParamExp, par
 	part.Kind, part.Text, part.Operand = PartParameterIndirect, n.Param.Value, fallback
 
 	return true
+}
+
+func indirectParameterName(name string) bool {
+	return shellIdentifier(name) || digits(name) && name[0] != '0'
 }
 
 func declarationLiteral(value string, quoted bool, out *Word) string {
@@ -1084,6 +1337,12 @@ func (p *declarationProjection) projectAssignments(c *Command, assignments []*sy
 
 func (p *declarationProjection) assignmentWord(a *syntax.Assign, depth int) *Word {
 	if a.Array != nil && a.Index == nil {
+		if !a.Append && len(a.Array.Elems) == 1 && a.Array.Elems[0].Index == nil && a.Array.Elems[0].Value != nil {
+			if part := p.forArraySlice(a.Array.Elems[0].Value, depth+1); part != nil {
+				return &Word{Span: declarationSpan(a.Array), Writes: true, Expands: true, ArraySlice: part}
+			}
+		}
+
 		value := p.arrayAssignmentWord(a.Array, depth)
 		value.IndexedArray = !a.Append && !value.Writes
 		value.ArrayAppend = a.Append && !value.Writes
@@ -1106,10 +1365,12 @@ func (p *declarationProjection) assignmentWord(a *syntax.Assign, depth int) *Wor
 }
 
 func (p *declarationProjection) arrayAssignmentWord(arr *syntax.ArrayExpr, depth int) *Word {
-	value := &Word{Span: declarationSpan(arr), Expands: true, DecimalElements: true, FixedArraySize: len(arr.Elems) + 1}
+	value := &Word{Span: declarationSpan(arr), Expands: true, LiteralElements: true, DecimalElements: true, FixedArraySize: len(arr.Elems) + 1}
 	for _, element := range arr.Elems {
 		if !p.step(depth) || element.Index != nil || element.Value == nil {
+			value.LiteralElements = false
 			value.Writes, p.omittedExecution = true, true
+
 			break
 		}
 
@@ -1119,6 +1380,7 @@ func (p *declarationProjection) arrayAssignmentWord(arr *syntax.ArrayExpr, depth
 		}
 
 		literal, known := part.Literal()
+		value.LiteralElements = value.LiteralElements && known
 		value.DecimalElements = value.DecimalElements && known && digits(literal)
 
 		if !known && !fixedArrayElement(part) {
