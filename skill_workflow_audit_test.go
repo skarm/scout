@@ -18,7 +18,6 @@ func TestSkillWorkflowRuntimeEdgeCases(t *testing.T) {
 	python := frontend.BackendFor("python").Available
 	node := scriptsyntax.Available()
 	opts.Checks.Python = python
-	s := testScanner(t, opts)
 
 	const (
 		pythonLaunch = "python3 -I -S ./out.py > report.json"
@@ -78,7 +77,7 @@ func TestSkillWorkflowRuntimeEdgeCases(t *testing.T) {
 				writeWorkflowFile(t, root, name, content)
 			}
 
-			run, _ := s.Scan(t.Context(), Path(root))
+			run := scanWorkflowFixture(t, opts, root)
 			section := run.Targets[0].Analysis.SkillWorkflows
 			if section == nil || len(section.Examples) != 1 {
 				t.Fatalf("missing workflow result: %+v", section)
@@ -93,12 +92,11 @@ func TestSkillWorkflowRuntimeEdgeCases(t *testing.T) {
 }
 
 func TestSkillWorkflowAfterReferenceDefinition(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	code := workflowMarkdown("printf '%s\\n' '{\"items\":[]}' > report.json", "items", "report.json")
 	code = strings.Replace(code, "```sh", "[reference]: ./notes.md\n\n```sh", 1)
 	root := workflowDirectory(t, code, "", "")
 
-	run, _ := s.Scan(t.Context(), Path(root))
+	run := scanWorkflowFixture(t, basicOptions(), root)
 	section := run.Targets[0].Analysis.SkillWorkflows
 	if section == nil || section.Matches != 1 {
 		t.Fatalf("example after a reference definition was not recognized: %+v", section)
@@ -106,7 +104,6 @@ func TestSkillWorkflowAfterReferenceDefinition(t *testing.T) {
 }
 
 func TestSkillWorkflowRetainsOnlyReferencedInputs(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	root := workflowDirectory(t, workflowMarkdown("sh ./zzz.sh > report.json", "items", "report.json"),
 		"zzz.sh", "printf '%s\\n' '{\"items\":[]}'\n")
 
@@ -115,7 +112,7 @@ func TestSkillWorkflowRetainsOnlyReferencedInputs(t *testing.T) {
 		writeWorkflowFile(t, root, fmt.Sprintf("other/%02d.ps1", i), payload)
 	}
 
-	run, _ := s.Scan(t.Context(), Path(root))
+	run := scanWorkflowFixture(t, basicOptions(), root)
 	section := run.Targets[0].Analysis.SkillWorkflows
 	if section == nil || section.Matches != 1 {
 		t.Fatalf("unrelated helpers depleted the workflow input budget: %+v", section)
@@ -123,13 +120,12 @@ func TestSkillWorkflowRetainsOnlyReferencedInputs(t *testing.T) {
 }
 
 func TestSkillWorkflowTypeScriptModuleBoundary(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	root := t.TempDir()
 	writeWorkflowFile(t, root, "node_modules/sample/SKILL.md",
 		workflowMarkdown("node ./out.ts > report.json", "items", "report.json"))
 	writeWorkflowFile(t, root, "node_modules/sample/out.ts", "console.log(JSON.stringify({items: null} as const));\n")
 
-	run, _ := s.Scan(t.Context(), Path(root))
+	run := scanWorkflowFixture(t, basicOptions(), root)
 	section := run.Targets[0].Analysis.SkillWorkflows
 	if section == nil || len(section.Examples) != 1 || section.Examples[0].Reason != report.WorkflowRuntime {
 		t.Fatalf("accepted TS type stripping below node_modules: %+v", section)
@@ -137,7 +133,6 @@ func TestSkillWorkflowTypeScriptModuleBoundary(t *testing.T) {
 }
 
 func TestSkillWorkflowCapturedDirectoryPaths(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	const printf = "printf '%s\\n' '{\"items\":[]}' > "
 	for _, tc := range []struct {
 		name, output, directory string
@@ -150,7 +145,7 @@ func TestSkillWorkflowCapturedDirectoryPaths(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := workflowDirectory(t, workflowMarkdown(printf+tc.output, "items", tc.output), "", "")
-			baseline, _ := s.Scan(t.Context(), Path(root))
+			baseline := scanWorkflowFixture(t, basicOptions(), root)
 
 			if tc.directory != "" {
 				if err := os.MkdirAll(filepath.Join(root, tc.directory), 0o750); err != nil {
@@ -158,7 +153,7 @@ func TestSkillWorkflowCapturedDirectoryPaths(t *testing.T) {
 				}
 			}
 
-			run, _ := s.Scan(t.Context(), Path(root))
+			run := scanWorkflowFixture(t, basicOptions(), root)
 			analysis := run.Targets[0].Analysis
 			section := analysis.SkillWorkflows
 			if section == nil || len(section.Examples) != 1 || section.Examples[0].Status != tc.want {

@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/skarm/scout/internal/analysis/document"
@@ -29,6 +31,24 @@ func workflowTime() time.Time { return time.Unix(1, 0).UTC() }
 
 func workflowMarkdown(producer, key, input string) string {
 	return workflowHeader + "```sh\n" + producer + "\njq -e 'has(\"" + key + "\")' " + input + "\n```\n"
+}
+
+// Keep runner scheduling delays out of the 25 ms advisory budget. These
+// fixtures assert workflow semantics, including under the race detector.
+func scanWorkflowFixture(t *testing.T, opts Options, root string) report.Run {
+	t.Helper()
+
+	var run report.Run
+	var err error
+	synctest.Test(t, func(t *testing.T) {
+		run, err = testScanner(t, opts).Scan(t.Context(), Path(root))
+	})
+
+	if (err != nil && !errors.Is(err, ErrIncomplete)) || len(run.Targets) != 1 {
+		t.Fatalf("workflow scan returned %d targets, error = %v", len(run.Targets), err)
+	}
+
+	return run
 }
 
 func workflowDirectory(t testing.TB, markdown, helper, code string) string {
@@ -59,7 +79,6 @@ func writeWorkflowFile(t testing.TB, root, name, content string) {
 func TestSkillWorkflowLanguages(t *testing.T) {
 	opts := basicOptions()
 	opts.Checks.Python = frontend.BackendFor("python").Available
-	s := testScanner(t, opts)
 
 	for _, lane := range []struct {
 		name, launch, file, body, ambiguous string
@@ -89,7 +108,7 @@ func TestSkillWorkflowLanguages(t *testing.T) {
 					writeWorkflowFile(t, root, "scripts/empty.sql", "")
 				}
 
-				run, _ := s.Scan(t.Context(), Path(root))
+				run := scanWorkflowFixture(t, opts, root)
 				section := run.Targets[0].Analysis.SkillWorkflows
 				if section == nil || len(section.Examples) != 1 {
 					t.Fatalf("missing workflow evidence; section=%#v", section)
@@ -126,7 +145,6 @@ func TestSkillWorkflowLanguages(t *testing.T) {
 }
 
 func TestSkillWorkflowMarkupAndPaths(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	const producer = "printf '%s\\n' '{\"items\":null}' > report.json"
 	plain := workflowMarkdown(producer, "items", "report.json")
 	fence := strings.TrimSpace(strings.TrimPrefix(plain, workflowHeader))
@@ -164,7 +182,7 @@ func TestSkillWorkflowMarkupAndPaths(t *testing.T) {
 				writeWorkflowFile(t, root, "nested/export.sh", "printf '%s\\n' '{\"items\":null}'\n")
 			}
 
-			run, _ := s.Scan(t.Context(), Path(root))
+			run := scanWorkflowFixture(t, basicOptions(), root)
 			section := run.Targets[0].Analysis.SkillWorkflows
 			switch {
 			case tc.want == "":
@@ -184,11 +202,15 @@ func TestSkillWorkflowMarkupAndPaths(t *testing.T) {
 }
 
 func TestSkillWorkflowFormatsAndIsolation(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	code := workflowMarkdown("printf '%s\\n' '{\"records\":[]}' > report.json", "items", "report.json")
 	root := workflowDirectory(t, code, "", "")
-	run, actualErr := s.Scan(t.Context(), Path(root))
-	baseline, baselineErr := s.Scan(WithoutSkillWorkflows(t.Context()), Path(root))
+	var run, baseline report.Run
+	var actualErr, baselineErr error
+	synctest.Test(t, func(t *testing.T) {
+		s := testScanner(t, basicOptions())
+		run, actualErr = s.Scan(t.Context(), Path(root))
+		baseline, baselineErr = s.Scan(WithoutSkillWorkflows(t.Context()), Path(root))
+	})
 	if run.Targets[0].Analysis.SkillWorkflows == nil || baseline.Targets[0].Analysis.SkillWorkflows != nil {
 		t.Fatal("workflow suppression is ineffective")
 	}
@@ -259,9 +281,8 @@ func TestSkillWorkflowFormatsAndIsolation(t *testing.T) {
 }
 
 func TestSkillWorkflowDigestCannotBeMovedBetweenInspections(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	root := workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{}' > report.json", "items", "report.json"), "", "")
-	with, _ := s.Scan(t.Context(), Path(root))
+	with := scanWorkflowFixture(t, basicOptions(), root)
 
 	if with.SkillWorkflowsDigest == "" {
 		t.Fatal("fixture has no sealed advisory observations")
@@ -285,9 +306,8 @@ func TestSkillWorkflowDigestCannotBeMovedBetweenInspections(t *testing.T) {
 }
 
 func TestSkillWorkflowDigestDetectsSectionRemoval(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	root := workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{}' > report.json", "items", "report.json"), "", "")
-	run, _ := s.Scan(t.Context(), Path(root))
+	run := scanWorkflowFixture(t, basicOptions(), root)
 
 	if run.SkillWorkflowsDigest == "" || run.InspectionDigest == "" {
 		t.Fatal("fixture has no sealed advisory observations")
@@ -340,7 +360,10 @@ func TestSkillWorkflowSupplementalSealFallback(t *testing.T) {
 
 	// Display labels do not belong to the advisory work budget or the core digest.
 	baseline.Targets[0].Label = strings.Repeat("x", 3<<20)
-	result := addSkillWorkflows(t.Context(), baseline, outcomes)
+	var result report.Run
+	synctest.Test(t, func(t *testing.T) {
+		result = addSkillWorkflows(t.Context(), baseline, outcomes)
+	})
 	if result.Targets[0].Analysis.SkillWorkflows == nil || result.Digest == baseline.Digest || result.InspectionHash() != baseline.Digest {
 		t.Fatal("large display metadata prevented independent advisory sealing")
 	}
@@ -359,11 +382,10 @@ func TestSkillWorkflowSupplementalSealFallback(t *testing.T) {
 }
 
 func TestSkillWorkflowLimitsAndParserSelection(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	body := workflowMarkdown("printf '%s\\n' '{\"items\":[]}' > report.json", "items", "report.json")
 	root := workflowDirectory(t, workflowHeader+strings.Repeat(strings.TrimPrefix(body, workflowHeader)+"\n", 33), "", "")
 
-	run, _ := s.Scan(t.Context(), Path(root))
+	run := scanWorkflowFixture(t, basicOptions(), root)
 	section := run.Targets[0].Analysis.SkillWorkflows
 	if section == nil || section.Matches != 32 || section.Omitted != 1 || section.Completeness != report.Partial {
 		t.Fatalf("unexpected workflow cap: %+v", section)
@@ -371,7 +393,7 @@ func TestSkillWorkflowLimitsAndParserSelection(t *testing.T) {
 
 	python := workflowDirectory(t, workflowMarkdown("python3 -I -S ./scripts/export.py > report.json", "items", "report.json"),
 		"scripts/export.py", "import json\nprint(json.dumps({'items': []}))\n")
-	run, _ = s.Scan(t.Context(), Path(python))
+	run = scanWorkflowFixture(t, basicOptions(), python)
 	section = run.Targets[0].Analysis.SkillWorkflows
 
 	want := report.WorkflowParserDisabled
@@ -385,11 +407,13 @@ func TestSkillWorkflowLimitsAndParserSelection(t *testing.T) {
 }
 
 func TestSkillWorkflowCompareKeepsBothSides(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	before := workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{\"rows\":[]}' > report.json", "items", "report.json"), "", "")
 	after := workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{\"items\":[]}' > report.json", "items", "report.json"), "", "")
 
-	run, _ := s.Compare(t.Context(), Path(before), Path(after), DefaultCompareOptions())
+	var run report.Run
+	synctest.Test(t, func(t *testing.T) {
+		run, _ = testScanner(t, basicOptions()).Compare(t.Context(), Path(before), Path(after), DefaultCompareOptions())
+	})
 	if len(run.Targets) != 2 || run.Comparison == nil {
 		t.Fatal("missing comparison sides")
 	}
@@ -450,7 +474,6 @@ func BenchmarkMarkedSkillWorkflow(b *testing.B) {
 }
 
 func TestSkillWorkflowUnknownInventoryAndMarkdownTail(t *testing.T) {
-	s := testScanner(t, basicOptions())
 	marked := workflowMarkdown("sh ./nested/export.sh > report.json", "items", "report.json")
 	root := workflowDirectory(t, marked, "nested/export.sh", "printf '%s\\n' '{\"items\":[]}'\n")
 
@@ -463,7 +486,7 @@ func TestSkillWorkflowUnknownInventoryAndMarkdownTail(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	run, _ := s.Scan(t.Context(), Path(root))
+	run := scanWorkflowFixture(t, basicOptions(), root)
 	section := run.Targets[0].Analysis.SkillWorkflows
 	if section == nil || section.Unverified != 1 || section.Completeness != report.Partial {
 		t.Fatalf("scope gap lost: %+v", section)
@@ -471,7 +494,7 @@ func TestSkillWorkflowUnknownInventoryAndMarkdownTail(t *testing.T) {
 
 	root = workflowDirectory(t, workflowMarkdown("printf '%s\\n' '{}' > report.json", "items", "report.json"), "", "")
 	writeWorkflowFile(t, root, "nested/SKILL.md", "---\nname: missing frontmatter delimiter\n")
-	run, _ = s.Scan(t.Context(), Path(root))
+	run = scanWorkflowFixture(t, basicOptions(), root)
 	section = run.Targets[0].Analysis.SkillWorkflows
 
 	if section == nil || !section.Truncated || section.Completeness != report.Partial || section.Mismatches != 1 {

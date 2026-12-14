@@ -14,7 +14,6 @@ func TestSkillWorkflowConsumers(t *testing.T) {
 	opts := basicOptions()
 	python, node := frontend.BackendFor("python").Available, scriptsyntax.Available()
 	opts.Checks.Python = python
-	s := testScanner(t, opts)
 
 	const put = `printf '%s\n' '{"items":null}'`
 	const file = put + " > report.json\n"
@@ -45,7 +44,7 @@ func TestSkillWorkflowConsumers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := workflowDirectory(t, workflowHeader+"```sh\n"+tc.example+"\n```\n", tc.helper, tc.body)
-			run, _ := s.Scan(t.Context(), Path(root))
+			run := scanWorkflowFixture(t, opts, root)
 			section := run.Targets[0].Analysis.SkillWorkflows
 			if section == nil || len(section.Examples) != 1 {
 				t.Fatalf("example not recognized: %+v", section)
