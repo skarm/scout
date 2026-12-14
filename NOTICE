@@ -47,6 +47,15 @@ licenses/yara-x-capi-1.22.0-BSD-3-Clause.txt. Native Rust dependencies retain
 their upstream licenses. Binary distributions must include applicable third-party
 notices. No external Python workers are included.
 
+The optional embedded skill classifier uses weights learned from two datasets.
+OpenClaw, ClawHub Security Signals, copyright (c) 2026 OpenClaw, MIT
+(licenses/OpenClaw-MIT.txt), https://huggingface.co/datasets/OpenClaw/clawhub-security-signals
+and 3nesdeniz, agentic-prompt-injection-5k, CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/),
+https://huggingface.co/datasets/3nesdeniz/agentic-prompt-injection-5k.
+Scout filtered and deduplicated the documents and fitted a linear text model.
+No input documents are distributed with the model.
+
 Scout's original code is distributed under the MIT license in LICENSE.
 Third-party material retains its applicable licenses. This notice does not
 authorize relicensing third-party code or replace any third-party license.

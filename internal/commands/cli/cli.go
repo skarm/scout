@@ -16,6 +16,8 @@ import (
 const usage = `Usage:
   scout scan [flags] <target> [target...]
   scout scan [flags] --stdin NAME
+  scout classify --local SKILL.md
+  scout classify --allow-source-upload --llm-endpoint URL --llm-model MODEL [flags] SKILL.md
   scout compare [flags] <before> <after>
   scout snapshot create|compare|inspect --snapshot FILE [flags]
   scout discover [flags] [--scan -- <scan flags>]
@@ -63,6 +65,8 @@ func inspectionCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	switch args[0] {
 	case "scan", "batch":
 		return scanCommand(ctx, args[1:], os.Stdin, stdout, stderr)
+	case "classify":
+		return classifyCommand(ctx, args[1:], stdout, stderr)
 	case "compare":
 		return compareCommand(ctx, args[1:], stdout, stderr)
 	case "snapshot":

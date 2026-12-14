@@ -218,6 +218,10 @@ func (p *HTTPProvider) Complete(ctx context.Context, payload []byte) (Completion
 		return Completion{}, transportError(codeRequestEncodingFailed)
 	}
 
+	return p.sendChat(ctx, body)
+}
+
+func (p *HTTPProvider) sendChat(ctx context.Context, body []byte) (Completion, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return Completion{}, transportError(codeRequestFailed)

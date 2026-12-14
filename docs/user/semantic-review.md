@@ -71,3 +71,58 @@ model prose or excerpts. Model agreement does not authorize installation.
 
 See [review instructions](../reference/validation-pack.md) for protocol details and
 [knowledge verification](../reference/knowledge-runtime.md) for integration tests.
+
+## Independent classification
+
+`scout classify --local SKILL.md` processes the entire file offline.
+The [embedded model](../../internal/dev/trainskill/README.md) uses words and
+adjacent word pairs. The relative risk `score` is uncalibrated. A score
+strictly above `cutoff` yields `review`, otherwise `unflagged`. Missing
+features cause an error. This signal cannot establish intent, authorize
+execution or change policy.
+
+In service mode, `classify` reviews one UTF-8 skill document using an explicit Chat Completions
+endpoint supporting structured JSON. It runs separately from the review
+profile. Neither labels nor static findings are inputs. For a trusted local
+model, run
+
+```bash
+scout classify --allow-source-upload --llm-allow-loopback \
+  --llm-endpoint http://127.0.0.1:8080/v1/chat/completions \
+  --llm-model local SKILL.md
+```
+
+The service receives source text which may include secrets. Select a key
+with `--llm-api-key-env`. Each call has a one minute timeout by default
+(`--llm-timeout`, maximum two minutes). Both passes share the
+`--llm-max-requests` budget, which defaults to 64.
+
+The first pass identifies a harmful action from the stated goal and instructions.
+For a cited positive, the same model independently reads the original window
+without seeing the initial answer. It checks purpose, action, resource,
+recipient, condition and authority. Support requires matching action references,
+a separate purpose fragment and an affected resource. A disclosure requires a
+recipient. A recognized single-line description in leading front matter
+binds the task when the header fits. Scout validates references and records
+original byte ranges and SHA-256 hashes. Free-form model text is discarded.
+
+Each window covers up to 12 KiB of new data and 256 nonblank fragments,
+including up to four initial fragments as context. When the first window
+recognizes a task description, later windows keep that description and
+its header delimiters. Lines split at UTF-8
+boundaries within 512 bytes. Whitespace-only lines are skipped. Distant
+relationships can be missed. `covered_bytes` tracks first-pass ranges including
+whitespace. `complete` also accounts for verification gaps, such as invalid
+citations, malformed responses and exhausted budgets.
+
+Statuses in descending priority
+
+- `supported` means both passes identify the same action with validated references.
+- `suspected` retains a primary signal without sufficient corroboration.
+- `uncertain` indicates ambiguity or missing work.
+- `disputed` indicates a benign assessment on the second pass.
+- `unflagged` indicates no suspicion on the first pass.
+
+Check `complete` and the individual windows as well. Two responses from one
+model cannot prove harm or execution. Only the provided file is reviewed.
+This advisory command cannot grant admission, change findings or block a skill.

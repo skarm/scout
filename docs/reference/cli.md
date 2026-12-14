@@ -54,6 +54,8 @@ from `--config`. Permissions always come from the current invocation.
 ```text
 scout scan [flags] <target> [target...]
 scout scan [flags] --stdin NAME
+scout classify --local SKILL.md
+scout classify --allow-source-upload --llm-endpoint URL --llm-model MODEL [flags] SKILL.md
 scout compare [flags] <before> <after>
 scout snapshot create|compare|inspect --snapshot FILE [flags]
 scout discover [flags] [--scan -- <scan flags>]
@@ -131,6 +133,20 @@ It includes [discovery coverage](../user/discovery.md#discovery-coverage) for th
 current OS, with scope and component detail for Codex and Claude Code.
 `--scan` requires complete discovery and 1..32 roots; it returns the ordinary scan
 report and exit code. Declaration states do not establish component activation.
+
+### Independent skill classification
+
+`scout classify --local` uses the embedded offline model and emits
+`scout.local-classification/v1` JSON. Exit 0 means `unflagged`, 1 means
+`review`, and 2 means an error. Service flags cannot be combined with
+`--local`. This score never changes a `scan` decision.
+
+In service mode, `scout classify` reads one regular UTF-8 file within the default file capture
+limit. It [screens the text and verifies evidence](../user/semantic-review.md#independent-classification)
+without receiving static findings. Output is `scout.skill-classification/v1`
+JSON. For complete results, exit 0 means `unflagged` and 1 means any other
+status. Exit 2 indicates a failure or incomplete coverage. Use `scan` separately
+for admission decisions.
 
 ## Scan flags
 
@@ -239,8 +255,9 @@ See [checks and extensions](../user/inspection-profiles.md).
   than `--max-entries`.
 - `--max-entries N`: inventoried entries per target, including rejected entries;
   default `8192`, range 1..100000.
-- `--max-file-bytes N`: bytes per captured file; default `1048576` (1 MiB),
-  range 1..33554432.
+- `--max-file-bytes N`: bytes per captured file; default `33554432` (32 MiB),
+  range 1..33554432. The default follows a smaller target budget. Individual
+  analyzers may report partial coverage for large files.
 - `--max-target-bytes N`: captured bytes per target; default `33554432` (32 MiB),
   at least `--max-file-bytes` and at most `268435456`.
 - `--max-archive-bytes N`: source archive bytes per target; default `33554432`,
