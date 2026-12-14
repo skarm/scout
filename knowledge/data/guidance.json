@@ -2338,6 +2338,25 @@
       }
     ]
   },
+  "SKILL-WRITE": {
+    "explanation": "A helper linked from a no-write instruction contains a file write, either directly or under the supplied configuration.",
+    "remediation": "Keep preview mode read-only or document the files that the default invocation creates or replaces.",
+    "review_checks": [
+      "Compare the cited instruction with the helper call and any cited configuration value.",
+      "Verify the intended working directory, defaults and invocation before inferring an actual write."
+    ],
+    "benign_considerations": [
+      "The promise may cover only the input file or a different mode. Check whether a separate export is explicitly requested."
+    ],
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/SkillSpector/main/src/skillspector/nodes/analyzers/semantic_developer_intent.py",
+        "symbol": "ANALYZER_PROMPT",
+        "upstream_id": "SDI-1",
+        "relationship": "Guidance analogy for the existing intent rubric. Scout checks captured syntax locally."
+      }
+    ]
+  },
   "SDI-1": {
     "explanation": "Observed operations contradict the captured stated purpose.",
     "remediation": "Make declarations truthful and remove unapproved behavior.",

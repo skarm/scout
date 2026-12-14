@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/skarm/scout/internal/analysis/document"
+	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/internal/artifactpath"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/markdown"
@@ -117,9 +118,9 @@ func (p *planner) skillIntentFiles(skill artifact.File, address toolAddress, ind
 
 	var files []artifact.File
 
-	for _, reference := range skillIntentReferences(text, spans) {
-		name := skillIntentPath(text, reference)
-		if name == "" || seen[name] {
+	for _, reference := range skillworkflow.References(text, spans) {
+		name := reference.Path
+		if seen[name] {
 			continue
 		}
 
@@ -134,14 +135,14 @@ func (p *planner) skillIntentFiles(skill artifact.File, address toolAddress, ind
 		}
 
 		if len(seen) == maxSkillIntentReferences {
-			p.gap("skill_intent_reference_limit", skill.Metadata().Path, reference.start, len(text), "", "")
+			p.gap("skill_intent_reference_limit", skill.Metadata().Path, reference.Start, len(text), "", "")
 			break
 		}
 
 		seen[name] = true
 
 		if !ok || file.Metadata().Kind != report.FileKindText {
-			p.gap("skill_intent_reference_unavailable", skill.Metadata().Path, reference.start, reference.end, "", "")
+			p.gap("skill_intent_reference_unavailable", skill.Metadata().Path, reference.Start, reference.End, "", "")
 			continue
 		}
 
@@ -151,20 +152,6 @@ func (p *planner) skillIntentFiles(skill artifact.File, address toolAddress, ind
 	}
 
 	return files
-}
-
-func skillIntentPath(text string, reference skillPathReference) string {
-	name := text[reference.pathStart:reference.pathEnd]
-	if reference.link {
-		name, _, _ = strings.Cut(name, "#")
-	}
-
-	name = strings.TrimPrefix(name, "./")
-	if strings.ContainsAny(name, " \t\r\n`\\:%?#<>&[]()") || artifactpath.Validate(name, 1024, 32) != nil {
-		return ""
-	}
-
-	return name
 }
 
 func (index *skillIntentIndex) withinSkill(root string, addr toolAddress) bool {

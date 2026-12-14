@@ -5,6 +5,25 @@ English · [Русский](languages.ru.md)
 Scout analyzes captured code, Markdown code blocks and supported attachments
 without starting the inspected programs. `scout capabilities` lists available backends.
 
+## File writes in linked skill helpers
+
+`SKILL-WRITE` reports a possible mismatch when one paragraph of a physical
+`SKILL.md` promises no file changes and links one helper that writes a file.
+For example, `Read-only preview. Run [preview](preview.sh).` conflicts with
+`echo draft > draft.txt` in that script. The report cites the claim, the write
+and any configuration value that enabled it.
+
+Scout recognizes selected English and Russian phrases and Markdown links or
+inline paths. It checks prepared helpers up to 8 KiB with the corresponding
+parser enabled. Supported forms include an initial Shell redirection, an
+initial call to `os.WriteFile` or `os.Create` in Go's `main`, and direct Node
+`fs` writes following an import or `require` in JavaScript and TypeScript.
+For Python it recognizes `Path(...).write_text` and `write_bytes` after simple
+setup, including an `if` on a boolean or string comparison from a linked JSON
+or TOML file. The check assumes the skill directory as working directory.
+It does not execute programs or resolve arbitrary branches, indirect calls
+or paths supplied by the host. A missing finding cannot establish read-only behavior.
+
 ## Go
 
 `go/parser` builds ASTs without importing inspected packages. GO001–GO006 check

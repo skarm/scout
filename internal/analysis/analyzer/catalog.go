@@ -9,6 +9,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/languages/shell"
 	"github.com/skarm/scout/internal/analysis/languages/sql"
 	"github.com/skarm/scout/internal/analysis/rendertext"
+	"github.com/skarm/scout/internal/analysis/skillworkflow"
 	"github.com/skarm/scout/internal/analysis/supplychain"
 	"github.com/skarm/scout/report"
 )
@@ -41,6 +42,7 @@ func NewCatalog(selection Selection) Catalog {
 	catalog.base = append(catalog.base, golang.DatabaseAndTLSRules()...)
 	catalog.base = append(catalog.base, bundle.Rules()...)
 	catalog.base = append(catalog.base, artifactIntegrityRules()...)
+	catalog.base = append(catalog.base, skillworkflow.WriteCheck{})
 
 	if selection.Python {
 		catalog.python = python.Rules()

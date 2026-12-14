@@ -42,6 +42,12 @@ func (e *Engine) runCheck(ctx context.Context, a check.Analyzer, rule report.Rul
 		return out
 	}
 
+	if scoped, ok := a.(interface {
+		WithFiles(map[string]document.File) check.Analyzer
+	}); ok {
+		a = scoped.WithFiles(byPath)
+	}
+
 	for i, doc := range files {
 		f := doc.Artifact()
 

@@ -14,10 +14,10 @@ func TestCatalogPreservesLanguageRegistrationAndOptionalSelection(t *testing.T) 
 		selection analyzer.Selection
 		count     int
 	}{
-		{name: "base", count: 71},
-		{name: "python", selection: analyzer.Selection{Python: true}, count: 87},
-		{name: "patterns", selection: analyzer.Selection{Patterns: true}, count: 147},
-		{name: "all", selection: analyzer.Selection{Patterns: true, Python: true}, count: 163},
+		{name: "base", count: 72},
+		{name: "python", selection: analyzer.Selection{Python: true}, count: 88},
+		{name: "patterns", selection: analyzer.Selection{Patterns: true}, count: 148},
+		{name: "all", selection: analyzer.Selection{Patterns: true, Python: true}, count: 164},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			catalog := analyzer.NewCatalog(tc.selection)
@@ -33,7 +33,7 @@ func TestCatalogPreservesLanguageRegistrationAndOptionalSelection(t *testing.T) 
 				}
 				selected[rule.ID] = rule
 			}
-			for _, id := range []string{"PI001", "SE002", "SE003", "SE004", "SE005", "SE006", "SE007", "GO001", "GO005", "GO006", "JS001", "SH001", "SQL001", "DNS001", "MC004"} {
+			for _, id := range []string{"PI001", "SE002", "SE003", "SE004", "SE005", "SE006", "SE007", "GO001", "GO005", "GO006", "JS001", "SH001", "SQL001", "DNS001", "MC004", "SKILL-WRITE"} {
 				if _, exists := selected[id]; !exists {
 					t.Errorf("base rule missing: %s", id)
 				}
@@ -64,7 +64,7 @@ func TestCatalogPreservesLanguageRegistrationAndOptionalSelection(t *testing.T) 
 func TestCatalogRetainsIndependentOrderingAndDetachedLists(t *testing.T) {
 	catalog := analyzer.NewCatalog(analyzer.Selection{Patterns: true, Python: true})
 	checks, descriptors := catalog.Analyzers(), catalog.Rules()
-	if checks[71].Rule().ID != "PY-AST1" || checks[87].Rule().ID != "NV-P1" || descriptors[71].ID != "NV-P1" || descriptors[147].ID != "PY-AST1" {
+	if checks[72].Rule().ID != "PY-AST1" || checks[88].Rule().ID != "NV-P1" || descriptors[72].ID != "NV-P1" || descriptors[148].ID != "PY-AST1" {
 		t.Fatal("execution or public catalog ordering changed")
 	}
 	checks[0] = nil

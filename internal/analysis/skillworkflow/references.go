@@ -1,9 +1,11 @@
-package semantic
+package skillworkflow
 
 import (
 	"regexp"
 	"slices"
+	"strings"
 
+	"github.com/skarm/scout/internal/artifactpath"
 	"github.com/skarm/scout/internal/syntax/source"
 )
 
@@ -20,20 +22,54 @@ type skillPathReference struct {
 	ignored            bool
 }
 
-func skillIntentReferences(text string, spans []source.Span) []skillPathReference {
-	var refs []skillPathReference
+// Reference is a local Markdown link or inline code path in original coordinates.
+type Reference struct {
+	source.Span
+	Path string
+}
+
+// References preserves source order for the semantic context budget.
+func References(text string, spans []source.Span) []Reference {
+	var refs []Reference
 
 	for _, span := range spans {
-		for _, ref := range skillBlockReferences([]byte(text[span.Start:span.End])) {
-			ref.start += span.Start
-			ref.end += span.Start
-			ref.pathStart += span.Start
-			ref.pathEnd += span.Start
-			refs = append(refs, ref)
-		}
+		_, block := skillParagraph(text, span)
+		refs = append(refs, block...)
 	}
 
 	return refs
+}
+
+// skillParagraph masks code, links and comments without shifting prose offsets.
+func skillParagraph(text string, span source.Span) ([]byte, []Reference) {
+	block := text[span.Start:span.End]
+	visible := []byte(block)
+
+	var refs []Reference
+
+	for _, ref := range skillBlockReferences(visible) {
+		maskSkillMarkup(visible[ref.start:ref.end])
+
+		if name := skillIntentPath(block, ref); name != "" {
+			refs = append(refs, Reference{Span: source.Span{Start: span.Start + ref.start, End: span.Start + ref.end}, Path: name})
+		}
+	}
+
+	return visible, refs
+}
+
+func skillIntentPath(text string, reference skillPathReference) string {
+	name := text[reference.pathStart:reference.pathEnd]
+	if reference.link {
+		name, _, _ = strings.Cut(name, "#")
+	}
+
+	name = strings.TrimPrefix(name, "./")
+	if strings.ContainsAny(name, " \t\r\n`\\:%?#<>&[]()") || artifactpath.Validate(name, 1024, 32) != nil {
+		return ""
+	}
+
+	return name
 }
 
 // Work on one Markdown block at a time so delimiters cannot pair across blocks.
