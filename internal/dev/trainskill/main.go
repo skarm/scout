@@ -1,13 +1,10 @@
-// Command trainskill fits a local, fixed-size model from prepared external data.
+// Command trainskill fits a local, fixed-size model from pinned external data.
 package main
 
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"os"
@@ -21,63 +18,26 @@ type record struct {
 	Label int
 }
 
-func read(name string, visit func(record)) {
-	f, err := os.DirFS(".").Open(name)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	err = decode(f, visit)
-	closeErr := f.Close()
-
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	if closeErr != nil {
-		log.Fatal(closeErr)
-	}
-}
-
-func decode(f io.Reader, visit func(record)) error {
-	dec := json.NewDecoder(f)
-
-	for {
-		var r record
-
-		err := dec.Decode(&r)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-
-		if err != nil || r.Text == "" || r.Group < 0 || r.Group > 1 || r.Label < 0 || r.Label > 1 {
-			return errors.New("invalid training record")
-		}
-
-		visit(r)
-	}
-}
-
 type example struct {
 	x         []skillmodel.Term
 	y, weight float64
 }
 
-func features(m *skillmodel.Model) []example {
+func features(m *skillmodel.Model, train []record) []example {
 	var freq [skillmodel.Dimensions]int
 
 	var size [2][2]int
 
 	var total int
 
-	read("train.ndjson", func(r record) {
+	for _, r := range train {
 		total++
 
 		size[r.Group][r.Label]++
 		for i := range skillmodel.Counts(r.Text) {
 			freq[i]++
 		}
-	})
+	}
 
 	for _, counts := range size {
 		if counts[0] == 0 || counts[1] == 0 {
@@ -93,10 +53,10 @@ func features(m *skillmodel.Model) []example {
 
 	examples := make([]example, 0, total)
 
-	read("train.ndjson", func(r record) {
+	for _, r := range train {
 		x := m.Vector(skillmodel.Counts(r.Text))
 		examples = append(examples, example{x, float64(r.Label), 0.25 / float64(size[r.Group][r.Label])})
-	})
+	}
 
 	return examples
 }
@@ -150,7 +110,7 @@ func fit(m *skillmodel.Model, data []example) {
 	m.Bias = prev[skillmodel.Dimensions]
 }
 
-func calibrate(m *skillmodel.Model) {
+func calibrate(m *skillmodel.Model, validation []record) {
 	type observation struct {
 		score        float64
 		group, label int
@@ -162,12 +122,12 @@ func calibrate(m *skillmodel.Model) {
 
 	m.Cutoff = 0.5
 
-	read("validation.ndjson", func(r record) {
+	for _, r := range validation {
 		score, err := m.Predict(r.Text)
 		if err != nil {
 			unresolved[r.Group][r.Label]++
 
-			return
+			continue
 		}
 
 		if r.Label == 0 {
@@ -176,7 +136,7 @@ func calibrate(m *skillmodel.Model) {
 
 		sizes[r.Group][r.Label]++
 		scores = append(scores, observation{score, r.Group, r.Label})
-	})
+	}
 
 	var screen, strict [2][2]int
 
@@ -200,9 +160,16 @@ func calibrate(m *skillmodel.Model) {
 }
 
 func main() {
+	train, validation, err := corpus()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Printf("training %d validation %d\n", len(train), len(validation))
+
 	m := new(skillmodel.Model)
-	fit(m, features(m))
-	calibrate(m)
+	fit(m, features(m, train))
+	calibrate(m, validation)
 
 	var out bytes.Buffer
 	if err := binary.Write(&out, binary.LittleEndian, m); err != nil {
