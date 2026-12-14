@@ -17,6 +17,10 @@ type Observers struct {
 	Secret     func(source.Span)
 	DNS        func(DNSQuery)
 	Capability func(string, source.Span)
+	// DirectCommand receives literal arguments, source span and original unit byte offset.
+	DirectCommand func([]string, source.Span, int)
+	// DirectWrite receives the destination, redirection span and original unit byte offset.
+	DirectWrite func(string, source.Span, int)
 }
 
 // Observe uses the same native command/option grammar as SH001/SH002/SH004.
@@ -87,6 +91,8 @@ func Observe(ctx context.Context, doc document.File, observers Observers) error 
 		}
 	}
 
+	w.directCommand = observers.DirectCommand
+	w.directWrite = observers.DirectWrite
 	w.units(doc.Units())
 
 	return errors.Join(w.err, w.gap, ctx.Err())

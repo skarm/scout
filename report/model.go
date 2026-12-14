@@ -558,17 +558,18 @@ func (s Severity) Rank() int {
 const (
 	defaultCaptureEntries      = 8192
 	defaultCaptureFiles        = 4096
-	defaultCaptureFileBytes    = 1 << 20
-	defaultCaptureTotalBytes   = 32 << 20
+	defaultCaptureFileBytes    = defaultCaptureTotalBytes
+	defaultCaptureTotalBytes   = MaxCaptureFileBytes
 	defaultCaptureArchiveBytes = 32 << 20
 	defaultCapturePathBytes    = 1024
 	defaultCaptureDepth        = 32
 	defaultFindings            = 1024
-	maxCaptureFileBytes        = 32 << 20
-	maxCaptureTotalBytes       = 256 << 20
-	maxCaptureArchiveBytes     = 128 << 20
-	maxFindings                = 100000
-	pathBudgetMessage          = "path budget must be in 1..%d bytes and depth in 1..%d"
+	// MaxCaptureFileBytes bounds a single captured input across analyzers.
+	MaxCaptureFileBytes    = 32 << 20
+	maxCaptureTotalBytes   = 256 << 20
+	maxCaptureArchiveBytes = 128 << 20
+	maxFindings            = 100000
+	pathBudgetMessage      = "path budget must be in 1..%d bytes and depth in 1..%d"
 )
 
 // DefaultCaptureLimits returns the standard bounded input and finding budgets.
@@ -593,7 +594,7 @@ func (l CaptureLimits) Validate() error {
 			max:     int64(l.MaxEntries),
 			message: "max files must be positive and <= max entries",
 		},
-		{value: l.MaxFileBytes, min: 1, max: maxCaptureFileBytes, message: "max file bytes must be in 1..%d", messageArgs: []any{maxCaptureFileBytes}},
+		{value: l.MaxFileBytes, min: 1, max: MaxCaptureFileBytes, message: "max file bytes must be in 1..%d", messageArgs: []any{MaxCaptureFileBytes}},
 		{
 			value:       l.MaxTotalBytes,
 			min:         l.MaxFileBytes,

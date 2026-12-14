@@ -813,6 +813,8 @@ func (b *bundleAnalysis) evalCall(p *bundleProgram, n *bundleNode, env map[strin
 
 		b.endpoint(p.file, value, ref)
 
+		b.compareCall(ruleIntentNetwork, p, n, name, args, ref)
+
 		for _, v := range args {
 			if v.secret != nil {
 				b.crossFlow(ref, *v.secret, v.refs)

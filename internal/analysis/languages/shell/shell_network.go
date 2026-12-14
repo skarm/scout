@@ -54,11 +54,13 @@ var curlBodyKinds = map[curlOptionKind]struct{ file, at bool }{
 }
 
 type shellBody struct {
-	value    shellValue
-	file, at bool
+	value      shellValue
+	file, at   bool
+	authHeader bool
 }
 type curlRequest struct {
 	valid, remote, stdout bool
+	unsafeTransport       bool
 	bodies                []shellBody
 	outputs               []shellValue
 	urls                  int
@@ -201,6 +203,10 @@ func (r *curlRequest) shortOption(v shellValue) (key string, value shellValue, a
 			break
 		}
 
+		if c == 'k' || c == 'L' {
+			r.unsafeTransport = true
+		}
+
 		if strings.ContainsRune("OI", rune(c)) {
 			r.stdout = false
 		} else if !strings.ContainsRune("fsSLkigNq012346", rune(c)) {
@@ -212,6 +218,10 @@ func (r *curlRequest) shortOption(v shellValue) (key string, value shellValue, a
 }
 
 func (r *curlRequest) valueOption(key string, attached bool) bool {
+	if key == "--insecure" || key == "--location" {
+		r.unsafeTransport = true
+	}
+
 	kind, known := curlOptionKinds[key]
 	if !known {
 		r.valid = false
@@ -250,9 +260,46 @@ func (r *curlRequest) applyOption(key string, value shellValue) {
 		}
 	default:
 		if mode, body := curlBodyKinds[kind]; body {
-			r.bodies = append(r.bodies, curlBodyValue(value, mode.file, mode.at))
+			item := curlBodyValue(value, mode.file, mode.at)
+			item.authHeader = (key == "-H" || key == "--header") && value.authHeader
+			r.bodies = append(r.bodies, item)
 		}
 	}
+}
+
+func (r curlRequest) singleHTTPS() bool {
+	return !r.unsafeTransport && len(r.destinations) == 1 && r.destinations[0].known && strings.HasPrefix(r.destinations[0].text, "https://")
+}
+
+// An origin from a file, command substitution or intermediate binding is
+// still sensitive even when the final argument looks like authentication.
+func directAuthHeader(w *shellsyntax.Word, origin *shellOrigin) bool {
+	parts := w.Parts
+	// The native lexer records the opening quote as an empty literal.
+	if len(parts) == 3 && parts[0].Kind == shellsyntax.PartLiteral && parts[0].Text == "" {
+		parts = parts[1:]
+	}
+
+	if origin == nil || len(parts) != 2 || parts[0].Kind != shellsyntax.PartLiteral {
+		return false
+	}
+
+	param := parts[1]
+	if param.Kind != shellsyntax.PartParameter || !param.Quoted || origin.source != param.Span {
+		return false
+	}
+
+	name := strings.ToUpper(param.Text)
+	if !strings.HasSuffix(name, "TOKEN") && !strings.HasSuffix(name, "API_KEY") {
+		return false
+	}
+
+	switch strings.ToLower(strings.TrimSpace(parts[0].Text)) {
+	case "authorization: bearer", "authorization: token", "x-api-key:":
+		return true
+	}
+
+	return false
 }
 
 func curlBodyValue(value shellValue, file, at bool) shellBody {

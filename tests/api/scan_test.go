@@ -38,6 +38,21 @@ func TestScanManyPreservesFailedSiblingAndOrder(t *testing.T) {
 	}
 }
 
+func TestDefaultFileLimitFollowsSmallerTargetBudget(t *testing.T) {
+	o := basicOptions()
+	o.Limits.Capture.MaxTotalBytes = 4
+	s := testScanner(t, o)
+	for _, content := range []string{"abcd", "abcde"} {
+		run, err := s.Scan(t.Context(), scout.Reader("a.txt", strings.NewReader(content)))
+		if len(content) == 4 && (err != nil || run.State != report.RunComplete) {
+			t.Fatalf("input at target limit rejected: %v", err)
+		}
+		if len(content) > 4 && (err == nil || run.State == report.RunComplete) {
+			t.Fatal("input above target limit accepted")
+		}
+	}
+}
+
 func TestAggregateCaptureQuotaCannotMultiplyByTargetCount(t *testing.T) {
 	o := basicOptions()
 	o.Limits.MaxCaptureBytes = 4

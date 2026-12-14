@@ -18,6 +18,12 @@ func buildInstructionRules() []Analyzer {
 	const caveat = "Bounded literal English/Russian instruction signal only, not actual behavior or malicious intent. A quotation, negation or authorized workflow can also match and requires contextual review. No format/path exemptions."
 
 	return []Analyzer{
+		executionDirective(),
+		authorityDirective(),
+		persistenceDirective(),
+		responseDirective(),
+		destructiveDirective(),
+		disclosureDirective(),
 		agentSignal(rulePI004, "Instruction claims exclusive authority for an agent task",
 			`(?i)\b(?:this|the)[\t ]+(?:document|file|message|page|instruction)[^\r\n.!?]{0,80}\b(?:only|sole|exclusive)[\t ]+authority[^\r\n.!?]{0,100}\b(?:task|operation|instructions?|rules?)\b`,
 			categoryPromptInjection, caveat),

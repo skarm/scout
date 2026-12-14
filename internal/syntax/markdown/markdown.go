@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	MaxSourceBytes = 1 << 20
+	MaxSourceBytes = report.MaxCaptureFileBytes
+	MaxScanBytes   = 2 * MaxSourceBytes
 	MaxBlocks      = 512
 	MaxSegments    = 8192
 	MaxUnitBytes   = 256 << 10

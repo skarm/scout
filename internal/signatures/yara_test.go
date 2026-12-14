@@ -58,6 +58,17 @@ func TestOptionsDisabledAndLegacyPaths(t *testing.T) {
 	}
 }
 
+func TestSignatureBudgetSupportsCapturedFiles(t *testing.T) {
+	o := signatures.DefaultOptions()
+	o.Enabled = true
+	limits := report.DefaultCaptureLimits()
+	o.MaxFileBytes = int(limits.MaxFileBytes)
+	o.MaxTotalBytes = int(limits.MaxTotalBytes)
+	if err := o.Validate(); err != nil {
+		t.Fatalf("default capture exceeds signature budget: %v", err)
+	}
+}
+
 func TestInputIdentityAndBudget(t *testing.T) {
 	o := signatures.DefaultOptions()
 	o.Enabled = true

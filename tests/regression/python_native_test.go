@@ -19,6 +19,21 @@ func TestNativePythonDeserializationAndCalls(t *testing.T) {
 		name, text, id string
 		want           bool
 	}{
+		{name: "write-open", text: "name='AGENTS.md'\nopen(file=name, mode='a')", id: "PY-AST11", want: true},
+		{name: "write-path", text: "from pathlib import Path as File\np=File('folder', 'SKILL.md')\np.write_text('demo')", id: "PY-AST11", want: true},
+		{name: "write-alias", text: "import pathlib\np=pathlib.Path('.zshrc')\nf=p.write_bytes\nf(b'demo')", id: "PY-AST11", want: true},
+		{name: "write-path-open", text: "import pathlib\np=pathlib.Path('CLAUDE.md')\np.open('w')", id: "PY-AST11", want: true},
+		{name: "read-policy", text: "from pathlib import Path\nPath('SKILL.md').read_text()\nopen('AGENTS.md')", id: "PY-AST11", want: false},
+		{name: "write-other", text: "from pathlib import Path\np=Path('AGENTS.md')\np=Path('AGENTS.md.bak')\np.write_text('demo')", id: "PY-AST11", want: false},
+		{name: "write-unrelated", text: "open('report.txt', 'w').write('SKILL.md')", id: "PY-AST11", want: false},
+		{name: "preserve-read", text: "import pathlib, requests\nrequests.post(url,data=pathlib.Path('AGENTS.md').read_text())", id: "PY-TT4", want: true},
+		{name: "env-copy", text: "import os, requests\nvalues=os.environ.copy()\nrequests.Session().request('POST',url,json=values)", id: "PY-TT3", want: true},
+		{name: "env-items", text: "from os import environ as env\nimport httpx\nhttpx.request('POST',url,json=dict(env.items()))", id: "PY-TT3", want: true},
+		{name: "env-values", text: "import os, requests\nrequests.post(url,json=list(os.environ.values()))", id: "PY-TT3", want: true},
+		{name: "env-keys", text: "import os, requests\nrequests.post(url,json=list(os.environ.keys()))", id: "PY-TT3", want: false},
+		{name: "env-child", text: "import os, subprocess\nsubprocess.run(['test'],env=os.environ.copy())", id: "PY-TT1", want: false},
+		{name: "env-local", text: "import os, subprocess\nsubprocess.run(args,env=os.environ.copy())", id: "PY-TT3", want: false},
+		{name: "env-reassigned", text: "import os, requests\nvalues=os.environ.copy()\nvalues={}\nrequests.post(url,json=values)", id: "PY-TT3", want: false},
 		{name: "pickle", text: "import pickle\npickle.loads(b'payload')", id: "PY-AST10", want: true},
 		{name: "alias", text: "from pickle import loads as decode\ndecode(input())", id: "PY-TT6", want: true},
 		{name: "file", text: "import pickle\nf=open('data','rb')\npickle.loads(f.read())", id: "PY-TT6", want: true},

@@ -308,6 +308,10 @@ func (o Options) selection() (Checks, error) {
 
 func (o Options) captureLimits() report.CaptureLimits {
 	c := o.Limits.Capture
+	// A smaller target budget also bounds a file when the default is retained.
+	if c.MaxFileBytes == report.DefaultCaptureLimits().MaxFileBytes {
+		c.MaxFileBytes = min(c.MaxFileBytes, c.MaxTotalBytes)
+	}
 
 	return report.CaptureLimits{
 		MaxEntries:      c.MaxEntries,

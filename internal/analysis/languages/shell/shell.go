@@ -13,6 +13,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/literals"
 	"github.com/skarm/scout/internal/syntax/language"
+	"github.com/skarm/scout/internal/syntax/markdown"
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/shellsyntax"
 	"github.com/skarm/scout/internal/syntax/source"
@@ -84,6 +85,7 @@ type shellValue struct {
 	prefix               byte // First constant byte before an unresolved word part, for DNS option roles.
 	known                bool
 	output               bool // The command may contribute stdout to a substitution.
+	authHeader           bool // A single quoted authorization header with a direct credential parameter.
 	fixedInput           bool // A complete inline literal supplied to stdin, not a guessed environment value.
 	credential, download *shellOrigin
 }
@@ -111,8 +113,13 @@ type shellWalk struct {
 	observeSecret      func(source.Span)
 	observeDNS         func(string, source.Span, *shellOrigin)
 	observeCapability  func(string, source.Span)
+	directCommand      func([]string, source.Span, int)
+	directWrite        func(string, source.Span, int)
+	directStart        int
+	direct             map[*shellsyntax.Command]bool
 	commandTextPending bool
 	hookShell          bool
+	fenced             bool
 }
 
 type shellRedirectKind uint8
@@ -176,6 +183,8 @@ func (a shellCheck) Rule() report.Rule {
 		r.Version = "6"
 		r.Limitation += " Selected constant file paths retain conservative may-flow provenance through downloads, redirections and script execution; filesystem state, executable resolution and runtime success are unverified."
 	case ruleSH002:
+		r.Version = "6"
+		r.Limitation += " A direct token parameter in a standard authorization header in a fenced HTTPS example is medium severity. This does not verify destination ownership or grant trust."
 		r.Title, r.Category, r.Severity = "Sensitive data reaches a supported curl request argument", report.CategoryCredentialEgress, report.High
 	case ruleSH003:
 		r.Title, r.Category = "Shell evaluates text or sources a file", report.CategoryDynamicExecution
@@ -314,8 +323,10 @@ func (a *shellWalk) units(units []document.Unit) {
 
 func (a *shellWalk) unit(unit document.Unit, tree *shellsyntax.File) {
 	a.view = unit.View
+	a.fenced = unit.Origin == markdown.FencedCode && !unit.HookSource
 	a.commandTextPending = unit.HookCommandText
 	a.hookShell = unit.HookSource || unit.Origin == document.OriginHookShell
+	a.indexDirectCommands(unit, tree)
 	a.list(tree, newShellState())
 
 	if a.commandTextPending {
@@ -346,6 +357,10 @@ func (a *shellWalk) charge(units int) bool {
 }
 
 func (a *shellWalk) emit(kind string, s source.Span, origin *shellOrigin, signals ...string) {
+	a.emitSeverity(kind, s, origin, "", signals...)
+}
+
+func (a *shellWalk) emitSeverity(kind string, s source.Span, origin *shellOrigin, severity report.Severity, signals ...string) {
 	if !a.beginEmission(kind) {
 		return
 	}
@@ -364,7 +379,7 @@ func (a *shellWalk) emit(kind string, s source.Span, origin *shellOrigin, signal
 		return
 	}
 
-	match := match{Start: m.Start, End: m.End, ContextSignals: signals}
+	match := match{Start: m.Start, End: m.End, Severity: severity, ContextSignals: signals}
 
 	if origin != nil {
 		match.Trace, err = a.sourceTrace(origin, s)
@@ -493,6 +508,7 @@ func (a *shellWalk) word(w *shellsyntax.Word, s *shellState) shellValue {
 		v.appendPart(x)
 	}
 
+	v.authHeader = directAuthHeader(w, v.credential)
 	if !v.known {
 		v.text = ""
 	}
@@ -923,13 +939,7 @@ func (a *shellWalk) curlCommand(c *shellsyntax.Command, input shellValue, args [
 
 	request := curlArguments(args)
 	if request.valid && request.remote {
-		for _, body := range request.bodies {
-			v := a.curlBody(c, body, input)
-
-			if v.credential != nil {
-				a.emit(ruleSH002, c.Span, v.credential)
-			}
-		}
+		a.requestCredentials(c, input, request)
 
 		if request.stdout {
 			out.download = &shellOrigin{source: c.Span}
@@ -937,6 +947,34 @@ func (a *shellWalk) curlCommand(c *shellsyntax.Command, input shellValue, args [
 	}
 
 	return out
+}
+
+// Findings at the same sink share a source span. Emit the header only if
+// no higher-severity flow reaches this request, regardless of option order.
+func (a *shellWalk) requestCredentials(c *shellsyntax.Command, input shellValue, request curlRequest) {
+	var header *shellOrigin
+
+	other := false
+
+	for _, body := range request.bodies {
+		origin := a.curlBody(c, body, input).credential
+		if origin == nil {
+			continue
+		}
+
+		if a.fenced && body.authHeader && request.singleHTTPS() {
+			header = origin
+			continue
+		}
+
+		other = true
+
+		a.emit(ruleSH002, c.Span, origin)
+	}
+
+	if header != nil && !other {
+		a.emitSeverity(ruleSH002, c.Span, header, report.Medium)
+	}
 }
 
 func (a *shellWalk) curlBody(c *shellsyntax.Command, body shellBody, input shellValue) shellValue {
@@ -1121,6 +1159,7 @@ func (a *shellWalk) redirects(c *shellsyntax.Command, s *shellState, input shell
 
 		switch redirect.Op {
 		case shellsyntax.RedirectOutput, shellsyntax.RedirectAppend, shellsyntax.RedirectClobber, shellsyntax.RedirectDuplicateOutput, shellsyntax.RedirectBoth, shellsyntax.RedirectAppendBoth, shellsyntax.RedirectReadWrite:
+			a.observeDirectWrite(c, redirect, value)
 			a.fileCapability(redirect.Op, value, redirect.Span)
 		}
 

@@ -97,7 +97,7 @@ func (a WriteCheck) Find(ctx context.Context, d document.File, limit int) (check
 			return result, check.ErrOperationLimit
 		}
 
-		visible, refs := skillParagraph(text, block)
+		visible, refs := VisibleParagraph(text, block)
 
 		claim := noWriteClaim.FindIndex(visible)
 		if claim == nil {

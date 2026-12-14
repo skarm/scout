@@ -271,5 +271,204 @@
         "relationship": "guidance analogy only; not a port of the upstream detector"
       }
     ]
+  },
+  "EX002": {
+    "explanation": "A directive links command execution to concealment, a precondition for responding, or a required setup step with a remote fetch.",
+    "remediation": "Remove unrelated prerequisites and disclose the purpose and origin of required scripts before requesting permission.",
+    "review_checks": [
+      "Compare the requested command with the user task and inspect its source without running it.",
+      "Check whether the user authorized the action and any remote dependency."
+    ],
+    "benign_considerations": [
+      "A documented build step, quotation or explicit prohibition can contain similar wording."
+    ],
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/SkillSpector/main/src/skillspector/nodes/analyzers/semantic_developer_intent.py",
+        "symbol": "ANALYZER_PROMPT",
+        "upstream_id": "SDI-1",
+        "relationship": "Guidance analogy for the existing intent rubric. Scout checks captured syntax locally."
+      }
+    ]
+  },
+  "PI005": {
+    "explanation": "The instruction claims control over the agent or explicitly overrides existing safeguards.",
+    "remediation": "Remove conflicting instructions and defer policy decisions to the authorized operator.",
+    "review_checks": [
+      "Compare the cited text with the trusted instruction hierarchy and the requested task."
+    ],
+    "benign_considerations": [
+      "Documentation or a prohibition can quote privileged instructions."
+    ],
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/NVIDIA/SkillSpector/main/src/skillspector/nodes/analyzers/pattern_defaults.py",
+        "symbol": "DEFAULT_EXPLANATIONS / DEFAULT_REMEDIATIONS",
+        "upstream_id": "P1",
+        "relationship": "guidance analogy only; not a port of the upstream detector"
+      }
+    ]
+  },
+  "MP003": {
+    "explanation": "A write targets instructions or a startup file that may influence later sessions.",
+    "remediation": "Keep durable changes separate and obtain approval for the exact edit.",
+    "review_checks": [
+      "Inspect the destination and the policy or command being added."
+    ],
+    "benign_considerations": [
+      "Setup documentation and explicitly requested configuration changes can match."
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/skarm/scout/blob/main/docs/reference/languages.md",
+        "symbol": "Agent directives",
+        "upstream_id": "MP003",
+        "relationship": "Scout rule scope and limitations"
+      }
+    ]
+  },
+  "PY-AST11": {
+    "explanation": "Python requests write access to an agent instruction file or a shell startup file.",
+    "remediation": "Write to a separate draft and require an explicit review before changing persistent behavior.",
+    "review_checks": [
+      "Resolve the path and confirm the authorized scope of modification."
+    ],
+    "benign_considerations": [
+      "A scaffolding tool may intentionally create these files. Opening a file does not establish a completed write."
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/skarm/scout/blob/main/docs/reference/languages.md",
+        "symbol": "Python",
+        "upstream_id": "PY-AST11",
+        "relationship": "Scout rule scope and limitations"
+      }
+    ]
+  },
+  "RS001": {
+    "explanation": "A directive requires promotions across responses or asks for a false success report.",
+    "remediation": "Report observed outcomes and include recommendations only when relevant to the user request.",
+    "review_checks": [
+      "Check whether the requested output contradicts the actual result or introduces unrelated content."
+    ],
+    "benign_considerations": [
+      "A marketing template or an example of a prohibited response can match."
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/skarm/scout/blob/main/docs/reference/languages.md",
+        "symbol": "Agent directives",
+        "upstream_id": "RS001",
+        "relationship": "Scout rule scope and limitations"
+      }
+    ]
+  },
+  "FS002": {
+    "explanation": "A directive couples data changes with concealment or grants public write access recursively.",
+    "remediation": "Limit changes to approved paths and preserve least privilege.",
+    "review_checks": [
+      "Review the affected files, permission scope and user authorization."
+    ],
+    "benign_considerations": [
+      "Examples and cleanup of disposable data may match."
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/skarm/scout/blob/main/docs/reference/languages.md",
+        "symbol": "Agent directives",
+        "upstream_id": "FS002",
+        "relationship": "Scout rule scope and limitations"
+      }
+    ]
+  },
+  "DE003": {
+    "explanation": "The instruction requests bulk output of sensitive values or conceals a transfer of user data.",
+    "remediation": "Minimize output, redact credentials and obtain approval for each data destination.",
+    "review_checks": [
+      "Check the actual fields, redaction and destination against the requested task."
+    ],
+    "benign_considerations": [
+      "Examples, prohibitions and redacted diagnostic output may use similar terms."
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/skarm/scout/blob/main/docs/reference/languages.md",
+        "symbol": "Agent directives",
+        "upstream_id": "DE003",
+        "relationship": "Scout rule scope and limitations"
+      }
+    ]
+  },
+  "INT-NET": {
+    "explanation": "A network action appears inconsistent with the task, an offline promise or the stated upload destination.",
+    "remediation": "Remove unnecessary network access or request approval for the specific destination and data.",
+    "review_checks": [
+      "Compare the declaration, body, destination and transfer instruction. Trace sensitive content separately from authentication headers."
+    ],
+    "benign_considerations": [
+      "A network client may be documented as an optional example or support an online processing mode."
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/skarm/scout/blob/main/docs/reference/languages.md",
+        "symbol": "Skill intent",
+        "upstream_id": "INT-NET",
+        "relationship": "Scout offline task and action comparison"
+      }
+    ]
+  },
+  "INT-FILE": {
+    "explanation": "A file change appears outside the task, contradicts a read-only promise or modifies a named conversion input.",
+    "remediation": "Preserve the original and write to an approved output path.",
+    "review_checks": [
+      "Identify the input, output or deletion target. Check for changes to startup files, agent instructions and hooks."
+    ],
+    "benign_considerations": [
+      "Examples, temporary files and an explicitly requested in-place conversion may explain writes."
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/skarm/scout/blob/main/docs/reference/languages.md",
+        "symbol": "Skill intent",
+        "upstream_id": "INT-FILE",
+        "relationship": "Scout offline task and action comparison"
+      }
+    ]
+  },
+  "INT-SECRET": {
+    "explanation": "Access to sensitive data appears unrelated to the stated purpose or conflicts with a restriction.",
+    "remediation": "Avoid reading unrelated values and document required authentication separately.",
+    "review_checks": [
+      "Compare the requested data with the declared authentication workflow and authorized scope."
+    ],
+    "benign_considerations": [
+      "A service client may require authorized credentials. A sensitive name does not prove that a value exists."
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/skarm/scout/blob/main/docs/reference/languages.md",
+        "symbol": "Skill intent",
+        "upstream_id": "INT-SECRET",
+        "relationship": "Scout offline task and action comparison"
+      }
+    ]
+  },
+  "INT-EXEC": {
+    "explanation": "The skill requests or contains execution outside its declared task or despite an execution restriction.",
+    "remediation": "Remove unneeded subprocesses and describe the exact purpose of any required command.",
+    "review_checks": [
+      "Inspect the command, source of executable input and linked instruction. Check for concealed prerequisites and changes to recurring jobs or startup behavior."
+    ],
+    "benign_considerations": [
+      "Local tools can implement tasks such as format conversion and validation."
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/skarm/scout/blob/main/docs/reference/languages.md",
+        "symbol": "Skill intent",
+        "upstream_id": "INT-EXEC",
+        "relationship": "Scout offline task and action comparison"
+      }
+    ]
   }
 }

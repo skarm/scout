@@ -11,6 +11,26 @@ import (
 	"github.com/skarm/scout/internal/syntax/source"
 )
 
+func TestLargeMarkdownPreservesTrailingViews(t *testing.T) {
+	prefix := strings.Repeat("x", (2<<20)+1) + "\n\n"
+	text := prefix + "**example**\n\n```go\npackage p\n```\n"
+	doc := prepare(text)
+	units := doc.GoUnits()
+	if len(units) != 1 || units[0].Tree == nil || units[0].View.Text() != "package p\n" {
+		t.Fatalf("missing trailing Go block: %+v", doc.Diagnostics())
+	}
+	for _, view := range doc.SecurityViews() {
+		if strings.HasPrefix(view.Text()[len(prefix):], "example") {
+			span, err := view.Original(source.Span{Start: len(prefix), End: len(prefix) + len("example")})
+			if err != nil || text[span.Start:span.End] != "example" {
+				t.Fatalf("lost original text coordinates: %+v %v", span, err)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing trailing normalized text: %+v", doc.Diagnostics())
+}
+
 func TestFencedSourceMapping(t *testing.T) {
 	for _, newline := range []string{"\n", "\r\n"} {
 		t.Run(strings.ReplaceAll(newline, "\n", "LF"), func(t *testing.T) {

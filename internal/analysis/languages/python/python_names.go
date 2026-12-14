@@ -5,6 +5,7 @@
 package python
 
 import (
+	"path"
 	"strings"
 
 	"github.com/skarm/scout/internal/syntax/frontend"
@@ -16,7 +17,6 @@ const (
 
 //nolint:gochecknoglobals // Read-only Python semantic classification tables are shared by scans.
 var pyNamedConstructors = map[string]string{
-	"pathlib.Path":                  "pathlib.Path",
 	"socket.socket":                 "socket.socket",
 	"requests.Session":              "requests.Session",
 	"httpx.Client":                  "httpx.Client",
@@ -82,6 +82,33 @@ func pyNestedSourceName(name string) bool {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}
+	}
+
+	return false
+}
+
+// Keep the destination on the resolved object and bound method, including
+// aliases. Dispatch still uses the normal Path read and write flow models.
+const policyPathSymbol = "pathlib.Path@policy"
+
+func (call pyCall) policyPathMethod() bool {
+	return strings.HasPrefix(call.callable.symbol(), policyPathSymbol+".")
+}
+
+func policyPath(value pyValue) bool {
+	if value.symbol() == policyPathSymbol {
+		return true
+	}
+
+	name, known := value.literal()
+	if !known {
+		return false
+	}
+
+	switch strings.ToLower(path.Base(strings.ReplaceAll(name, `\`, "/"))) {
+	case "agents.md", "claude.md", "skill.md", "soul.md", "memory.md", "copilot-instructions.md",
+		".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".profile", ".zshenv":
+		return true
 	}
 
 	return false

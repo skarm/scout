@@ -14,10 +14,10 @@ func TestCatalogPreservesLanguageRegistrationAndOptionalSelection(t *testing.T) 
 		selection analyzer.Selection
 		count     int
 	}{
-		{name: "base", count: 72},
-		{name: "python", selection: analyzer.Selection{Python: true}, count: 88},
-		{name: "patterns", selection: analyzer.Selection{Patterns: true}, count: 148},
-		{name: "all", selection: analyzer.Selection{Patterns: true, Python: true}, count: 164},
+		{name: "base", count: 82},
+		{name: "python", selection: analyzer.Selection{Python: true}, count: 99},
+		{name: "patterns", selection: analyzer.Selection{Patterns: true}, count: 158},
+		{name: "all", selection: analyzer.Selection{Patterns: true, Python: true}, count: 175},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			catalog := analyzer.NewCatalog(tc.selection)
@@ -33,7 +33,7 @@ func TestCatalogPreservesLanguageRegistrationAndOptionalSelection(t *testing.T) 
 				}
 				selected[rule.ID] = rule
 			}
-			for _, id := range []string{"PI001", "SE002", "SE003", "SE004", "SE005", "SE006", "SE007", "GO001", "GO005", "GO006", "JS001", "SH001", "SQL001", "DNS001", "MC004", "SKILL-WRITE"} {
+			for _, id := range []string{"PI001", "MP003", "DE003", "RS001", "FS002", "SE002", "SE003", "SE004", "SE005", "SE006", "SE007", "GO001", "GO005", "GO006", "JS001", "SH001", "SQL001", "DNS001", "MC004", "SKILL-WRITE", "INT-NET", "INT-FILE", "INT-SECRET", "INT-EXEC"} {
 				if _, exists := selected[id]; !exists {
 					t.Errorf("base rule missing: %s", id)
 				}
@@ -43,7 +43,7 @@ func TestCatalogPreservesLanguageRegistrationAndOptionalSelection(t *testing.T) 
 					t.Errorf("supplemental selection changed: %s", id)
 				}
 			}
-			for _, id := range []string{"PY-AST1", "PY-TT6"} {
+			for _, id := range []string{"PY-AST1", "PY-AST11", "PY-TT6"} {
 				if _, exists := selected[id]; exists != tc.selection.Python {
 					t.Errorf("Python selection changed: %s", id)
 				}
@@ -64,7 +64,7 @@ func TestCatalogPreservesLanguageRegistrationAndOptionalSelection(t *testing.T) 
 func TestCatalogRetainsIndependentOrderingAndDetachedLists(t *testing.T) {
 	catalog := analyzer.NewCatalog(analyzer.Selection{Patterns: true, Python: true})
 	checks, descriptors := catalog.Analyzers(), catalog.Rules()
-	if checks[72].Rule().ID != "PY-AST1" || checks[88].Rule().ID != "NV-P1" || descriptors[72].ID != "NV-P1" || descriptors[148].ID != "PY-AST1" {
+	if checks[82].Rule().ID != "PY-AST1" || checks[99].Rule().ID != "NV-P1" || descriptors[82].ID != "NV-P1" || descriptors[158].ID != "PY-AST1" {
 		t.Fatal("execution or public catalog ordering changed")
 	}
 	checks[0] = nil

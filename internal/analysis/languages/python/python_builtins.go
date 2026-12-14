@@ -96,6 +96,10 @@ func (w *pyWalker) observeCallEffects(call pyCall) pyValue {
 	}
 
 	if pyFileWrites[name] {
+		if call.policyPathMethod() {
+			w.emit(ruleAST11, n, nil)
+		}
+
 		w.flow(n, all, "file")
 	}
 
@@ -198,6 +202,11 @@ func pySubprocessShell(call pyCall) bool {
 func (w *pyWalker) callResult(call pyCall) pyValue {
 	name, n, vals, all := call.name, call.node, call.values, call.effects
 	switch name {
+	case "os.environ.copy", "os.environ.items", "os.environ.values":
+		// Like dict(os.environ), this call transforms a container. Preserve
+		// the source for network flow without treating the copy as direct
+		// input to a command when passed to a child process.
+		return transformed(origin("environment", call.function), n)
 	case "vars":
 		return w.varsResult(call)
 
@@ -218,7 +227,13 @@ func (w *pyWalker) callResult(call pyCall) pyValue {
 		v.meaning = pySymbol("urllib.request.Request")
 
 		return v
-	case "open":
+	case "pathlib.Path":
+		if args := call.positional; len(args) > 0 && policyPath(args[len(args)-1]) {
+			return namedValue(policyPathSymbol)
+		}
+
+		return namedValue(name)
+	case "open", "pathlib.Path.open":
 		return w.pythonOpenResult(call)
 	default:
 		if kind := pySourceCalls[name]; kind != "" {
@@ -236,7 +251,12 @@ func (w *pyWalker) callResult(call pyCall) pyValue {
 func (w *pyWalker) pythonOpenResult(call pyCall) pyValue {
 	mode := "r"
 
-	if value, supplied := call.argument("mode", 1); supplied {
+	position := 1
+	if call.name == "pathlib.Path.open" {
+		position = 0
+	}
+
+	if value, supplied := call.argument("mode", position); supplied {
 		var known bool
 
 		mode, known = value.literal()
@@ -247,6 +267,11 @@ func (w *pyWalker) pythonOpenResult(call pyCall) pyValue {
 	}
 
 	if strings.ContainsAny(mode, "wax+") {
+		file, _ := call.argument("file", 0)
+		if call.name == "open" && policyPath(file) || call.policyPathMethod() {
+			w.emit(ruleAST11, call.node, nil)
+		}
+
 		return namedValue("file-write")
 	}
 
@@ -339,7 +364,7 @@ func pyHTTPBody(call pyCall) bool {
 
 func pyNetwork(n string) bool {
 	switch n {
-	case "requests.get", "requests.post", "requests.put", "requests.patch", "requests.delete", "httpx.get", "httpx.post", "httpx.put", "httpx.patch", "httpx.delete", "urllib.request.urlopen", "socket.socket.send", "socket.socket.sendall", "socket.socket.sendto":
+	case "requests.request", "httpx.request", "requests.get", "requests.post", "requests.put", "requests.patch", "requests.delete", "httpx.get", "httpx.post", "httpx.put", "httpx.patch", "httpx.delete", "urllib.request.urlopen", "socket.socket.send", "socket.socket.sendall", "socket.socket.sendto":
 		return true
 	}
 

@@ -8,6 +8,7 @@ const (
 	rulePrefixPython = "PY-"
 	ruleAST1         = "AST1"
 	ruleAST10        = "AST10"
+	ruleAST11        = "AST11"
 	ruleAST2         = "AST2"
 	ruleAST3         = "AST3"
 	ruleAST4         = "AST4"

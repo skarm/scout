@@ -107,7 +107,7 @@ const (
 	// MaxFiles is the supported upper bound for the number of signature inputs.
 	MaxFiles = 4096
 	// MaxFileBytes is the supported upper bound for a single signature input.
-	MaxFileBytes = 4 << 20
+	MaxFileBytes = scanreport.MaxCaptureFileBytes
 	// MaxTimeout is the longest supported deadline for one signature scan.
 	MaxTimeout = 10 * time.Second
 	// MaxExtraRuleBytes bounds extra signature rule text.

@@ -61,6 +61,7 @@ type bundleNode struct {
 	imported         bundleImport
 	locals           map[string]bool
 	globalWrite      bool
+	directStatement  bool
 	isolated         bool // Class body bindings do not escape into the enclosing frame.
 	rebind           bool
 	valueFirst       bool     // Python plain member assignment evaluates the RHS first.
@@ -139,6 +140,8 @@ func (b *bundleAnalysis) buildPrograms(d document.File) {
 		default:
 			continue
 		}
+
+		b.markIntentStatements(p)
 
 		if p.embedded {
 			// A fence is an independent program, not an importable module or

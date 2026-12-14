@@ -13,6 +13,22 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+func TestDefaultCaptureAllowsLargeSkillWithinTargetBudget(t *testing.T) {
+	limits := report.DefaultCaptureLimits()
+	if limits.MaxFileBytes != limits.MaxTotalBytes {
+		t.Fatalf("single file budget %d differs from target budget %d", limits.MaxFileBytes, limits.MaxTotalBytes)
+	}
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	content := strings.Repeat("x", (1<<20)+1)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := ingest.Read(t.Context(), path, limits)
+	if err != nil || !snapshot.Complete() || len(snapshot.Files()) != 1 || snapshot.Files()[0].Content() != content {
+		t.Fatalf("large skill was not captured intact: %v", err)
+	}
+}
+
 func TestSelectedFilesCaptureExactBytesAndEnforceBounds(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct{ name, data string }{{name: "source.txt", data: "captured bytes"}, {

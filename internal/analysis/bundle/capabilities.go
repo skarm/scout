@@ -12,7 +12,7 @@ import (
 // These observations use the same resolved bindings and original source spans
 // as bundle flow analysis. They never change ordinary per-target findings.
 func (b *bundleAnalysis) observeCallCapabilities(p *bundleProgram, n *bundleNode, callee bundleValue, args []bundleValue, ref report.SourceRef) {
-	if b.surface == nil {
+	if b.surface == nil && b.intents[p.file] == nil {
 		return
 	}
 
@@ -20,13 +20,22 @@ func (b *bundleAnalysis) observeCallCapabilities(p *bundleProgram, n *bundleNode
 	if capabilityExecution(p.language, name) {
 		b.surfaceFact(report.CapabilityCommandExecution, "", p.file, ref)
 
-		if literals.InfrastructureMutation(capabilityArgv(p, n, name, args)) {
+		argv := capabilityArgv(p, n, name, args)
+		if b.directEffect(p, n) {
+			b.compareCommand(ref, argv, p.unit.Span.Start)
+			b.compareExecutionInput(name, args, ref)
+		}
+
+		b.compareIntent(ruleIntentExec, ref)
+
+		if literals.InfrastructureMutation(argv) {
 			b.surfaceFact(report.CapabilityInfrastructureMutation, "", p.file, ref)
 		}
 	}
 
 	if capabilityFileWrite(p, n, name, args) {
 		b.surfaceFact(report.CapabilityFileWrite, "", p.file, ref)
+		b.compareCall(ruleIntentFile, p, n, name, args, ref)
 	}
 
 	if p.language == language.Python && name == "input" {

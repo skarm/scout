@@ -36,9 +36,10 @@ type (
 )
 
 type bundleCheck struct {
-	id    string
-	facts map[string]result
-	err   error
+	id       string
+	facts    map[string]result
+	fileGaps map[string]error
+	err      error
 }
 type bundleScope struct {
 	file, ns, root string
@@ -62,6 +63,8 @@ type bundleAnalysis struct {
 	secrets           map[string][]report.SourceRef
 	surface           *environment.Surface
 	surfaceSeen       map[environment.SurfaceFact]struct{}
+	intents           map[string]*skillIntent
+	intentGaps        map[string]error
 }
 type bundleEndpoint struct {
 	value string
@@ -69,8 +72,8 @@ type bundleEndpoint struct {
 }
 
 func Rules() []analyzer {
-	out := make([]analyzer, 0, 6)
-	for _, id := range []string{ruleNET001, ruleSC004, ruleCrossFile, ruleTC001, ruleTC002, ruleDNS001} {
+	out := make([]analyzer, 0, 10)
+	for _, id := range []string{ruleNET001, ruleSC004, ruleCrossFile, ruleTC001, ruleTC002, ruleDNS001, ruleIntentNetwork, ruleIntentFile, ruleIntentSecret, ruleIntentExec} {
 		out = append(out, bundleCheck{id: id})
 	}
 
@@ -78,6 +81,10 @@ func Rules() []analyzer {
 }
 
 func (a bundleCheck) Rule() report.Rule {
+	if rule, ok := intentRule(a.id); ok {
+		return rule
+	}
+
 	title, category := "", ""
 
 	switch a.id {
@@ -148,7 +155,7 @@ func (a bundleCheck) Find(ctx context.Context, d document.File, budget int) (res
 		m.ContextSignals = slices.Clone(m.ContextSignals)
 	}
 
-	return out, errors.Join(a.err, ctx.Err())
+	return out, errors.Join(a.err, a.fileGaps[d.Artifact().Metadata().Path], ctx.Err())
 }
 
 func Consumers(checks []analyzer) int {
@@ -196,6 +203,7 @@ func bind(ctx context.Context, checks []analyzer, docs []document.File, extracti
 	}
 
 	b.discover(docs)
+	b.indexIntents()
 
 	if surface != nil {
 		b.surfaceSkills(docs)
@@ -243,6 +251,11 @@ func bind(ctx context.Context, checks []analyzer, docs []document.File, extracti
 		if a, ok := a.(bundleCheck); ok {
 			a.facts = b.results[a.id]
 			a.err = errors.Join(b.err, b.gap)
+
+			if _, intent := intentRule(a.id); intent {
+				a.fileGaps = b.intentGaps
+			}
+
 			out[i] = a
 		}
 	}
@@ -294,6 +307,10 @@ func (b *bundleAnalysis) spend(units int) bool {
 }
 
 func (b *bundleAnalysis) emit(id string, ref report.SourceRef, related ...report.SourceRef) {
+	b.emitSeverity(id, ref, "", related...)
+}
+
+func (b *bundleAnalysis) emitSeverity(id string, ref report.SourceRef, severity report.Severity, related ...report.SourceRef) {
 	facts := b.results[id]
 	if facts == nil {
 		return
@@ -309,7 +326,7 @@ func (b *bundleAnalysis) emit(id string, ref report.SourceRef, related ...report
 	if len(out.Matches) >= b.limit {
 		out.Truncated = true
 	} else {
-		m := match{Start: ref.ByteStart, End: ref.ByteEnd}
+		m := match{Start: ref.ByteStart, End: ref.ByteEnd, Severity: severity}
 		for _, r := range related {
 			if r.Path != "" && r != ref {
 				m.Related = append(m.Related, r)
@@ -455,6 +472,7 @@ func (b *bundleAnalysis) endpoint(file, value string, ref report.SourceRef) {
 
 func (b *bundleAnalysis) secret(file string, ref report.SourceRef) {
 	b.surfaceFact(report.CapabilitySensitiveRead, "", file, ref)
+	b.compareIntent(ruleIntentSecret, ref)
 
 	if s := b.scope(file); s != nil {
 		b.secrets[s.file] = append(b.secrets[s.file], ref)

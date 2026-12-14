@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/report"
 )
 
 const (
@@ -23,9 +24,9 @@ const (
 )
 
 const (
-	MaxBytes     = 1 << 20
+	MaxBytes     = report.MaxCaptureFileBytes
 	MaxChanges   = 16384
-	MaxScanBytes = 16 << 20
+	MaxScanBytes = MaxBytes
 )
 
 // Security words are reconstructed only with bounded separator runs. This

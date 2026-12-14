@@ -79,7 +79,7 @@ func IsOpaqueExecutable(f artifact.File) bool {
 	return filetype.Inspect(f.Metadata().Path, f.Content(), f.Metadata().Executable).Executable
 }
 
-func newLiteral(id, title, expression string, severity report.Severity, category, limitation string) Analyzer {
+func newLiteral(id, title, expression string, severity report.Severity, category, limitation string) literal {
 	return literal{
 		rule: report.Rule{
 			ID: id, Version: "2", Title: title, Description: title,

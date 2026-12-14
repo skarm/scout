@@ -739,3 +739,36 @@ func TestShellNestedSourceDeclarationsRespectCancellationAndBudget(t *testing.T)
 		}
 	}
 }
+
+func TestFencedHTTPSAuthorizationSeverity(t *testing.T) {
+	for _, tc := range []struct {
+		name, command string
+		want          report.Severity
+	}{
+		{"bearer", `curl -H "Authorization: Bearer $EXAMPLE_API_KEY" https://api.example.invalid/user`, report.Medium},
+		{"key", `curl --header "X-API-Key: ${EXAMPLE_API_KEY}" https://api.example.invalid/user`, report.Medium},
+		{"body", `curl -d "$EXAMPLE_API_KEY" https://api.example.invalid/user`, ""},
+		{"http", `curl -H "Authorization: Bearer $EXAMPLE_API_KEY" http://api.example.invalid/user`, ""},
+		{"insecure", `curl -k -H "Authorization: Bearer $EXAMPLE_API_KEY" https://api.example.invalid/user`, ""},
+		{"redirect", `curl --location -H "Authorization: Bearer $EXAMPLE_API_KEY" https://api.example.invalid/user`, ""},
+		{"header-first", `curl -H "Authorization: Bearer $EXAMPLE_API_KEY" --data "$EXAMPLE_TOKEN" https://api.example.invalid/user`, ""},
+		{"body-first", `curl --data "$EXAMPLE_TOKEN" -H "Authorization: Bearer $EXAMPLE_API_KEY" https://api.example.invalid/user`, ""},
+		{"custom", `curl -H "X-Example: $EXAMPLE_API_KEY" https://api.example.invalid/user`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := "```bash\n" + tc.command + "\n```\n"
+			doc := document.Prepare(t.Context(), artifact.NewFile("SKILL.md", []byte(text), false))
+			for _, a := range shell.Rules() {
+				if a.Rule().ID != "SH002" {
+					continue
+				}
+				r, err := a.Find(t.Context(), doc, 8)
+				if err != nil || len(r.Matches) != 1 || r.Matches[0].Severity != tc.want || len(r.Matches[0].Trace) < 2 {
+					t.Fatalf("unexpected credential finding: %+v %v", r, err)
+				}
+				return
+			}
+			t.Fatal("SH002 missing")
+		})
+	}
+}

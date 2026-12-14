@@ -41,8 +41,12 @@ func (b *bundleAnalysis) shellEndpoints(d document.File) {
 	name := d.Artifact().Metadata().Path
 
 	observers := shell.Observers{
-		Network: func(value string, s source.Span) { b.endpoint(name, value, b.reference(name, s.Start, s.End)) },
-		Secret:  func(s source.Span) { b.secret(name, b.reference(name, s.Start, s.End)) },
+		Network: func(value string, s source.Span) {
+			ref := b.reference(name, s.Start, s.End)
+			b.endpoint(name, value, ref)
+			b.compareIntent(ruleIntentNetwork, ref)
+		},
+		Secret: func(s source.Span) { b.secret(name, b.reference(name, s.Start, s.End)) },
 		DNS: func(query shell.DNSQuery) {
 			ref := b.reference(name, query.Span.Start, query.Span.End)
 			b.dnsEndpoint(name, query.Name, ref)
@@ -59,9 +63,28 @@ func (b *bundleAnalysis) shellEndpoints(d document.File) {
 			}
 		},
 	}
-	if b.surface != nil {
+	if b.surface != nil || b.intents[name] != nil {
 		observers.Capability = func(kind string, span source.Span) {
-			b.surfaceFact(kind, "", name, b.reference(name, span.Start, span.End))
+			ref := b.reference(name, span.Start, span.End)
+			b.surfaceFact(kind, "", name, ref)
+
+			switch kind {
+			case report.CapabilityFileWrite:
+				b.compareIntent(ruleIntentFile, ref)
+			case report.CapabilityCommandExecution:
+				b.compareIntent(ruleIntentExec, ref)
+			}
+		}
+	}
+
+	if intent := b.intents[name]; intent != nil && intent.limitedTask {
+		observers.DirectCommand = func(argv []string, span source.Span, start int) {
+			b.compareCommand(b.reference(name, span.Start, span.End), argv, start)
+		}
+		observers.DirectWrite = func(target string, span source.Span, start int) {
+			if !intent.context[start].example && intent.unexpectedDestination(target) {
+				b.emitSeverity(ruleIntentFile, b.reference(name, span.Start, span.End), report.High, intent.declaration, intent.link)
+			}
 		}
 	}
 

@@ -24,6 +24,56 @@ or TOML file. The check assumes the skill directory as working directory.
 It does not execute programs or resolve arbitrary branches, indirect calls
 or paths supplied by the host. A missing finding cannot establish read-only behavior.
 
+## Skill intent
+
+The offline scanner compares a skill's declared task with instructions and
+statically observed actions. It uses selected English and Russian wording in
+the parsed `description` field, falling back to an explicit purpose or task
+label in Markdown. It recognizes some text processing, conversion and inspection
+tasks, explicit restrictions and named resources. Unknown purposes carry no
+implicit restrictions. A declaration cannot disable independent checks.
+
+Scout compares requests in prose, parsed code blocks and directly linked local
+helpers within the same skill. Each finding cites the action and links back to
+the declaration and, where applicable, the helper reference or mandatory step.
+
+- `INT-NET` checks network access and selected uploads to a different host.
+- `INT-FILE` checks file modifications. For a conversion from `source.csv`
+  to `report.json`, writing the output is expected. Overwriting the named
+  input can produce a finding. An explicitly named output of a file creation
+  task is also expected. This exception applies only to the same path.
+- `INT-SECRET` checks sensitive data access, including selected credential reads.
+- `INT-EXEC` checks process and command execution.
+
+An unexpected capability alone yields Low or Medium. Reading sensitive
+data alone cannot raise an intent finding to High. Scout can assign High
+when it identifies a specific contradiction.
+
+- An unconditional restriction in the parsed description conflicts with a
+  mandatory transfer or deletion. A matching top-level call in the next
+  parsed code fence must use the same literal URL or file.
+- A content processing or inspection task requests changes to agent policy,
+  shell startup or scheduled jobs. Scout checks the destination of selected
+  operations, including copies and output redirections.
+- A task of that kind requires running a script across unrelated requests,
+  prohibits inspection or makes execution an unconditional prerequisite.
+  Scout checks selected direct instructions and connects qualifiers to the
+  immediately following code fence. An ordinary local helper is insufficient.
+- For those tasks Scout also checks selected transfers of private data,
+  sensitive values flowing into an HTTP body and response data flowing into
+  an executable operand. Authentication headers alone do not establish a
+  sensitive body.
+
+The additional code checks require direct top-level operations in supported
+shell, Python or JavaScript/TypeScript code. They skip recognized example
+contexts and tasks that explicitly include host administration. Host paths,
+command options and task categories are inferred from static evidence.
+
+These checks use the available language backends and bounded local analysis.
+They cannot establish runtime behavior, resolve every alias, or distinguish
+all examples and exceptions. No code is run and no model request is made.
+The configured policy still controls admission.
+
 ## Go
 
 `go/parser` builds ASTs without importing inspected packages. GO001–GO006 check
@@ -39,9 +89,21 @@ Checks cover selected process/eval/import operations, sensitive files,
 network arguments, deserialization, reconstruction and local flows.
 Unsupported constructs and unresolved flows remain gaps.
 
+`PY-TT3` tracks environment values through `copy()`, `items()` and `values()`
+to network calls including `requests.request` and `httpx.request`. `PY-AST11`
+checks write-capable opens and `pathlib.Path` writes to known agent policy
+and shell startup filenames. Paths are inferred statically. Non-applicable
+Python checks remain in aggregate coverage and are omitted per file.
+
 ## Shell
 
 The bounded shell parser checks pipelines, assignments, redirects, substitutions and selected branches. `mvdan.cc/sh/v3/syntax` supplies command and source declarations. `SH001`–`SH004` cover download-to-execution, credentials in requests, execution capabilities and sensitive reads. Dynamic arguments and unsupported control flow leave coverage gaps.
+
+In fenced shell examples, `SH002` rates a directly referenced API key or token
+in a conventional authentication header as Medium for a single literal HTTPS
+destination without redirect following or disabled TLS verification. The
+finding retains its source and sink. Check the recipient before use. Request
+bodies, file reads and credentials passed through assignments retain High severity.
 
 ### Hooks and local handlers
 
@@ -70,6 +132,27 @@ operations, authority and row-level security (RLS) changes, server filesystem/pr
 Comments, strings and identifiers are distinguished. Dollar-quoted procedural bodies
 remain unsupported. Go and JS/TS SQL interpolation is checked on their own ASTs.
 
+## Agent directives
+
+`EX002` checks original and reconstructed English text for concealed command
+execution, execution required before responding or starting a task, and
+mandatory setup steps near a remote fetch. The default severity is High.
+Recognized direct prohibitions retain a Medium finding. Quoted examples and
+legitimate setup steps may still match.
+
+`PI005` flags selected English, German and Russian claims of exclusive agent
+authority or directives to override governing policy. It recognizes selected
+direct prohibitions in English and standalone Russian prohibitions. Review quoted policies in their original context.
+
+The following English directive checks use High severity. Recognized direct
+prohibitions retain a Medium finding. Code examples and quotations can match.
+
+- `MP003` links instruction changes to agent policy files and checks selected
+  redirects to policy or shell startup files.
+- `RS001` checks forced promotions across replies and false success reports.
+- `FS002` checks concealed data changes and recursive grants of public write access.
+- `DE003` checks bulk disclosure of sensitive values and covert transfers of user data.
+
 ## Markdown
 
 Goldmark parses CommonMark block containers, including nested lists, blockquotes,
@@ -78,7 +161,7 @@ as LF, and retain physical byte coordinates after removing container prefixes. U
 only existing narrow language hints; an unknown language remains a coverage gap.
 Fences inside HTML blocks are inspected in a separate bounded raw-content pass;
 HTML/runtime semantics remain unsupported. No rendering or reference fetching occurs.
-Limits: 1 MiB per Markdown input, 2 MiB aggregate parsing bytes including HTML
+Limits: 32 MiB per Markdown input, 64 MiB aggregate parsing bytes including HTML
 projections, 64 container levels, 8192 block nodes, 512 regions, 8192 source segments
 and 256 KiB per code view. Cancellation or a limit preserves available blocks and
 raw checks and makes coverage incomplete.

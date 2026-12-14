@@ -16,7 +16,7 @@ func (f *filePreparation) physicalSkill() bool {
 }
 
 func (f *filePreparation) markdownBody(ctx context.Context, text string, at int) {
-	if len(text)-at > MaxScanBytes-f.budget.markdownBytes {
+	if len(text)-at > markdown.MaxScanBytes-f.budget.markdownBytes {
 		f.issue("markdown_scan_budget", "Aggregate Markdown parsing budget exhausted; raw checks remain available.")
 
 		if f.physicalSkill() {
@@ -54,7 +54,7 @@ func (f *filePreparation) markdownBody(ctx context.Context, text string, at int)
 	}
 
 	for _, span := range result.Opaque {
-		if span.End-span.Start > MaxScanBytes-f.budget.markdownBytes {
+		if span.End-span.Start > markdown.MaxScanBytes-f.budget.markdownBytes {
 			f.issue("markdown_scan_budget", "Aggregate Markdown parsing budget exhausted; raw checks remain available.")
 			return
 		}

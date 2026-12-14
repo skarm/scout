@@ -33,15 +33,15 @@ func References(text string, spans []source.Span) []Reference {
 	var refs []Reference
 
 	for _, span := range spans {
-		_, block := skillParagraph(text, span)
+		_, block := VisibleParagraph(text, span)
 		refs = append(refs, block...)
 	}
 
 	return refs
 }
 
-// skillParagraph masks code, links and comments without shifting prose offsets.
-func skillParagraph(text string, span source.Span) ([]byte, []Reference) {
+// VisibleParagraph masks code, links and comments without shifting prose offsets.
+func VisibleParagraph(text string, span source.Span) ([]byte, []Reference) {
 	block := text[span.Start:span.End]
 	visible := []byte(block)
 

@@ -17,7 +17,7 @@ func (a *shellWalk) capability(kind string, span source.Span) {
 }
 
 func (a *shellWalk) commandCapabilities(c *shellsyntax.Command, name string, args []shellValue, input shellValue) {
-	if a.observeCapability == nil {
+	if a.observeCapability == nil && a.directCommand == nil {
 		return
 	}
 
@@ -29,6 +29,8 @@ func (a *shellWalk) commandCapabilities(c *shellsyntax.Command, name string, arg
 			argv[i+1] = arg.text
 		}
 	}
+
+	a.observeDirectCommand(c, argv)
 
 	if literals.InfrastructureMutation(argv) {
 		a.capability(report.CapabilityInfrastructureMutation, c.Span)
