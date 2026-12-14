@@ -63,7 +63,7 @@ func (w *hookSourceWalk) applyArgumentLoop(e *File, view source.View, cmd *shell
 			return true
 		}
 
-		if w.applyBoundedArray(e, view, cmd, state, chain) {
+		if w.applyBoundedLoop(e, view, cmd, state, chain) {
 			return true
 		}
 
@@ -327,22 +327,54 @@ func hookSingleCaseBody(body *shellsyntax.File) bool {
 	return hookPlainCompound(cmd) && cmd.Case != nil && hookStaticCasePatterns(cmd.Case)
 }
 
-func (w *hookSourceWalk) applyBoundedArray(e *File, view source.View, cmd *shellsyntax.Command, state *hookSourceState, chain []report.SourceRef) bool {
-	count := state.kinds[cmd.ForArray].fixedArraySize - 1
-	if !state.explicitBash || count < 0 || count > maxBoundedArrayItems || w.boundedArrayDepth >= 2 {
+// A quoted array supplies only its length. A short list of decimal
+// literals also supplies the exact index for each iteration.
+func boundedLoopValues(cmd *shellsyntax.Command, state *hookSourceState) ([]string, bool) {
+	var values [maxBoundedArrayItems]string
+
+	if len(cmd.ForWords) == 0 {
+		count := state.kinds[cmd.ForArray].fixedArraySize - 1
+		if count < 0 || count > len(values) {
+			return nil, false
+		}
+
+		return values[:count], true
+	}
+
+	if len(cmd.ForWords) > len(values) || state.readonly[cmd.ForArguments] || state.kinds[cmd.ForArguments].indexedArray() {
+		return nil, false
+	}
+
+	for i, word := range cmd.ForWords {
+		value, literal := word.Literal()
+		if !literal || len(value) > maxHookSourceValue || !decimalDigits(value) {
+			return nil, false
+		}
+
+		values[i] = value
+	}
+
+	return values[:len(cmd.ForWords)], true
+}
+
+func (w *hookSourceWalk) applyBoundedLoop(e *File, view source.View, cmd *shellsyntax.Command, state *hookSourceState, chain []report.SourceRef) bool {
+	if !state.explicitBash || w.boundedArrayDepth >= 2 {
+		return false
+	}
+
+	values, ok := boundedLoopValues(cmd, state)
+	if !ok {
 		return false
 	}
 
 	w.boundedArrayDepth++
 	defer func() { w.boundedArrayDepth-- }()
 
-	// Shell expands the entire quoted list once. Its length is known even
-	// when the individual elements depend on the launch environment.
-	for range count {
-		state.bindValue(cmd.ForArguments, "", false)
+	for _, value := range values {
+		state.bindValue(cmd.ForArguments, value, value != "")
 		*state = w.commands(e, view, cmd.Alternatives[0], *state, chain, false)
 
-		if state.exited || state.returned || state.lookupUnknown {
+		if state.exited || state.returned || state.traceBlocked || state.lookupUnknown {
 			break
 		}
 	}

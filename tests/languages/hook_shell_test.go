@@ -895,3 +895,26 @@ func TestBashLoopStreams(t *testing.T) {
 		checkBashHookCoverage(t, tc.body, tc.complete)
 	}
 }
+
+func TestBashLiteralIndexLoop(t *testing.T) {
+	for _, tc := range []struct {
+		items    string
+		complete bool
+	}{
+		{"0 1 2", true},
+		{"0 1 2 3 4 5 6 7", true},
+		{"0 1 2 3 4 5 6 7 8", false},
+		{`0 "$input" 2`, false},
+		{"0 other 2", false},
+	} {
+		checkBashHookCoverage(t, `items=(red green blue); for i in `+tc.items+`; do value=${items[i]:-none}; done`, tc.complete)
+	}
+}
+
+func TestBashLiteralIndexLoopState(t *testing.T) {
+	const prefix = `items=(red green blue); for i in 0 1 2; do value=${items[i]:-none}; `
+	checkBashHookCoverage(t, prefix+`done; last=${items[i]:-none}`, true)
+	checkBashHookCoverage(t, prefix+`i=$input; done; last=${items[i]:-none}`, false)
+	checkBashHookCoverage(t, prefix+`break; done`, false)
+	checkBashHookCoverage(t, `items=(red green blue); for i in 0 1 2; do i=$input; value=${items[i]:-none}; done`, false)
+}
