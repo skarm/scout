@@ -2,9 +2,7 @@
 
 [English](layout.md) · Русский
 
-В Scout есть корневой Go-модуль и отдельный модуль обучения в `internal/dev/trainskill`.
-Тесты модуля обучения запускаются отдельно командой `go -C internal/dev/trainskill test -mod=readonly ./...`.
-Публичные пакеты Scout — `scout`, `report`, `policy`,
+Scout использует один Go-модуль. Публичные пакеты: `scout`, `report`, `policy`,
 `baseline`, `review`, `fetch`, `osv`, `knowledge`, `rulepack`, `mcp`.
 
 - `cmd/scout` и `cmd/scout-dev` содержат точки входа пользователя и разработчика.

@@ -54,7 +54,6 @@ from `--config`. Permissions always come from the current invocation.
 ```text
 scout scan [flags] <target> [target...]
 scout scan [flags] --stdin NAME
-scout classify --local SKILL.md
 scout classify --allow-source-upload --llm-endpoint URL --llm-model MODEL [flags] SKILL.md
 scout compare [flags] <before> <after>
 scout snapshot create|compare|inspect --snapshot FILE [flags]
@@ -136,12 +135,7 @@ report and exit code. Declaration states do not establish component activation.
 
 ### Independent skill classification
 
-`scout classify --local` uses the embedded offline model and emits
-`scout.local-classification/v1` JSON. Exit 0 means `unflagged`, 1 means
-`review`, and 2 means an error. Service flags cannot be combined with
-`--local`. This score never changes a `scan` decision.
-
-In service mode, `scout classify` reads one regular UTF-8 file within the default file capture
+`scout classify` reads one regular UTF-8 file within the default file capture
 limit. It [screens the text and verifies evidence](../user/semantic-review.md#independent-classification)
 without receiving static findings. Output is `scout.skill-classification/v1`
 JSON. For complete results, exit 0 means `unflagged` and 1 means any other

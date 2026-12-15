@@ -121,8 +121,6 @@ jobs:
         run: |
           go mod download
           go mod verify
-          go -C internal/dev/trainskill mod download
-          go -C internal/dev/trainskill mod verify
       - name: Core tests and race checks from module cache
         env:
           GOPROXY: 'off'
@@ -130,7 +128,6 @@ jobs:
         run: |
           go test -vet=off -mod=readonly -tags=coreonly ./...
           go test -vet=off -mod=readonly -tags=coreonly -race ./...
-          go -C internal/dev/trainskill test -mod=readonly ./...
       - name: Real embedded parsers
         env:
           GOPROXY: 'off'

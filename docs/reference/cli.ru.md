@@ -54,7 +54,6 @@ scout scan --stdin SKILL.md -f json < ./SKILL.md
 ```text
 scout scan [flags] <target> [target...]
 scout scan [flags] --stdin NAME
-scout classify --local SKILL.md
 scout classify --allow-source-upload --llm-endpoint URL --llm-model MODEL [flags] SKILL.md
 scout compare [flags] <before> <after>
 scout snapshot create|compare|inspect --snapshot FILE [flags]
@@ -137,12 +136,7 @@ scout version
 
 ### Независимая классификация навыка
 
-`scout classify --local` использует встроенную модель без сетевых запросов.
-Она возвращает JSON `scout.local-classification/v1`. Коды выхода 0, 1 и 2
-означают соответственно `unflagged`, `review` и ошибку. Параметры сервиса
-несовместимы с `--local`. Оценка не меняет решение `scan`.
-
-В режиме сервиса `scout classify` читает один обычный файл UTF-8 в пределах стандартного
+`scout classify` читает один обычный файл UTF-8 в пределах стандартного
 лимита захвата. Запускает [оценку текста и проверку доказательств](../user/semantic-review.ru.md#независимая-классификация)
 без статических находок на входе. Команда выводит JSON с типом
 `scout.skill-classification/v1`. При полном анализе код выхода 0 означает

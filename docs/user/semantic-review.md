@@ -74,14 +74,7 @@ See [review instructions](../reference/validation-pack.md) for protocol details 
 
 ## Independent classification
 
-`scout classify --local SKILL.md` processes the entire file offline.
-The [embedded model](../../internal/dev/trainskill/README.md) uses words and
-adjacent word pairs. The relative risk `score` is uncalibrated. A score
-strictly above `cutoff` yields `review`, otherwise `unflagged`. Missing
-features cause an error. This signal cannot establish intent, authorize
-execution or change policy.
-
-In service mode, `classify` reviews one UTF-8 skill document using an explicit Chat Completions
+`classify` reviews one UTF-8 skill document using an explicit Chat Completions
 endpoint supporting structured JSON. It runs separately from the review
 profile. Neither labels nor static findings are inputs. For a trusted local
 model, run

@@ -2,9 +2,7 @@
 
 English · [Русский](layout.ru.md)
 
-Scout has a root Go module and a separate training module in `internal/dev/trainskill`.
-Run its tests separately with `go -C internal/dev/trainskill test -mod=readonly ./...`.
-Public packages are `scout`, `report`, `policy`, `baseline`,
+Scout uses one Go module. Public packages are `scout`, `report`, `policy`, `baseline`,
 `review`, `fetch`, `osv`, `knowledge`, `rulepack` and `mcp`.
 
 - `cmd/scout` and `cmd/scout-dev` are the public and developer entry points.

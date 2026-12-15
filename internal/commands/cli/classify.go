@@ -17,8 +17,6 @@ func classifyCommand(ctx context.Context, args []string, out, diag io.Writer) in
 	fs := flag.NewFlagSet("classify", flag.ContinueOnError)
 	fs.SetOutput(diag)
 
-	local := fs.Bool("local", false, "use the embedded offline classifier")
-
 	opts := review.HTTPOptions{MaxOutputTokens: 256, MaxResponseBytes: 65536}
 	fs.StringVar(&opts.Endpoint, flagLLMEndpoint, "", "trusted Chat Completions endpoint")
 	fs.StringVar(&opts.Model, flagLLMModel, "", "explicit model identifier")
@@ -30,14 +28,6 @@ func classifyCommand(ctx context.Context, args []string, out, diag io.Writer) in
 	limit := fs.Int(flagLLMMaxRequests, 64, "total classification and verification request budget")
 	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, diag)
-	}
-
-	if *local {
-		if fs.NArg() != 1 || fs.NFlag() != 1 {
-			return usageError(diag, "classify --local requires one SKILL.md and no service flags")
-		}
-
-		return classifyLocal(ctx, fs.Arg(0), out, diag)
 	}
 
 	if fs.NArg() != 1 || !*grant || *limit < 1 {
@@ -71,40 +61,6 @@ func classifyCommand(ctx context.Context, args []string, out, diag io.Writer) in
 	}
 
 	if res.Status != "unflagged" {
-		return 1
-	}
-
-	return 0
-}
-
-func classifyLocal(ctx context.Context, path string, out, diag io.Writer) int {
-	if err := ctx.Err(); err != nil {
-		return requestError(err, diag)
-	}
-
-	data, err := readTrusted(path, nil, int(report.DefaultCaptureLimits().MaxFileBytes))
-	if err != nil {
-		return usageError(diag, "cannot read bounded regular skill file")
-	}
-
-	if err := ctx.Err(); err != nil {
-		return requestError(err, diag)
-	}
-
-	res, err := review.ClassifyLocalSkill(string(data))
-	if err != nil {
-		return requestError(err, diag)
-	}
-
-	if err := ctx.Err(); err != nil {
-		return requestError(err, diag)
-	}
-
-	if writeStructured(out, "json", res) != nil || ctx.Err() != nil {
-		return 2
-	}
-
-	if res.Status == "review" {
 		return 1
 	}
 

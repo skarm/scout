@@ -17,7 +17,6 @@ import (
 const usage = `Usage:
   scout scan [flags] <target> [target...]
   scout scan [flags] --stdin NAME
-  scout classify --local SKILL.md
   scout classify --allow-source-upload --llm-endpoint URL --llm-model MODEL [flags] SKILL.md
   scout compare [flags] <before> <after>
   scout snapshot create|compare|inspect --snapshot FILE [flags]
