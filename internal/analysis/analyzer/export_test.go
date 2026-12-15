@@ -1,6 +1,10 @@
 package analyzer
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/skarm/scout/internal/textmatch"
+)
 
 // PatternFamilyForTest exposes immutable catalog inputs to the independent test oracle.
 type PatternFamilyForTest struct {
@@ -22,8 +26,8 @@ func PatternFamiliesForTest() []PatternFamilyForTest {
 }
 
 func PatternPrefilterAllowsForTest(expression, text string) bool {
-	folded, ascii := asciiPatternText(text)
-	return !ascii || patternLiterals(expression).allows(folded)
+	folded, ascii := textmatch.FoldPattern(text)
+	return textmatch.NewPatternFilter(expression).Allows(folded, ascii)
 }
 
 // LiteralRulesForTest retains the prefilter-free matcher as an independent

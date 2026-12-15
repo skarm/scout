@@ -76,6 +76,7 @@ func TestLabelReviewRejectsIncompleteUntrustedAndStaleDecisions(t *testing.T) {
 		"no-rationale":   func(d *evaluation.LabelReviewDocument) { d.Reviews[0].Rationale = "" },
 		"future-time":    func(d *evaluation.LabelReviewDocument) { d.Reviews[0].ReviewedAt = "2999-01-01T00:00:00Z" },
 		"missing-time":   func(d *evaluation.LabelReviewDocument) { d.Reviews[0].ReviewedAt = "" },
+		"invalid-offset": func(d *evaluation.LabelReviewDocument) { d.Reviews[0].ReviewedAt = "2020-01-01T00:00:00+24:00" },
 		"no-evidence":    func(d *evaluation.LabelReviewDocument) { d.Reviews[0].Evidence = []string{} },
 		"evidence-auth": func(d *evaluation.LabelReviewDocument) {
 			d.Reviews[0].Evidence = []string{"https://name:password@example.invalid"}

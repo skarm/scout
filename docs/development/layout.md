@@ -2,7 +2,9 @@
 
 English · [Русский](layout.ru.md)
 
-Scout uses one Go module. Public packages are `scout`, `report`, `policy`, `baseline`,
+Scout has a root Go module and a separate training module in `internal/dev/trainskill`.
+Run its tests separately with `go -C internal/dev/trainskill test -mod=readonly ./...`.
+Public packages are `scout`, `report`, `policy`, `baseline`,
 `review`, `fetch`, `osv`, `knowledge`, `rulepack` and `mcp`.
 
 - `cmd/scout` and `cmd/scout-dev` are the public and developer entry points.
@@ -27,6 +29,13 @@ declaration checks and the preparation of derived source declarations. Rule
 contracts and facts belong to `check`. Quotas belong to `analysisbudget`.
 Consumers use check contracts directly from `check`. Filename-based display
 surfaces live in `syntax/filetype`; they never grant trust or suppress checks.
+
+`analyzer.Prepare` derives source units and freezes documents. The engine
+then applies host scopes and collects any requested environment facts.
+`PreparedChecks.Bind` binds observations to those documents and computes
+the operation budget for each check. The engine runs the checks and provides
+the validated rule descriptors in execution order for the scanner identity.
+The public `scout.Rules` catalog retains its separate discovery order.
 
 `internal/dev/hookscenario` interprets pinned fixture scripts under finite command
 models. `internal/analysis/harness` discovers plugins and publishes the component

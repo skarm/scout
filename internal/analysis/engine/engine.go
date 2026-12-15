@@ -124,6 +124,10 @@ func NewWithRegistry(checks []check.Analyzer, workers int, r parse.Registry) (*E
 	}, nil
 }
 
+// Rules returns detached, validated descriptors in execution order, before
+// optional signature and advisory checks are appended.
+func (e *Engine) Rules() []report.Rule { return report.CloneRules(e.rules) }
+
 // WithSignatures returns a new immutable engine configuration.
 func (e *Engine) WithSignatures(o signatures.Options) (*Engine, error) {
 	if err := o.Validate(); err != nil {

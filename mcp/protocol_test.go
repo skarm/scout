@@ -12,6 +12,27 @@ import (
 	"testing"
 )
 
+func TestReportResponseMatchesJSONEncoder(t *testing.T) {
+	for _, sample := range []string{"", "a\\b\"\n\r\t\x00<>&", "Я\u2028\u2029\xff", `"}]}}`} {
+		result := toolResult{
+			Content:           [1]toolText{{Type: "text", Text: "summary"}},
+			StructuredContent: []string{sample, "second"},
+		}
+		wire := response{JSONRPC: "2.0", ID: json.RawMessage(`"a\u0062<>"`), Result: result}
+		got := encodeResponse(&wire)
+		doc, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result.Content[0].Text = string(doc)
+		wire.Result = result
+		want, err := json.Marshal(wire)
+		if err != nil || !bytes.Equal(got, append(want, '\n')) {
+			t.Fatalf("wire mismatch for %q: %s vs %s (%v)", sample, got, want, err)
+		}
+	}
+}
+
 func TestToolReportFallbackResponseLimit(t *testing.T) {
 	const (
 		summary = "Incomplete; no installation approval."

@@ -1,4 +1,4 @@
-package analyzer
+package textmatch
 
 import (
 	"regexp/syntax"
@@ -6,33 +6,29 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/skarm/scout/internal/textmatch"
 )
 
 const (
 	maxRequiredLiteralGroups = 16
 )
 
-// A prefilter is a necessary condition, never evidence. Every accepted input
+// PatternFilter checks necessary conditions for an RE2 match. Every accepted input
 // still goes through the original RE2 expression, guards and source mapping.
-// Nil means that no useful mandatory literal could be proven.
-type patternLiteralFilter [][]string
+// Only the ASCII variant can discard alternatives impossible on ASCII input.
+type PatternFilter struct {
+	ascii, universal [][]string
+}
 
-func patternLiterals(expression string) patternLiteralFilter {
+// NewPatternFilter derives mandatory literals. A nil filter always allows
+// the full check when no useful condition can be proven.
+func NewPatternFilter(expression string) *PatternFilter {
 	tree, err := syntax.Parse(expression, syntax.Perl)
 	if err != nil {
 		return nil
 	}
 
-	return requiredLiteralGroups(tree)
-}
-
-// A pointer keeps literal analyzer values comparable when immutable hints are
-// attached. Binding stages can still compare unchanged analyzer instances.
-func literalFilter(expression string) *patternLiteralFilter {
-	filter := patternLiterals(expression)
-	if len(filter) == 0 {
+	filter := PatternFilter{ascii: requiredLiteralGroups(tree, true), universal: requiredLiteralGroups(tree, false)}
+	if len(filter.ascii) == 0 && len(filter.universal) == 0 {
 		return nil
 	}
 
@@ -42,35 +38,46 @@ func literalFilter(expression string) *patternLiteralFilter {
 // A concatenation must satisfy each mandatory group. Within a group any
 // alternative suffices. Keep only a bounded subset: omitting a condition can
 // admit extra RE2 work, but can never suppress a match.
-func requiredLiteralGroups(tree *syntax.Regexp) patternLiteralFilter {
+func requiredLiteralGroups(tree *syntax.Regexp, ascii bool) [][]string {
 	switch tree.Op {
 	case syntax.OpCapture, syntax.OpPlus:
-		return requiredLiteralGroups(tree.Sub[0])
+		return requiredLiteralGroups(tree.Sub[0], ascii)
 	case syntax.OpRepeat:
 		if tree.Min > 0 {
-			return requiredLiteralGroups(tree.Sub[0])
+			return requiredLiteralGroups(tree.Sub[0], ascii)
 		}
 	case syntax.OpConcat:
-		var groups patternLiteralFilter
+		var groups [][]string
 		for _, child := range tree.Sub {
-			groups = append(groups, requiredLiteralGroups(child)...)
+			groups = append(groups, requiredLiteralGroups(child, ascii)...)
 			if len(groups) >= maxRequiredLiteralGroups {
-				return groups[:16]
+				return groups[:maxRequiredLiteralGroups]
 			}
 		}
 
 		return groups
 	default:
-		if literals := requiredLiterals(tree); len(literals) > 0 {
-			return patternLiteralFilter{literals}
+		if literals := requiredLiterals(tree, ascii); len(literals) > 0 {
+			return [][]string{literals}
 		}
 	}
 
 	return nil
 }
 
-func (filter patternLiteralFilter) allows(text string) bool {
-	for _, literals := range filter {
+// Allows checks text returned by FoldPattern. Unavailable views (such
+// as binary content) must always go through the full check.
+func (filter *PatternFilter) Allows(text string, ascii bool) bool {
+	if filter == nil || !ascii && text == "" {
+		return true
+	}
+
+	groups := filter.universal
+	if ascii {
+		groups = filter.ascii
+	}
+
+	for _, literals := range groups {
 		if !containsPatternLiteral(text, literals) {
 			return false
 		}
@@ -79,39 +86,26 @@ func (filter patternLiteralFilter) allows(text string) bool {
 	return true
 }
 
-func requiredLiterals(tree *syntax.Regexp) []string {
+func requiredLiterals(tree *syntax.Regexp, ascii bool) []string {
 	switch tree.Op {
 	case syntax.OpLiteral:
-		// Only ASCII input uses the filter. An expression with a non-ASCII
-		// literal can still have a mandatory ASCII substring.
-		longest, start := "", 0
-
-		for i := 0; i <= len(tree.Rune); i++ {
-			if i < len(tree.Rune) && tree.Rune[i] < utf8.RuneSelf {
-				continue
-			}
-
-			if i-start > len(longest) {
-				longest = strings.ToLower(string(tree.Rune[start:i]))
-			}
-
-			start = i + 1
+		if !ascii && len(tree.Rune) > 0 {
+			folded, _ := FoldPattern(string(tree.Rune))
+			return []string{folded}
 		}
 
-		if longest != "" {
-			return []string{longest}
-		}
+		return asciiLiteral(tree.Rune)
 	case syntax.OpCapture, syntax.OpPlus:
-		return requiredLiterals(tree.Sub[0])
+		return requiredLiterals(tree.Sub[0], ascii)
 	case syntax.OpRepeat:
 		if tree.Min > 0 {
-			return requiredLiterals(tree.Sub[0])
+			return requiredLiterals(tree.Sub[0], ascii)
 		}
 	case syntax.OpConcat:
 		var best []string
 
 		for _, child := range tree.Sub {
-			literals := requiredLiterals(child)
+			literals := requiredLiterals(child, ascii)
 			if literalScore(literals) > literalScore(best) {
 				best = literals
 			}
@@ -124,11 +118,11 @@ func requiredLiterals(tree *syntax.Regexp) []string {
 		var choices []string
 
 		for _, child := range tree.Sub {
-			if !canMatchASCII(child) {
+			if ascii && !canMatchASCII(child) {
 				continue
 			}
 
-			literals := requiredLiterals(child)
+			literals := requiredLiterals(child, ascii)
 			if len(literals) == 0 || len(choices)+len(literals) > maxLiteralChoices {
 				return nil
 			}
@@ -227,6 +221,25 @@ func containsPatternLiteral(text string, literals []string) bool {
 	return false
 }
 
-func asciiPatternText(text string) (string, bool) {
-	return textmatch.FoldASCII(text)
+func asciiLiteral(runes []rune) []string {
+	// A non-ASCII literal can still have a mandatory ASCII substring.
+	longest, start := "", 0
+
+	for i := 0; i <= len(runes); i++ {
+		if i < len(runes) && runes[i] < utf8.RuneSelf {
+			continue
+		}
+
+		if i-start > len(longest) {
+			longest = strings.ToLower(string(runes[start:i]))
+		}
+
+		start = i + 1
+	}
+
+	if longest != "" {
+		return []string{longest}
+	}
+
+	return nil
 }

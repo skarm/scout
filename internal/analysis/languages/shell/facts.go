@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"errors"
 
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
@@ -36,7 +35,7 @@ func observeDownload(ctx context.Context, tree *shellsyntax.File, view source.Vi
 	w := shellWalk{ctx: ctx, kind: ruleSH001, limit: limit, view: view, operations: operations}
 	w.list(tree, newShellState())
 
-	return w.result, w.operations, errors.Join(w.err, w.gap)
+	return w.result, w.operations, w.resultError()
 }
 
 func executionShellTree(unit document.Unit, tree parse.ShellTree) *shellsyntax.File {

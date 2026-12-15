@@ -4,7 +4,6 @@ import (
 	"github.com/skarm/scout/internal/analysis/analyzer"
 	"github.com/skarm/scout/internal/analysis/engine"
 	"github.com/skarm/scout/knowledge"
-
 	"github.com/skarm/scout/report"
 )
 
@@ -22,8 +21,17 @@ func Rules(all bool) []Rule {
 		rules[i] = knowledge.WithGuidance(rules[i])
 	}
 
-	if all {
+	return appendOptionalRules(rules, all, all)
+}
+
+// Discovery and engine identity have different base orders, but append
+// optional descriptors in the same order.
+func appendOptionalRules(rules []report.Rule, yara, advisories bool) []report.Rule {
+	if yara {
 		rules = append(rules, engine.SignatureRules()...)
+	}
+
+	if advisories {
 		rules = append(rules, engine.AdvisoryRules()...)
 	}
 

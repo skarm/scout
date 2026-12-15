@@ -2,10 +2,8 @@ package golang
 
 import (
 	"context"
-	"errors"
 	"go/ast"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 )
@@ -67,13 +65,8 @@ func (w *goObservationWalk) visit(n ast.Node) bool {
 		return false
 	}
 
-	if w.ctx.Err() != nil {
-		w.err = w.ctx.Err()
-		return false
-	}
-
-	if !analysisbudget.Consume(w.ctx, 1) {
-		w.err = errors.New("go analysis operation budget exceeded")
+	if err := check.Consume(w.ctx, 1); err != nil {
+		w.err = err
 		return false
 	}
 

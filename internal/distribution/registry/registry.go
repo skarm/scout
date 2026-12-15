@@ -226,8 +226,16 @@ func (s *captureState) page(ctx context.Context, cursor string) (string, error) 
 
 	s.consumed += int64(len(data))
 
+	return s.acceptPage(ctx, data)
+}
+
+func (s *captureState) acceptPage(ctx context.Context, data []byte) (string, error) {
 	root, err := jsonconfig.Parse(ctx, string(data))
 	if err != nil {
+		if contextErr := ctx.Err(); contextErr != nil {
+			return "", contextErr
+		}
+
 		return "", errors.New("invalid registry page")
 	}
 

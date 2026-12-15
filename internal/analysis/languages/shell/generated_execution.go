@@ -37,9 +37,13 @@ func (generatedShellExecutionCheck) Find(ctx context.Context, doc document.File,
 
 	out := result{Truncated: limited}
 	for _, link := range links {
-		if len(out.Matches) >= limit || !analysisbudget.Consume(ctx, 1) {
+		if len(out.Matches) >= limit {
 			out.Truncated = true
 			break
+		}
+
+		if err := check.Consume(ctx, 1); err != nil {
+			return out, err
 		}
 
 		steps := []trace{

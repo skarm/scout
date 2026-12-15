@@ -6,7 +6,7 @@ import (
 	"go/token"
 	"maps"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
+	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/syntax/gobind"
 	"github.com/skarm/scout/report"
@@ -28,12 +28,12 @@ type flowValue struct {
 type (
 	flowState  map[*gobind.Binding]flowValue
 	flowWalker struct {
-		ctx       context.Context
-		unit      document.GoUnit
-		imports   goScope
-		remaining *int
-		out       *result
-		budget    int
+		ctx     context.Context
+		unit    document.GoUnit
+		imports goScope
+		work    *goWork
+		out     *result
+		budget  int
 	}
 )
 
@@ -58,7 +58,7 @@ func (a goFlow) Find(ctx context.Context, f document.File, budget int) (result, 
 		return out, err
 	}
 
-	ops := MaxGoFlowOperations
+	work := goWork{remaining: MaxGoFlowOperations}
 
 	for _, unit := range f.GoUnits() {
 		if unit.Tree == nil {
@@ -66,14 +66,18 @@ func (a goFlow) Find(ctx context.Context, f document.File, budget int) (result, 
 		}
 
 		a := flowWalker{
-			ctx:       ctx,
-			unit:      unit,
-			imports:   importNames(unit.Tree, unit.Bindings),
-			remaining: &ops,
-			out:       &out,
-			budget:    budget,
+			ctx:     ctx,
+			unit:    unit,
+			imports: importNames(unit.Tree, unit.Bindings),
+			work:    &work,
+			out:     &out,
+			budget:  budget,
 		}
 		a.fileFunctions(unit.Tree.Decls)
+
+		if work.err != nil {
+			return out, work.err
+		}
 
 		if out.Truncated || ctx.Err() != nil {
 			break
@@ -89,7 +93,7 @@ func (a *flowWalker) fileFunctions(declarations []ast.Decl) {
 			a.block(function.Body.List, make(flowState), 0)
 		}
 
-		if a.out.Truncated || a.ctx.Err() != nil {
+		if a.out.Truncated || a.work.err != nil || a.ctx.Err() != nil {
 			return
 		}
 	}
@@ -101,22 +105,32 @@ func (a *flowWalker) charge(depth int) bool {
 		return false
 	}
 
-	return chargeGoWork(a.ctx, a.remaining, a.out, 1)
+	return a.work.charge(a.ctx, a.out, 1)
+}
+
+type goWork struct {
+	remaining int
+	err       error
 }
 
 // Charge bulk scope operations before copying or merging their bindings, just
 // as AST visits are charged before traversing syntax.
-func chargeGoWork(ctx context.Context, remaining *int, out *result, units int) bool {
-	if out.Truncated {
+func (w *goWork) charge(ctx context.Context, out *result, units int) bool {
+	if out.Truncated || w.err != nil {
 		return false
 	}
 
-	if units > *remaining || !analysisbudget.Consume(ctx, uint64(units)) { //nolint:gosec // G115: callers supply a positive AST cost or nonnegative bounded map lengths.
+	if units > w.remaining {
 		out.Truncated = true
 		return false
 	}
 
-	*remaining -= units
+	if err := check.Consume(ctx, uint64(units)); err != nil { //nolint:gosec // G115: callers supply a positive AST cost or nonnegative bounded map lengths.
+		w.err = err
+		return false
+	}
+
+	w.remaining -= units
 
 	return true
 }
@@ -396,7 +410,7 @@ func (a *flowWalker) ifStatement(x *ast.IfStmt, s flowState, depth int) bool {
 
 	a.expr(x.Cond, s, 0)
 
-	if !chargeGoWork(a.ctx, a.remaining, a.out, 2*len(s)) {
+	if !a.work.charge(a.ctx, a.out, 2*len(s)) {
 		return false
 	}
 
@@ -417,7 +431,7 @@ func (a *flowWalker) ifStatement(x *ast.IfStmt, s flowState, depth int) bool {
 		mergeWork += len(right)
 	}
 
-	if !chargeGoWork(a.ctx, a.remaining, a.out, mergeWork) {
+	if !a.work.charge(a.ctx, a.out, mergeWork) {
 		return false
 	}
 

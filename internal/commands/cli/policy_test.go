@@ -83,6 +83,9 @@ func TestPolicyShadowUsesOnlyTheSavedRunAndExplicitPolicies(t *testing.T) {
 	}
 	write(trial, trialConfig)
 	args := []string{"policy", "shadow", "--report", saved, "--current", current, "--trial", trial}
+	if code, _ := runCommand(append(args, "--at", "2024-01-01T12:00:00+00:60")...); code != 2 {
+		t.Errorf("invalid evaluation offset accepted, code %d", code)
+	}
 	formatTime := now.Format(time.RFC3339)
 	jsonStatus, jsonResult := runCommand(append(args, "--format", "json", "--at", formatTime)...)
 	yamlStatus, yamlResult := runCommand(append(args, "--format", "yaml", "--at", formatTime)...)

@@ -14,6 +14,16 @@ import (
 	"github.com/skarm/scout/internal/commands/cli"
 )
 
+func TestBaselineRejectsInvalidRFC3339Offset(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "source.json")
+	selectiveBaseline(t, source)
+	args := []string{"baseline", "approve", "--from", source, "--dry-run", "--reason", "reviewed", "--expires", "2099-01-01T00:00:00+24:00"}
+	var out, diagnostics bytes.Buffer
+	if code := cli.Run(t.Context(), args, &out, &diagnostics); code != 2 || !strings.Contains(diagnostics.String(), "--expires") {
+		t.Fatalf("invalid expiry: code %d, %s", code, &diagnostics)
+	}
+}
+
 func TestBaselineSelectiveApprovalAndPreview(t *testing.T) {
 	dir := t.TempDir()
 	source, destination := filepath.Join(dir, "source.json"), filepath.Join(dir, "approved.json")

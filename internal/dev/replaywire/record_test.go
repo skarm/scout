@@ -61,11 +61,17 @@ func TestReplayAccountingIncludesRefusalsAndRuntimeErrors(t *testing.T) {
 	for _, state := range []report.State{report.RunComplete, report.RunIncomplete, report.RunFailed, report.RunCancelled} {
 		r := validRecord()
 		r.State = state
+		if r.Failed() != (state == report.RunFailed || state == report.RunCancelled) {
+			t.Fatalf("incorrect failure classification for %s without an error code", state)
+		}
 		summary.AddOutcome(r)
 	}
 	for _, code := range []string{"unsupported captured path", "input byte limit", "input file count limit", "replay_deadline"} {
 		r := validRecord()
 		r.Error = code
+		if !r.Failed() {
+			t.Fatalf("replay error %q counted as a usable outcome", code)
+		}
 		summary.AddOutcome(r)
 	}
 	if summary != (replaywire.Summary{Complete: 1, Incomplete: 1, Failed: 6, RuntimeErrors: 3}) {

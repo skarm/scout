@@ -16,6 +16,19 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+type shortOutputWriter struct{}
+
+func (shortOutputWriter) Write(data []byte) (int, error) { return len(data) / 2, nil }
+
+func TestCommandRejectsShortOutput(t *testing.T) {
+	for _, args := range [][]string{{"version"}, {"knowledge"}, {"knowledge", "--mode", "intent"}, {"profiles"}, {"profiles", "--format", "yaml"}} {
+		var diag bytes.Buffer
+		if code := cli.Run(t.Context(), args, shortOutputWriter{}, &diag); code != 2 {
+			t.Errorf("%v returned %d after a short write", args, code)
+		}
+	}
+}
+
 func TestScanManyAndRepeatedPublication(t *testing.T) {
 	dir := t.TempDir()
 	a := filepath.Join(dir, "a.txt")

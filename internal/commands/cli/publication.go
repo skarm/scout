@@ -46,7 +46,14 @@ func writeStructured(w io.Writer, format string, value any) error {
 		return yamlout.Write(w, value)
 	}
 
-	return json.NewEncoder(w).Encode(value)
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+
+	_, err = io.Copy(w, bytes.NewReader(append(data, '\n')))
+
+	return err
 }
 
 type destination struct {

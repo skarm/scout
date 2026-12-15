@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/literals"
@@ -126,15 +125,21 @@ func (a renderCheck) Find(ctx context.Context, d document.File, budget int) (res
 	text := d.Artifact().Content()
 	tags, hidden, err := renderRegions(ctx, text)
 
+	var inspectErr error
+
 	out := renderCollector{limit: budget}
 	if a.id == ruleHI001 {
-		err = errors.Join(err, inspectHidden(ctx, text, hidden, &out))
+		inspectErr = inspectHidden(ctx, text, hidden, &out)
 	} else {
 		inspectHTMLURLs(tags, &out)
-		err = errors.Join(err, inspectMarkdownURLs(ctx, text, &out))
+		inspectErr = inspectMarkdownURLs(ctx, text, &out)
 	}
 
-	return out.result, errors.Join(err, ctx.Err())
+	if ctxErr := ctx.Err(); inspectErr != nil || ctxErr != nil {
+		err = errors.Join(err, inspectErr, ctxErr)
+	}
+
+	return out.result, err
 }
 
 func (c *renderCollector) add(s source.Span) {
@@ -151,7 +156,7 @@ func inspectHidden(ctx context.Context, text string, spans []source.Span, out *r
 
 	for _, s := range spans {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			break
 		}
 
 		v := html.UnescapeString(text[s.Start:s.End])
@@ -166,7 +171,7 @@ func inspectHidden(ctx context.Context, text string, spans []source.Span, out *r
 			out.add(s)
 		}
 
-		if limited {
+		if limited && ctx.Err() == nil {
 			err = errors.New("hidden HTML reconstruction limit")
 		}
 
@@ -253,8 +258,8 @@ func renderRegions(ctx context.Context, text string) ([]renderTag, []source.Span
 	)
 
 	for at := 0; at < len(text); {
-		if ctx.Err() != nil || !analysisbudget.Consume(ctx, 1) {
-			return tags, hidden, errors.New("render carrier operation limit")
+		if err := check.Consume(ctx, 1); err != nil {
+			return tags, hidden, err
 		}
 
 		n := strings.IndexByte(text[at:], '<')

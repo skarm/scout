@@ -7,9 +7,9 @@ import (
 	"github.com/skarm/scout/internal/analysis/languages/python"
 )
 
-// BindPython evaluates prepared Python documents once, then binds immutable
+// bindPython evaluates prepared Python documents once, then binds immutable
 // observations to all rule consumers before concurrent rule execution starts.
-func BindPython(ctx context.Context, checks []Analyzer, docs []document.File, candidates int, operations uint64) []Analyzer {
+func bindPython(ctx context.Context, checks []Analyzer, docs []document.File, candidates int, operations uint64) []Analyzer {
 	ids := pythonConsumers(checks)
 	if len(ids) == 0 {
 		return checks

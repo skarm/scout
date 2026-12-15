@@ -241,7 +241,7 @@ func decodeRecord(data []byte, limits scout.Limits) (record, error) {
 		return record{}, errors.New("trailing record data")
 	}
 
-	return prepareRecord(captured.id, captured.files, limits), nil
+	return prepareRecord(captured.id, captured.files, limits)
 }
 
 func delim(d *json.Decoder, want json.Delim) bool {
@@ -298,16 +298,22 @@ func decodeFile(d *json.Decoder) (encodedFile, error) {
 		return file, errors.New("invalid captured file")
 	}
 
+	// A streaming decoder can accept another block after a padded block.
+	// Reject interior padding even when the file will exceed capture limits.
+	if _, tail, padded := strings.Cut(file.data, "="); padded && tail != "" && tail != "=" {
+		return file, errors.New("invalid base64 padding")
+	}
+
 	_, err = io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(file.data)))
 
 	return file, err
 }
 
-func prepareRecord(id string, files []encodedFile, limits scout.Limits) record {
+func prepareRecord(id string, files []encodedFile, limits scout.Limits) (record, error) {
 	value := record{id: id}
 	if len(files) == 0 || len(files) > min(limits.Capture.MaxFiles, limits.MaxCaptureFiles) {
 		value.rejection = "input file count limit"
-		return value
+		return value, nil
 	}
 
 	names := artifactpath.Namespace{MaxNodes: min(limits.Capture.MaxEntries, limits.MaxCaptureEntries)}
@@ -317,7 +323,7 @@ func prepareRecord(id string, files []encodedFile, limits scout.Limits) record {
 	for _, file := range files {
 		if artifactpath.Validate(file.name, limits.Capture.MaxPathBytes, limits.Capture.MaxDepth) != nil || names.Add(file.name, false) != nil {
 			value.rejection = "unsupported captured path"
-			return value
+			break
 		}
 
 		size := int64(base64.StdEncoding.DecodedLen(len(file.data)))
@@ -330,14 +336,18 @@ func prepareRecord(id string, files []encodedFile, limits scout.Limits) record {
 		total += size
 		if size > limits.Capture.MaxFileBytes || total > min(limits.Capture.MaxTotalBytes, limits.MaxCaptureBytes) {
 			value.rejection = "input byte limit"
-			return value
+			return value, nil
 		}
 
-		decoded, _ := base64.StdEncoding.Strict().DecodeString(file.data) // Already strictly validated above.
+		decoded, err := base64.StdEncoding.Strict().DecodeString(file.data)
+		if err != nil {
+			return record{}, err
+		}
+
 		value.files = append(value.files, capturedFile{name: file.name, data: decoded, executable: file.executable})
 	}
 
-	return value
+	return value, nil
 }
 
 func scanWindow(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, batch []record, options Options) []result {
@@ -549,6 +559,10 @@ func acceptAnalysis(answer *result, target report.TargetResult) {
 	analysis := target.Analysis
 
 	answer.Coverage, answer.Findings = analysis.Coverage.Completeness, analysis.Findings
+	if target.State == report.RunCancelled && answer.Coverage == "" {
+		answer.Coverage = report.Failed
+	}
+
 	if answer.Findings == nil {
 		answer.Findings = []report.Finding{}
 	}

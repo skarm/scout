@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/skarm/scout/internal/analysis/analyzer"
+	"github.com/skarm/scout/internal/analysis/document"
+	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/report"
 )
 
@@ -58,6 +60,30 @@ func TestCatalogPreservesLanguageRegistrationAndOptionalSelection(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+func TestMixedCatalogPreparationPreservesSelectionAndShares(t *testing.T) {
+	checks := analyzer.NewCatalog(analyzer.Selection{Patterns: true, Python: true}).Analyzers()
+	tasks := uint64(analyzer.OperationTasks(checks))
+	if tasks <= uint64(len(checks)) {
+		t.Fatal("mixed catalog did not include shared preparation work")
+	}
+	for _, limit := range []uint64{0, tasks - 1, tasks, 3*tasks + 1} {
+		docs := document.PrepareAll(t.Context(), []artifact.File{
+			artifact.NewFile("main.go", []byte("package example\n"), false),
+			artifact.NewFile("example.sh", []byte("echo hello\n"), false),
+		})
+		frozen, prepared := analyzer.Prepare(t.Context(), checks, docs, 4, limit)
+		got, share := prepared.Bind(t.Context(), frozen, report.ExtractionReport{}, report.ComponentGraph{})
+		if len(got) != len(checks) || share != limit/tasks {
+			t.Fatalf("limit %d: %d checks, share %d, want %d checks, share %d", limit, len(got), share, len(checks), limit/tasks)
+		}
+		for i, a := range got {
+			if a.Rule().ID != checks[i].Rule().ID {
+				t.Fatalf("limit %d: changed check %d from %s to %s", limit, i, checks[i].Rule().ID, a.Rule().ID)
+			}
+		}
 	}
 }
 

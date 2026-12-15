@@ -113,12 +113,12 @@ func applySnapshotFindingChanges(results *[]result, rootChange string, delta *Up
 	for i := range *results {
 		item := &(*results)[i]
 
-		id, static := item.PartialFingerprints[sarifOccurrenceFingerprint]
-		if !static {
+		properties, static := item.Properties.(*findingProperties)
+		if !static || item.PartialFingerprints.Occurrence == nil {
 			continue
 		}
 
-		change := changes[id]
+		change := changes[*item.PartialFingerprints.Occurrence]
 		if change == "" {
 			switch {
 			case rootChange == SnapshotChangeAdded:
@@ -130,7 +130,7 @@ func applySnapshotFindingChanges(results *[]result, rootChange string, delta *Up
 			}
 		}
 
-		item.Properties["findingChange"] = change
+		properties.FindingChange = change
 		switch change {
 		case UpdateIntroduced:
 			item.BaselineState = "new"

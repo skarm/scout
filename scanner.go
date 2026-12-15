@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"github.com/skarm/scout/internal/analysis/analyzer"
-	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/engine"
 	"github.com/skarm/scout/internal/analysis/semantic"
 	"github.com/skarm/scout/internal/buildinfo"
@@ -59,15 +58,14 @@ func New(ctx context.Context, options Options) (*Scanner, error) {
 	}
 
 	options = cloneOptions(options)
+	options.Limits.Capture.MaxFileBytes = options.captureLimits().MaxFileBytes
 
 	signatureOptions, err := options.signatureOptions(checks)
 	if err != nil {
 		return nil, err
 	}
 
-	catalog := analyzer.NewCatalog(analyzer.Selection{Patterns: checks.Patterns, Python: checks.Python}).Analyzers()
-
-	execution, err := configuredEngine(options, checks, catalog, signatureOptions)
+	execution, err := configuredEngine(options, checks, signatureOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +82,7 @@ func New(ctx context.Context, options Options) (*Scanner, error) {
 		}
 	}
 
-	scanner.identity = engineIdentity(options, checks, catalog, signatureOptions.Rulepack)
+	scanner.identity = engineIdentity(options, checks, execution.Rules(), signatureOptions.Rulepack)
 
 	return scanner, nil
 }
@@ -177,7 +175,7 @@ func validateConstruction(ctx context.Context, options Options) (Checks, error) 
 	return checks, nil
 }
 
-func configuredEngine(options Options, checks Checks, catalog []check.Analyzer, signatureOptions signatures.Options) (*engine.Engine, error) {
+func configuredEngine(options Options, checks Checks, signatureOptions signatures.Options) (*engine.Engine, error) {
 	registry, err := parse.WithFrontends(options.parserOptions(checks))
 	if err != nil {
 		return nil, err
@@ -189,7 +187,9 @@ func configuredEngine(options Options, checks Checks, catalog []check.Analyzer, 
 		}
 	}
 
-	execution, err := engine.NewWithRegistry(catalog, options.Concurrency.Workers, registry)
+	catalog := analyzer.NewCatalog(analyzer.Selection{Patterns: checks.Patterns, Python: checks.Python})
+
+	execution, err := engine.NewWithRegistry(catalog.Analyzers(), options.Concurrency.Workers, registry)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func validateAvailableChecks(plan report.InspectionPlan) error {
 	return nil
 }
 
-func engineIdentity(options Options, checks Checks, catalog []check.Analyzer, rulepack *report.RulepackIdentity) report.EngineIdentity {
+func engineIdentity(options Options, checks Checks, rules []report.Rule, rulepack *report.RulepackIdentity) report.EngineIdentity {
 	var (
 		signaturesDigest string
 		extraRules       []byte
@@ -229,7 +229,7 @@ func engineIdentity(options Options, checks Checks, catalog []check.Analyzer, ru
 	}{
 		Checks:     checks,
 		Semantic:   options.Review != nil,
-		Rules:      ruleCatalog(catalog, checks.YARA, options.Vulnerabilities != nil),
+		Rules:      appendOptionalRules(rules, checks.YARA, options.Vulnerabilities != nil),
 		Signatures: signaturesDigest,
 		Knowledge:  knowledge.Inventory().SHA256,
 		ExtraRules: extraRules,
@@ -281,21 +281,4 @@ func cloneOptions(o Options) Options {
 	}
 
 	return o
-}
-
-func ruleCatalog(checks []check.Analyzer, yara, vulnerabilities bool) []report.Rule {
-	rules := make([]report.Rule, 0, len(checks)+6)
-	for _, c := range checks {
-		rules = append(rules, knowledge.WithGuidance(c.Rule()))
-	}
-
-	if yara {
-		rules = append(rules, engine.SignatureRules()...)
-	}
-
-	if vulnerabilities {
-		rules = append(rules, engine.AdvisoryRules()...)
-	}
-
-	return rules
 }

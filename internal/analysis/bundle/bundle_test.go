@@ -3,12 +3,25 @@ package bundle_test
 import (
 	"testing"
 
+	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/bundle"
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/report"
 )
+
+func TestBundlePreservesPreparationQuotaStop(t *testing.T) {
+	docs := document.PrepareAll(t.Context(), []artifact.File{artifact.NewFile("note.txt", []byte("hello"), false)})
+	ctx := analysisbudget.WithLimit(t.Context(), 0)
+	checks := bundle.Bind(ctx, bundle.Rules(), docs, report.ExtractionReport{}, 4)
+	for _, rule := range checks {
+		got, err := rule.Find(t.Context(), docs[0], 4)
+		if err != check.ErrOperationLimit || got.Truncated { //nolint:errorlint // Only an unwrapped operation limit is partial.
+			t.Errorf("%s lost preparation stop: %+v, %v", rule.Rule().ID, got, err)
+		}
+	}
+}
 
 func TestBundleFindReturnsIndependentEvidence(t *testing.T) {
 	manifest := artifact.NewFile("package.json", []byte(`{"scripts":{"prepare":"node helper.js"}}`), false)

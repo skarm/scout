@@ -103,13 +103,15 @@ without seeing the initial answer. It checks purpose, action, resource,
 recipient, condition and authority. Support requires matching action references,
 a separate purpose fragment and an affected resource. A disclosure requires a
 recipient. A recognized single-line description in leading front matter
-binds the task when the header fits. Scout validates references and records
+binds the task when the header fits the first window and the entire field fits
+one fragment. Scout validates references and records
 original byte ranges and SHA-256 hashes. Free-form model text is discarded.
 
 Each window covers up to 12 KiB of new data and 256 nonblank fragments,
-including up to four initial fragments as context. When the first window
-recognizes a task description, later windows keep that description and
-its header delimiters. Lines split at UTF-8
+including up to four initial fragments as context. Later windows keep a
+description of up to two fragments from the first window and both header
+delimiters. Longer fields use the usual first four fragments as context.
+Lines split at UTF-8
 boundaries within 512 bytes. Whitespace-only lines are skipped. Distant
 relationships can be missed. `covered_bytes` tracks first-pass ranges including
 whitespace. `complete` also accounts for verification gaps, such as invalid

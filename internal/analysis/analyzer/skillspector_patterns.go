@@ -25,6 +25,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/knowledge"
 	"github.com/skarm/scout/report"
 )
@@ -438,12 +439,13 @@ type patternFamily struct {
 type familyAnalyzer struct {
 	spec           patternFamily
 	patterns       []*regexp.Regexp
-	patternHints   []patternLiteralFilter
+	patternHints   []*textmatch.PatternFilter
 	python         python.Facts
 	pythonRule     string
 	languageFacts  languageFacts
 	exempt         func(string, int, int) bool
 	candidateLimit int
+	supplementHint *textmatch.PatternFilter
 	supplement     func(context.Context, string, func(int, int) bool, *Result) bool
 	filter         func(document.File, Match) bool
 	shellMode      shellPatternMode
@@ -456,14 +458,14 @@ type patternInput struct {
 }
 
 func preparedPatternInput(d document.File) patternInput {
-	folded, ascii := d.FoldedASCII()
+	folded, ascii := d.FoldedPattern()
 	return patternInput{text: d.Artifact().Content(), folded: folded, ascii: ascii}
 }
 
 func (a familyAnalyzer) patternInput(text string) patternInput {
 	input := patternInput{text: text}
 	if len(a.patternHints) > 0 {
-		input.folded, input.ascii = asciiPatternText(text)
+		input.folded, input.ascii = textmatch.FoldPattern(text)
 	}
 
 	return input
@@ -567,17 +569,29 @@ func (a familyAnalyzer) acceptsSecurityMatch(d document.File, view source.View, 
 	return a.filter == nil || !a.filter(d, match)
 }
 
-func (a familyAnalyzer) findDocument(ctx context.Context, d document.File, budget int, stages patternStages) (Result, error) {
-	var accepts func(int, int) bool
+// Keep the raw document on the caller's stack. A closure passed to an
+// optional supplement would otherwise make every filtered check copy the
+// analyzer and document onto the heap, even when there are no candidates.
+type matchGuard struct {
+	doc  document.File
+	view *source.View
+}
 
-	if a.filter != nil || a.pythonRule != "" {
-		// Confine captured copies to checks that need a filter. Capturing the
-		// large parameters moves them to the heap even on the unfiltered path.
-		check, doc := a, d
-		accepts = func(start, end int) bool { return check.acceptsLiteral(doc, Match{Start: start, End: end}) }
+func (g *matchGuard) accepts(a *familyAnalyzer, start, end int) bool {
+	if g.view != nil {
+		return a.acceptsSecurityMatch(g.doc, *g.view, start, end)
 	}
 
-	out, err := a.findTextWhere(ctx, preparedPatternInput(d), budget, accepts)
+	return a.acceptsLiteral(g.doc, Match{Start: start, End: end})
+}
+
+func (a familyAnalyzer) findDocument(ctx context.Context, d document.File, budget int, stages patternStages) (Result, error) {
+	var guard *matchGuard
+	if a.filter != nil || a.pythonRule != "" {
+		guard = &matchGuard{doc: d}
+	}
+
+	out, err := a.findTextWhere(ctx, preparedPatternInput(d), budget, guard)
 	if err != nil || out.Truncated {
 		return out, err
 	}
@@ -625,13 +639,10 @@ func (a familyAnalyzer) inspectSecurityViews(ctx context.Context, d document.Fil
 	return a.inspectTransformedViews(ctx, d, views, budget, out, collected)
 }
 
-// Allocate captured match-filter state only when there are transformed views.
-// Keep it shared by all views of the document, rather than allocating per view.
-func (a familyAnalyzer) inspectTransformedViews(ctx context.Context, d document.File, views []source.View, budget int, out *Result, collected *check.MatchCollector) (bool, error) {
+func (a familyAnalyzer) inspectTransformedViews(ctx context.Context, d document.File, views []document.SecurityView, budget int, out *Result, collected *check.MatchCollector) (bool, error) {
 	for _, v := range views {
-		result, scanErr := a.findTextWhere(ctx, a.patternInput(v.Text()), budget+1, func(start, end int) bool {
-			return a.acceptsSecurityMatch(d, v, start, end)
-		})
+		input := patternInput{text: v.Text(), folded: v.Folded, ascii: v.ASCII}
+		result, scanErr := a.findTextWhere(ctx, input, budget+1, &matchGuard{doc: d, view: &v.View})
 
 		out.Truncated = out.Truncated || result.Truncated
 		for _, m := range result.Matches {
@@ -696,30 +707,30 @@ func (a familyAnalyzer) findText(ctx context.Context, text string, budget int) (
 	return a.findTextWhere(ctx, a.patternInput(text), budget, nil)
 }
 
-func (a familyAnalyzer) findTextWhere(ctx context.Context, input patternInput, budget int, accepts func(int, int) bool) (Result, error) {
+func (a familyAnalyzer) findTextWhere(ctx context.Context, input patternInput, budget int, guard *matchGuard) (Result, error) {
 	result := Result{Matches: []Match{}}
 
 	if budget < 1 {
 		// Reaching the retention quota is not itself an omission. Probe for one
 		// accepted observation, preserving work limits and cancellation, then
 		// discard it because the caller cannot retain another match.
-		probe, err := a.findTextWhere(ctx, input, 1, accepts)
+		probe, err := a.findTextWhere(ctx, input, 1, guard)
 		return Result{Truncated: probe.Truncated || len(probe.Matches) > 0}, err
 	}
 
-	if accepts != nil {
+	if guard != nil {
 		// Rejected candidates are work, not findings. Bound their scan independently.
 		a.candidateLimit = max(a.candidateLimit, maxDensePatternCandidates)
 	}
 
-	if !a.findPatternMatches(ctx, input, budget, accepts, &result) {
+	if !a.findPatternMatches(ctx, input, budget, guard, &result) {
 		return result, ctx.Err()
 	}
 
-	if a.supplement != nil {
+	if a.supplement != nil && a.supplementHint.Allows(input.folded, input.ascii) {
 		var complete bool
 
-		result, complete = a.findSupplement(ctx, input.text, budget, accepts, result)
+		result, complete = a.findSupplement(ctx, input.text, budget, guard, result)
 		if !complete {
 			return result, ctx.Err()
 		}
@@ -734,10 +745,15 @@ func (a familyAnalyzer) findTextWhere(ctx context.Context, input patternInput, b
 
 // Only supplementary checks need a callback and addressable result that can
 // escape. Their collector starts with the spans already found by the patterns.
-func (a familyAnalyzer) findSupplement(ctx context.Context, text string, budget int, accepts func(int, int) bool, result Result) (Result, bool) {
+func (a familyAnalyzer) findSupplement(ctx context.Context, text string, budget int, guard *matchGuard, result Result) (Result, bool) {
 	collected := check.NewMatchCollector(&result, budget)
-	emit := func(start, end int) bool {
-		return accepts != nil && !accepts(start, end) || collected.Span(start, end)
+	emit := collected.Span
+
+	if guard != nil {
+		g := *guard
+		emit = func(start, end int) bool {
+			return !g.accepts(&a, start, end) || collected.Span(start, end)
+		}
 	}
 
 	complete := a.supplement(ctx, text, emit, &result)
@@ -745,7 +761,7 @@ func (a familyAnalyzer) findSupplement(ctx context.Context, text string, budget 
 	return result, complete
 }
 
-func (a familyAnalyzer) findPatternMatches(ctx context.Context, input patternInput, budget int, accepts func(int, int) bool, result *Result) bool {
+func (a familyAnalyzer) findPatternMatches(ctx context.Context, input patternInput, budget int, guard *matchGuard, result *Result) bool {
 	collected := check.NewMatchCollector(result, budget)
 
 	for i, p := range a.patterns {
@@ -753,7 +769,7 @@ func (a familyAnalyzer) findPatternMatches(ctx context.Context, input patternInp
 			return false
 		}
 
-		if input.ascii && i < len(a.patternHints) && !a.patternHints[i].allows(input.folded) {
+		if i < len(a.patternHints) && !a.patternHints[i].Allows(input.folded, input.ascii) {
 			continue
 		}
 
@@ -779,7 +795,7 @@ func (a familyAnalyzer) findPatternMatches(ctx context.Context, input patternInp
 				continue
 			}
 
-			if (accepts == nil || accepts(m[0], m[1])) && !collected.Span(m[0], m[1]) {
+			if (guard == nil || guard.accepts(&a, m[0], m[1])) && !collected.Span(m[0], m[1]) {
 				return false
 			}
 		}
@@ -816,7 +832,7 @@ func buildPatternCatalog() []Analyzer {
 
 		for _, p := range expressions {
 			a.patterns = append(a.patterns, regexp.MustCompile("(?im)"+p))
-			a.patternHints = append(a.patternHints, patternLiterals("(?im)"+p))
+			a.patternHints = append(a.patternHints, textmatch.NewPatternFilter("(?im)"+p))
 		}
 
 		out = append(out, specializePattern(a))

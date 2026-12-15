@@ -116,6 +116,24 @@ func TestMCPToolCannotOverridePolicyOrReadArbitraryInputs(t *testing.T) {
 	}
 }
 
+func TestUploadBase64RFC4648(t *testing.T) {
+	s := newServer(t, mcp.DefaultOptions())
+	for _, value := range []string{"Zm\r9v", "Zm\n9v", "Zm\r\n9v", "Zm 9v", "Zh=="} {
+		result := mcpCall(t, s, "scan_skill", map[string]any{"name": "sample.txt", "data_base64": value})
+		if result["isError"] != true || result["structuredContent"] != nil {
+			t.Errorf("accepted invalid base64 %q", value)
+		}
+	}
+	// RFC 4648 section 10, with two, one and zero padding characters.
+	for value, size := range map[string]int64{"Zg==": 1, "Zm8=": 2, "Zm9v": 3} {
+		result := mcpCall(t, s, "scan_skill", map[string]any{"name": "sample.txt", "data_base64": value})
+		files := mcpDocument(t, result).Run.Targets[0].Analysis.Artifact.Files
+		if len(files) != 1 || files[0].Size != size {
+			t.Errorf("unexpected decoded size for %q", value)
+		}
+	}
+}
+
 func TestMCPScanUploadRequiresExplicitData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registered.txt")
 	if err := os.WriteFile(path, []byte("ordinary text"), 0o600); err != nil {
@@ -905,6 +923,20 @@ func TestConformanceMCPIntegerID(t *testing.T) {
 		x := conformanceMessages(t, `{"jsonrpc":"2.0","method":"ping","id":`+id+`}`)
 		if len(x) != 1 || x[0].Error == nil || x[0].Error.Code != -32600 {
 			t.Fatalf("invalid or out-of-range ID %s accepted", id)
+		}
+	}
+}
+
+func TestConformanceMCPOptionalParameterTypes(t *testing.T) {
+	for _, msg := range []string{
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":null}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"scan_skill","arguments":null}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"scan_skill","arguments":[]}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"scan_skill","arguments":"text"}}`,
+	} {
+		x := conformanceMessages(t, initMessage, readyMessage, msg)
+		if len(x) != 2 || x[1].Error == nil || x[1].Error.Code != -32602 || string(x[1].ID) != "2" || x[1].Result != nil {
+			t.Errorf("expected Invalid params for %s", msg)
 		}
 	}
 }

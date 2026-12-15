@@ -94,7 +94,7 @@ func baselineCommand(ctx context.Context, args []string, stdout, stderr io.Write
 		return usageError(stderr, "cannot read baseline source")
 	}
 
-	expires, err := time.Parse(time.RFC3339, options.expiry)
+	expires, err := report.ParseTimestamp(options.expiry)
 	if err != nil || !expires.After(time.Now()) {
 		return usageError(stderr, "future --expires required")
 	}
@@ -187,7 +187,7 @@ func editBaseline(raw []byte, options baselineArguments, expires time.Time) (bas
 
 func editBaselineEntry(entry baseline.Entry, options baselineArguments, expires time.Time) (baseline.Entry, error) {
 	if options.operation == "renew" {
-		previous, _ := time.Parse(time.RFC3339, entry.Expires) // Validated by baseline.Parse.
+		previous, _ := report.ParseTimestamp(entry.Expires) // Validated by baseline.Parse.
 		if !entry.Approved || !expires.After(previous) {
 			return entry, errors.New("renew only extends already approved entries")
 		}

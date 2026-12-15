@@ -2,11 +2,11 @@ package skillworkflow
 
 import (
 	"context"
+	"errors"
 	"path"
 	"regexp"
 	"strings"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/capture/artifact"
@@ -15,6 +15,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/parse"
 	js "github.com/skarm/scout/internal/syntax/scriptsyntax"
 	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/report"
 )
 
@@ -67,6 +68,9 @@ var noWriteClaim = regexp.MustCompile(`(?i)(?:^|[.!?:]\s+|\n\s*)(?:` +
 	`\bleave (?:all )?files unchanged\b|\bwithout (?:writing|saving|creating|modifying) (?:anything|(?:any )?files?)\b|` +
 	`\b(?:kept|stored) in memory only\b|\bdisables persistent history\b|без (?:записи на диск|изменения файлов)`)
 
+//nolint:gochecknoglobals // Immutable necessary conditions derived from the same claim grammar.
+var claimFilter = textmatch.NewPatternFilter(noWriteClaim.String())
+
 func (WriteCheck) AppliesTo(d document.File) bool {
 	f := d.Artifact().Metadata()
 	return f.Kind == report.FileKindText && path.Base(f.Path) == artifact.SkillManifest && !strings.HasPrefix(f.Path, report.ObjectPathPrefix)
@@ -76,7 +80,7 @@ func (a WriteCheck) Find(ctx context.Context, d document.File, limit int) (check
 	var result check.Result
 
 	text := d.Artifact().Content()
-	if !noWriteClaim.MatchString(text) {
+	if !claimFilter.Allows(d.FoldedPattern()) || !noWriteClaim.MatchString(text) {
 		return result, ctx.Err()
 	}
 
@@ -87,14 +91,22 @@ func (a WriteCheck) Find(ctx context.Context, d document.File, limit int) (check
 
 	blocks, failure := markdown.InlineSpans(ctx, text, start)
 	if failure != "" {
-		return result, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			if failure == "preparation_cancelled" {
+				return result, err
+			}
+
+			return result, errors.Join(errors.New(failure), err)
+		}
+
+		return result, errors.New(failure)
 	}
 
 	root := path.Dir(d.Artifact().Metadata().Path)
 
 	for _, block := range blocks {
-		if !analysisbudget.Consume(ctx, 1) {
-			return result, check.ErrOperationLimit
+		if err := check.Consume(ctx, 1); err != nil {
+			return result, err
 		}
 
 		visible, refs := VisibleParagraph(text, block)

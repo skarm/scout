@@ -23,6 +23,10 @@ var (
 func declaredMarkers(ctx context.Context, text string) ([]source.Replacement, bool) {
 	out := make([]source.Replacement, 0)
 
+	if !strings.ContainsAny(text, "'\"") {
+		return out, false
+	}
+
 	matches := markerDirective.FindAllStringSubmatchIndex(text, maxDeclaredMarkers+1)
 	if len(matches) > maxDeclaredMarkers {
 		return nil, true

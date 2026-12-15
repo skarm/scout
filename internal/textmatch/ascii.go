@@ -1,10 +1,41 @@
-// Package textmatch implements small, fixed text grammars without regular expressions.
+// Package textmatch implements fixed text grammars and prefilters for regular expressions.
 package textmatch
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
+
+// FoldPattern gives equivalent RE2 literal runes the same representative.
+// The result is only for presence checks. Its offsets need not match s.
+func FoldPattern(s string) (string, bool) {
+	if folded, ascii := FoldASCII(s); ascii {
+		return folded, true
+	}
+
+	return strings.Map(FoldPatternRune, s), false
+}
+
+// FoldPatternRune returns the representative used by FoldPattern.
+func FoldPatternRune(r rune) rune {
+	if r >= utf8.RuneSelf {
+		// SimpleFold visits each equivalence class in increasing order,
+		// wrapping back to the smallest rune (including K/K and S/ſ).
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < r {
+				r = next
+				break
+			}
+		}
+	}
+
+	if r >= 'A' && r <= 'Z' {
+		return r + 'a' - 'A'
+	}
+
+	return r
+}
 
 // FoldASCII returns an immutable lowercase view only when every input byte is
 // ASCII. Unicode and invalid UTF-8 must bypass ASCII-only necessary conditions.

@@ -2,8 +2,8 @@ package engine
 
 import (
 	"context"
+	"errors"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/validation"
@@ -56,15 +56,12 @@ func (e *Engine) runCheck(ctx context.Context, a check.Analyzer, rule report.Rul
 			continue
 		}
 
-		if err := ctx.Err(); err != nil {
-			out.check.Status = report.OutcomeCancelled
-			out.fileChecks[i].Status = report.OutcomeCancelled
-
-			return out
-		}
-
-		if !analysisbudget.Consume(ctx, 1) {
-			out.operationLimit(i, f.Metadata().Path)
+		if err := check.Consume(ctx, 1); err != nil {
+			if errors.Is(err, check.ErrOperationLimit) {
+				out.operationLimit(i, f.Metadata().Path)
+			} else {
+				out.cancelCheck(i)
+			}
 
 			return out
 		}
@@ -77,7 +74,11 @@ func (e *Engine) runCheck(ctx context.Context, a check.Analyzer, rule report.Rul
 		out.fileChecks[i].Status = "running"
 		result, err = a.Find(ctx, doc, budget-len(out.findings))
 
-		acceptAnalyzerResult(&out, rule, doc, result, err, byPath, budget, i)
+		acceptAnalyzerResult(ctx, &out, rule, doc, result, err, byPath, budget, i)
+
+		if out.fileChecks[i].Status == report.OutcomeCancelled {
+			return out
+		}
 	}
 
 	out.check.Findings = len(out.findings)
@@ -99,7 +100,36 @@ func (out *outcome) operationLimit(index int, path string) {
 	})
 }
 
-func acceptAnalyzerResult(out *outcome, rule report.Rule, doc document.File, result check.Result, err error, byPath map[string]document.File, budget, index int) {
+func (out *outcome) cancelCheck(index int) {
+	if out.check.Status != report.OutcomeFailed {
+		out.check.Status = report.OutcomeCancelled
+	}
+
+	out.fileChecks[index].Status = report.OutcomeCancelled
+}
+
+// A joined analyzer failure must not be hidden by a concurrent cancellation.
+func onlyCancellation(err, cause error) bool {
+	if cause == nil || err == nil {
+		return false
+	}
+
+	var joined interface{ Unwrap() []error }
+	if !errors.As(err, &joined) {
+		return errors.Is(err, cause)
+	}
+
+	parts := joined.Unwrap()
+	for _, part := range parts {
+		if !onlyCancellation(part, cause) {
+			return false
+		}
+	}
+
+	return len(parts) > 0
+}
+
+func acceptAnalyzerResult(ctx context.Context, out *outcome, rule report.Rule, doc document.File, result check.Result, err error, byPath map[string]document.File, budget, index int) {
 	f := doc.Artifact()
 
 	// Only a standalone quota stop is partial. A joined failure must win.
@@ -108,7 +138,9 @@ func acceptAnalyzerResult(out *outcome, rule report.Rule, doc document.File, res
 		out.operationLimit(index, f.Metadata().Path)
 	}
 
-	failed := err != nil && !limited
+	cancelled := err != nil && onlyCancellation(err, ctx.Err())
+
+	failed := err != nil && !limited && !cancelled
 	if failed {
 		out.check.Status = report.OutcomeFailed
 		out.diagnostics = append(out.diagnostics, report.Diagnostic{
@@ -151,6 +183,8 @@ func acceptAnalyzerResult(out *outcome, rule report.Rule, doc document.File, res
 	switch {
 	case failed || !valid:
 		out.fileChecks[index].Status = report.OutcomeFailed
+	case cancelled:
+		out.cancelCheck(index)
 	case limited || result.Truncated:
 		out.fileChecks[index].Status = report.OutcomePartial
 	default:

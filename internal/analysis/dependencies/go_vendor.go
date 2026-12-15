@@ -43,13 +43,13 @@ func collectGoVendor(ctx context.Context, doc document.File, out *report.Depende
 			continue
 		}
 
-		if !appendVendorDeclaration(out, doc, fields, span) {
-			manifest.Status = report.OutcomePartial
-		}
-
 		if len(out.Declarations) >= maxDeclarations {
 			manifest.Status = report.OutcomePartial
 			return
+		}
+
+		if !appendVendorDeclaration(out, doc, fields, span) {
+			manifest.Status = report.OutcomePartial
 		}
 	}
 }

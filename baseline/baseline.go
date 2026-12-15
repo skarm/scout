@@ -311,7 +311,7 @@ func validateEntry(e Entry) error {
 		return fmt.Errorf("baseline reason required (1..%d bytes)", maxReasonBytes)
 	}
 
-	if _, err := time.Parse(time.RFC3339, e.Expires); err != nil {
+	if _, err := report.ParseTimestamp(e.Expires); err != nil {
 		return errors.New("baseline expiry must be RFC3339")
 	}
 
@@ -365,7 +365,7 @@ func indexApprovals(entries []Entry, now time.Time, out *Result) approvalIndex {
 	index := approvalIndex{exact: make(map[string]int)}
 
 	for i, e := range entries {
-		expiry, _ := time.Parse(time.RFC3339, e.Expires)
+		expiry, _ := report.ParseTimestamp(e.Expires)
 		if !now.Before(expiry) {
 			out.Expired++
 			continue

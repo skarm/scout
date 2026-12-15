@@ -123,17 +123,16 @@ func (s skillContract) parse(ctx context.Context, raw []byte, count int) (skillA
 	return a, ""
 }
 
-func (c *SkillClassifier) skillAnswer(ctx context.Context, payload []byte, verify bool, lines []skillLine) (skillAnswer, string) {
+func (c *SkillClassifier) skillAnswer(ctx context.Context, payload []byte, verify bool, count, task int) (skillAnswer, string) {
 	p := c.provider
 	s := skillResponseContract(verify)
-	count := len(lines)
 
 	request := map[string]any{
 		fieldModel: p.model, "store": false, "stream": false, "n": 1,
 		"tools": []any{}, "tool_choice": "none", "max_completion_tokens": p.tokens,
 		fieldMessages: []map[string]string{{fieldRole: roleSystem, fieldContent: s.prompt}, {fieldRole: roleUser, fieldContent: string(payload)}},
 		"response_format": map[string]any{fieldType: "json_schema", "json_schema": map[string]any{
-			"name": "skill_classification", "strict": true, "schema": s.schema(count, declaredTaskLine(lines)),
+			"name": "skill_classification", "strict": true, "schema": s.schema(count, task),
 		}},
 	}
 
@@ -155,7 +154,7 @@ func (c *SkillClassifier) skillAnswer(ctx context.Context, payload []byte, verif
 	}
 
 	answer, gap := s.parse(ctx, response.Output, count)
-	if task := declaredTaskLine(lines); verify && gap == "" && task != 0 && answer.Task != task {
+	if verify && gap == "" && task != 0 && answer.Task != task {
 		return skillAnswer{}, skillInvalid
 	}
 

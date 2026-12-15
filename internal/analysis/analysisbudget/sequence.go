@@ -36,7 +36,7 @@ func (q *Sequence) Spend(n int) bool {
 	switch {
 	case q.Context == nil || q.Context.Err() != nil:
 		return q.stop(Cancelled)
-	case n > q.Limit-q.used:
+	case n < 0 || n > q.Limit-q.used:
 		return q.stop(LimitReached)
 	default:
 		q.used += n

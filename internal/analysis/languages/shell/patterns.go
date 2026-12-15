@@ -2,11 +2,11 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"iter"
 	"slices"
 	"strings"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/syntax/parse"
@@ -50,6 +50,7 @@ type shellPatternWalker struct {
 	out         result
 	seen        map[source.Span]struct{}
 	halted      bool
+	err         error
 }
 
 type removalFlags uint8
@@ -115,6 +116,10 @@ func Patterns(ctx context.Context, d document.File, options PatternOptions, budg
 
 	p.out.Truncated = p.out.Truncated || limited
 
+	if p.err != nil {
+		return p.out, p.err
+	}
+
 	return p.out, ctx.Err()
 }
 
@@ -174,9 +179,15 @@ func (p *shellPatternWalker) walk(tree *shellsyntax.File, view source.View, dept
 }
 
 func (p *shellPatternWalker) step() bool {
+	if p.halted {
+		return false
+	}
+
 	p.ops++
-	if p.ops > maxShellPatternOperations || !analysisbudget.Consume(p.ctx, 1) {
+	if p.ops > maxShellPatternOperations {
 		p.halted, p.out.Truncated = true, true
+	} else if err := check.Consume(p.ctx, 1); err != nil {
+		p.halted, p.err = true, err
 	}
 
 	return !p.halted
@@ -228,7 +239,17 @@ func (p *shellPatternWalker) downloadPatterns(tree *shellsyntax.File, view sourc
 	p.ops = operations
 	p.halted = err != nil || result.Truncated
 
-	out.Truncated = out.Truncated || result.Truncated || err != nil
+	out.Truncated = out.Truncated || result.Truncated
+
+	if err != nil {
+		// The shell walker checks its local cap before charging the caller.
+		if ctx.Err() != nil || (operations <= MaxShellOperations && errors.Is(err, check.ErrOperationLimit)) {
+			p.err = err
+		} else {
+			out.Truncated = true
+		}
+	}
+
 	for _, m := range result.Matches {
 		at := source.Span{Start: m.Start, End: m.End}
 		if _, exists := seen[at]; !exists {

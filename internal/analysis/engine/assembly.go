@@ -31,7 +31,7 @@ func (run *execution) buildAnalysis() {
 		Artifact:       run.snapshot.Metadata(),
 		Limits:         run.options.Limits,
 		Extraction:     run.expanded.Report,
-		Rules:          report.CloneRules(run.engine.rules),
+		Rules:          run.engine.Rules(),
 		AnalysisLimits: report.AnalysisLimits{
 			GoFlowOperations:     golang.MaxGoFlowOperations,
 			GoFlowBindings:       golang.MaxGoFlowBindings,

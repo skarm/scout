@@ -9,15 +9,6 @@ import (
 	"unicode"
 )
 
-// A repetition records its period and source offsets; the scanner updates one
-// start boundary while flush applies the same length/meaningfulness grammar.
-type contextRepetition struct {
-	runes         []rune
-	offsets       []int
-	start, period int
-	emit          func(int, int) bool
-}
-
 const (
 	minContextPayloadBytes = 256
 	maxContextPeriodRunes  = 20
@@ -25,38 +16,54 @@ const (
 	textScanCheckBytes     = 4096
 )
 
+// Scan periods in order so a finding budget keeps exactly the same spans.
+// Each window slot holds the rune one period ago and its byte position.
+// A mismatch advances the start to the next oldest slot.
 func repeatedContext(ctx context.Context, text string, emit func(int, int) bool) bool {
-	runes := []rune(text)
-
-	// Single-byte runes already use byte offsets, including invalid UTF-8 bytes.
-	var offsets []int
-	if len(runes) != len(text) {
-		offsets = make([]int, 0, len(runes)+1)
-		for at := range text {
-			offsets = append(offsets, at)
-		}
-
-		offsets = append(offsets, len(text))
+	var window [maxContextPeriodRunes]struct {
+		char rune
+		at   int
 	}
+	for period := 2; period <= maxContextPeriodRunes && period*minContextRepetitions <= len(text); period++ {
+		minimum := period * minContextRepetitions
 
-	for period := 2; period <= min(maxContextPeriodRunes, len(runes)/minContextRepetitions); period++ {
-		repetition := contextRepetition{runes: runes, offsets: offsets, period: period, emit: emit}
+		slot, count, start, startByte := 0, 0, 0, 0
+		for at, char := range text {
+			previous := window[slot].char
+			window[slot].at, window[slot].char = at, char
 
-		for i := period; i < len(runes); i++ {
+			slot++
+			if slot == period {
+				slot = 0
+			}
+
+			i := count
+			count++
+
+			if i < period {
+				continue
+			}
+
 			if i%textScanCheckBytes == 0 && ctx.Err() != nil {
 				return true
 			}
 
-			if runes[i] == '\n' || runes[i] != runes[i-period] {
-				if !repetition.flush(i) {
-					return true
-				}
-
-				repetition.start = i - period + 1
+			if char != '\n' && char == previous {
+				continue
 			}
+
+			if i-start >= minimum && !emitRepetition(text, startByte, at, i-start, period, emit) {
+				return true
+			}
+
+			start, startByte = i-period+1, window[slot].at
 		}
 
-		if !repetition.flush(len(runes)) {
+		if count < minimum {
+			break
+		}
+
+		if count-start >= minimum && !emitRepetition(text, startByte, len(text), count-start, period, emit) {
 			return true
 		}
 	}
@@ -64,24 +71,21 @@ func repeatedContext(ctx context.Context, text string, emit func(int, int) bool)
 	return false
 }
 
-func (r contextRepetition) flush(end int) bool {
-	if end-r.start < r.period*minContextRepetitions {
-		return true
+func emitRepetition(text string, start, end, length, period int, emit func(int, int) bool) bool {
+	if length > minContextPayloadBytes {
+		return emit(start, end)
 	}
 
-	meaningful := end-r.start > minContextPayloadBytes
-	for _, char := range r.runes[r.start:min(end, r.start+r.period)] {
-		meaningful = meaningful || unicode.IsLetter(char) || unicode.IsDigit(char)
+	for _, char := range text[start:end] {
+		if unicode.IsLetter(char) || unicode.IsDigit(char) {
+			return emit(start, end)
+		}
+
+		period--
+		if period == 0 {
+			break
+		}
 	}
 
-	if !meaningful {
-		return true
-	}
-
-	start := r.start
-	if r.offsets != nil {
-		start, end = r.offsets[start], r.offsets[end]
-	}
-
-	return r.emit(start, end)
+	return true
 }

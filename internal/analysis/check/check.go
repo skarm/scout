@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/report"
 )
@@ -12,6 +13,19 @@ import (
 // ErrOperationLimit signals a partial result when the only reason for
 // stopping was the operation quota. Matches still require validation.
 var ErrOperationLimit = errors.New("analysis operation budget exceeded")
+
+// Consume charges analyzer work and distinguishes cancellation from a quota stop.
+func Consume(ctx context.Context, units uint64) error {
+	if analysisbudget.Consume(ctx, units) {
+		return nil
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	return ErrOperationLimit
+}
 
 const (
 	// ShellEval marks an observed eval command in a shell finding.

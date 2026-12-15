@@ -11,7 +11,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/filetype"
-
+	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/report"
 )
 
@@ -52,7 +52,7 @@ type (
 type literal struct {
 	rule       report.Rule
 	expression *regexp.Regexp
-	hint       *patternLiteralFilter
+	hint       *textmatch.PatternFilter
 }
 
 type opaque struct{}
@@ -86,7 +86,7 @@ func newLiteral(id, title, expression string, severity report.Severity, category
 			Severity: severity, Category: category, Method: "literal-heuristic", Limitation: limitation,
 		},
 		expression: regexp.MustCompile(expression),
-		hint:       literalFilter(expression),
+		hint:       textmatch.NewPatternFilter(expression),
 	}
 }
 
@@ -101,7 +101,7 @@ func (a literal) AppliesTo(document.File) bool { return true }
 func (a literal) Find(ctx context.Context, d document.File, budget int) (Result, error) {
 	matcher := familyAnalyzer{patterns: []*regexp.Regexp{a.expression}, exempt: literalGuards[a.rule.ID]}
 	if a.hint != nil {
-		matcher.patternHints = []patternLiteralFilter{*a.hint}
+		matcher.patternHints = []*textmatch.PatternFilter{a.hint}
 	}
 
 	out, err := matcher.findTextWhere(ctx, preparedPatternInput(d), max(1, budget), nil)

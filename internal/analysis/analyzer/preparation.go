@@ -4,10 +4,44 @@ import (
 	"context"
 
 	"github.com/skarm/scout/internal/analysis/analysisbudget"
+	"github.com/skarm/scout/internal/analysis/bundle"
+	"github.com/skarm/scout/internal/analysis/configuration"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/shell"
 	"github.com/skarm/scout/internal/analysis/supplychain"
+	"github.com/skarm/scout/report"
 )
+
+// PreparedChecks keeps the selected checks and their shared limits together
+// while the host assigns configuration scopes to the frozen documents.
+type PreparedChecks struct {
+	checks     []Analyzer
+	candidates int
+	operations uint64
+}
+
+// Prepare derives source units and observations before freezing the documents.
+// The caller can then apply host scopes and collect environment facts.
+func Prepare(ctx context.Context, checks []Analyzer, docs []document.File, candidates int, operations uint64) ([]document.File, PreparedChecks) {
+	docs = PrepareGeneratedShellWithin(ctx, checks, docs, operations)
+	docs, checks = PrepareDerivedWithin(ctx, checks, docs, candidates, operations)
+	checks = BindLanguage(ctx, checks, docs, candidates, operations)
+	docs, checks = prepareShellPatterns(ctx, checks, docs, candidates, operations)
+
+	return document.Freeze(docs), PreparedChecks{checks: checks, candidates: candidates, operations: operations}
+}
+
+// Bind attaches scope-dependent observations and returns the operation share
+// for each independent check. A positive run limit can yield a zero share.
+func (p PreparedChecks) Bind(ctx context.Context, docs []document.File, extraction report.ExtractionReport, graph report.ComponentGraph) ([]Analyzer, uint64) {
+	checks := configuration.Bind(ctx, p.checks, docs, extraction)
+	checks = bundle.Bind(phaseQuota(ctx, checks, 1, p.operations), checks, docs, extraction, p.candidates)
+	checks = BindGraph(checks, docs, graph)
+	// Count consumers before Python replaces them with their bound projections.
+	share := operationShare(checks, p.operations)
+
+	return bindPython(ctx, checks, docs, p.candidates, p.operations), share
+}
 
 func generatedShellConsumers(checks []Analyzer) int {
 	for _, a := range checks {
@@ -83,7 +117,7 @@ func PrepareDerivedWithin(ctx context.Context, checks []Analyzer, docs []documen
 // independent rule projections. Each phase receives disjoint deterministic
 // shares; nested contexts never accidentally reset or multiply a run's quota.
 func OperationTasks(checks []Analyzer) int {
-	tasks := len(checks) + pythonConsumerCount(checks) + LanguageConsumers(checks) + supplychain.SourceConsumers(checks) + bundleConsumers(checks) + generatedShellConsumers(checks)
+	tasks := len(checks) + pythonConsumerCount(checks) + LanguageConsumers(checks) + supplychain.SourceConsumers(checks) + bundle.Consumers(checks) + generatedShellConsumers(checks)
 	if n := shellPatternConsumers(checks); n > 0 {
 		tasks += n + 1
 	}
@@ -91,10 +125,18 @@ func OperationTasks(checks []Analyzer) int {
 	return tasks
 }
 
+func operationShare(checks []Analyzer, operations uint64) uint64 {
+	if operations == 0 || len(checks) == 0 {
+		return 0
+	}
+
+	return operations / uint64(OperationTasks(checks)) //nolint:gosec // G115: each selected check contributes at least one task.
+}
+
 func phaseQuota(ctx context.Context, checks []Analyzer, consumers int, operations uint64) context.Context {
 	if operations == 0 {
 		return ctx
 	}
 
-	return analysisbudget.WithLimit(ctx, operations/uint64(OperationTasks(checks))*uint64(consumers)) //nolint:gosec // G115: phase counts are nonnegative bounded analyzer counts.
+	return analysisbudget.WithLimit(ctx, operationShare(checks, operations)*uint64(consumers)) //nolint:gosec // G115: phase counts are nonnegative bounded analyzer counts.
 }

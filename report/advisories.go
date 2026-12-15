@@ -32,7 +32,7 @@ func (v Vulnerability) ValidateMetadata() error {
 	}
 
 	if v.Kind == AdvisoryMaliciousPackage {
-		modified, err := time.Parse(time.RFC3339, v.DatabaseModified)
+		modified, err := ParseTimestamp(v.DatabaseModified)
 		if err != nil || modified.IsZero() || !v.Source.valid() {
 			return errors.New("malicious-package advisory requires provenance and modification time")
 		}
@@ -91,7 +91,7 @@ func (r VulnerabilityReport) ValidateMetadata() error {
 				return errors.New("malicious-package advisory requires classified cache coverage")
 			}
 
-			modified, _ := time.Parse(time.RFC3339, v.DatabaseModified)
+			modified, _ := ParseTimestamp(v.DatabaseModified)
 			if modified.After(queried) {
 				return errors.New("malicious-package advisory has inconsistent query time")
 			}
@@ -136,7 +136,7 @@ func validateClassifiedCoverage(r VulnerabilityReport) (time.Time, map[string]st
 		return time.Time{}, nil, nil
 	}
 
-	queried, err := time.Parse(time.RFC3339, r.QueriedAt)
+	queried, err := ParseTimestamp(r.QueriedAt)
 	if !r.Enabled || err != nil || queried.IsZero() {
 		return time.Time{}, nil, errors.New("classified cache coverage requires an enabled service and query time")
 	}

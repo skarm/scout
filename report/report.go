@@ -10,10 +10,8 @@ import (
 )
 
 const (
-	sarifSchemaURI             = "https://json.schemastore.org/sarif-" + sarifVersion + ".json"
-	sarifVersion               = "2.1.0"
-	sarifOccurrenceFingerprint = "occurrence/v1"
-	sarifProposalFingerprint   = "semanticProposal/v1"
+	sarifSchemaURI = "https://json.schemastore.org/sarif-" + sarifVersion + ".json"
+	sarifVersion   = "2.1.0"
 )
 
 type (
@@ -63,15 +61,38 @@ type (
 	}
 
 	result struct {
-		Suppressions        []suppression     `json:"suppressions,omitempty"`
-		RuleID              string            `json:"ruleId"`
-		Level               string            `json:"level"`
-		BaselineState       string            `json:"baselineState,omitempty"`
-		Message             message           `json:"message"`
-		Locations           []location        `json:"locations"`
-		PartialFingerprints map[string]string `json:"partialFingerprints"`
-		Properties          map[string]any    `json:"properties"`
-		CodeFlows           []codeFlow        `json:"codeFlows,omitempty"`
+		Suppressions        []suppression `json:"suppressions,omitempty"`
+		RuleID              string        `json:"ruleId"`
+		Level               string        `json:"level"`
+		BaselineState       string        `json:"baselineState,omitempty"`
+		Message             message       `json:"message"`
+		Locations           []location    `json:"locations"`
+		PartialFingerprints fingerprints  `json:"partialFingerprints"`
+		Properties          any           `json:"properties"`
+		CodeFlows           []codeFlow    `json:"codeFlows,omitempty"`
+	}
+
+	fingerprints struct {
+		Occurrence *string `json:"occurrence/v1,omitempty"`
+		Proposal   *string `json:"semanticProposal/v1,omitempty"`
+	}
+
+	// Match the key order of the former JSON map without sorting or boxing
+	// individual values for every finding. Preserve null versus empty lists.
+	findingProperties struct {
+		AdvisoryIDs       []string            `json:"advisoryIds"`
+		Category          string              `json:"category"`
+		ComponentContexts []FindingContext    `json:"componentContexts"`
+		ContextSignals    []string            `json:"contextSignals"`
+		Evidence          Evidence            `json:"evidence"`
+		FindingChange     string              `json:"findingChange,omitempty"`
+		HookSources       []HookSourceContext `json:"hookSources,omitempty"`
+		Method            string              `json:"method"`
+		RelatedEvidence   []SourceRef         `json:"relatedEvidence"`
+		RuleVersion       string              `json:"ruleVersion"`
+		Severity          Severity            `json:"severity"`
+		SignatureNames    []string            `json:"signatureNames"`
+		SourceLocation    Location            `json:"sourceLocation"`
 	}
 
 	codeFlow struct {
@@ -475,7 +496,9 @@ func sarifFindings(r Analysis, evaluation Evaluation, files map[string]File) []r
 	suppressed := approvedFindings(evaluation)
 
 	results := make([]result, 0, len(r.Findings))
-	for _, f := range r.Findings {
+	for i := range r.Findings {
+		f := &r.Findings[i]
+
 		level := "warning"
 		if f.Severity.Rank() >= High.Rank() {
 			level = "error"
@@ -493,30 +516,19 @@ func sarifFindings(r Analysis, evaluation Evaluation, files map[string]File) []r
 			Level:               level,
 			Message:             sarifMessage(f.Message),
 			Locations:           []location{{PhysicalLocation: p}},
-			PartialFingerprints: map[string]string{sarifOccurrenceFingerprint: f.ID},
-			Properties: map[string]any{
-				"severity":          f.Severity,
-				"category":          f.Category,
-				"method":            f.Method,
-				"ruleVersion":       f.RuleVersion,
-				"evidence":          f.Evidence,
-				"sourceLocation":    f.Location,
-				"componentContexts": f.Contexts,
+			PartialFingerprints: fingerprints{Occurrence: &f.ID},
+			Properties: &findingProperties{
+				Severity: f.Severity, Category: f.Category, Method: f.Method,
+				RuleVersion: f.RuleVersion, Evidence: f.Evidence, SourceLocation: f.Location,
+				ComponentContexts: f.Contexts, ContextSignals: f.ContextSignals,
+				AdvisoryIDs: f.AdvisoryIDs, RelatedEvidence: f.RelatedEvidence,
+				HookSources: f.HookSources, SignatureNames: f.SignatureNames,
 			},
 		}
 		if _, matched := suppressed[f.ID]; matched {
 			item.Suppressions = []suppression{{Kind: "external", Status: "accepted"}}
 		}
 
-		item.Properties["contextSignals"] = f.ContextSignals
-		item.Properties["advisoryIds"] = f.AdvisoryIDs
-
-		item.Properties["relatedEvidence"] = f.RelatedEvidence
-		if len(f.HookSources) > 0 {
-			item.Properties["hookSources"] = f.HookSources
-		}
-
-		item.Properties["signatureNames"] = f.SignatureNames
 		item.CodeFlows = sarifCodeFlows(f.Trace, files)
 
 		results = append(results, item)
@@ -527,7 +539,9 @@ func sarifFindings(r Analysis, evaluation Evaluation, files map[string]File) []r
 
 func sarifProposals(semantic SemanticReport) []result {
 	results := make([]result, 0, len(semantic.Proposals))
-	for _, p := range semantic.Proposals {
+	for i := range semantic.Proposals {
+		p := &semantic.Proposals[i]
+
 		locations := make([]location, 0, len(p.Evidence))
 		for _, e := range p.Evidence {
 			start, length := e.ByteStart, e.ByteEnd-e.ByteStart
@@ -545,7 +559,7 @@ func sarifProposals(semantic SemanticReport) []result {
 			Level:               "warning",
 			Message:             sarifMessage("Model proposal: " + p.Reason + ". Human review required; not a verified static finding."),
 			Locations:           locations,
-			PartialFingerprints: map[string]string{sarifProposalFingerprint: p.ID},
+			PartialFingerprints: fingerprints{Proposal: &p.ID},
 			Properties: map[string]any{
 				"method":            "semantic_proposal",
 				"suggestedSeverity": p.SuggestedSeverity,

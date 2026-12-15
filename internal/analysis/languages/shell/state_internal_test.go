@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"context"
+	"errors"
 	"strconv"
 	"testing"
 
@@ -28,6 +30,51 @@ func TestOperationLimitSurvivesFactReplay(t *testing.T) {
 
 	if direct.Truncated || replay.Truncated {
 		t.Fatal("operation quota was reported as a match limit")
+	}
+}
+
+func TestShellObservationAndPatternStopReasons(t *testing.T) {
+	const text = "cat > helper.sh <<'END'\necho first\nEND\nbash helper.sh\n"
+	doc := document.Prepare(t.Context(), artifact.NewFile("sample.sh", []byte(text), false))
+	recovery := RecoverGeneratedShellIn(t.Context(), doc.Units(), document.MaxRegions, document.MaxScanBytes)
+	doc = doc.WithGeneratedShellExecutions(recovery.Executions, recovery.ExecutionLimited)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for _, tc := range []struct {
+		name string
+		run  func(context.Context) (result, error)
+	}{
+		{"observe", func(ctx context.Context) (result, error) {
+			return result{}, Observe(ctx, doc, Observers{})
+		}},
+		{"removal", func(ctx context.Context) (result, error) {
+			return Patterns(ctx, doc, PatternOptions{Mode: PatternRemoval}, 8)
+		}},
+		{"download", func(ctx context.Context) (result, error) {
+			return Patterns(ctx, doc, PatternOptions{Mode: PatternDownload}, 8)
+		}},
+		{"generated", func(ctx context.Context) (result, error) {
+			return generatedShellExecutionCheck{}.Find(ctx, doc, 8)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := tc.run(analysisbudget.WithLimit(t.Context(), 0))
+			if err != check.ErrOperationLimit || out.Truncated { //nolint:errorlint // The engine requires an unwrapped quota stop.
+				t.Fatalf("operation limit: result=%+v err=%v", out, err)
+			}
+			if out, err := tc.run(cancelled); !errors.Is(err, context.Canceled) || out.Truncated {
+				t.Fatalf("cancellation: result=%+v err=%v", out, err)
+			}
+		})
+	}
+}
+
+func TestShellOperationLimitPreservesEarlierGap(t *testing.T) {
+	gap := errors.New("incomplete command")
+	walk := shellWalk{ctx: t.Context(), err: check.ErrOperationLimit, gap: gap}
+	if err := walk.resultError(); !errors.Is(err, gap) || !errors.Is(err, check.ErrOperationLimit) {
+		t.Fatalf("mixed stop lost a cause: %v", err)
 	}
 }
 

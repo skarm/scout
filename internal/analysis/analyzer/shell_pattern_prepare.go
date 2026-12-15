@@ -28,10 +28,10 @@ func shellPatternConsumers(checks []Analyzer) int {
 	return n
 }
 
-// PrepareShellPatternsWithin owns candidate discovery, parser admission and
+// prepareShellPatterns owns candidate discovery, parser admission and
 // frozen observations for all selected shell-backed pattern families. Projection
 // never reparses a rejected source or spends a second copy of this run's quota.
-func PrepareShellPatternsWithin(ctx context.Context, checks []Analyzer, docs []document.File, candidates int, operations uint64) ([]document.File, []Analyzer) {
+func prepareShellPatterns(ctx context.Context, checks []Analyzer, docs []document.File, candidates int, operations uint64) ([]document.File, []Analyzer) {
 	n := shellPatternConsumers(checks)
 	if n == 0 {
 		return docs, checks

@@ -525,8 +525,14 @@ func inspectBuildInfo(f io.ReaderAt, r Report) (Report, error) {
 func allowedLoader(arch, s string) bool { return slices.Contains(systemLoaders[arch], s) }
 
 func moduleHasDigest(module *debug.Module) bool {
-	digest, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(module.Sum, "h1:"))
-	return module.Version != "" && strings.HasPrefix(module.Sum, "h1:") && err == nil && len(digest) == 32
+	encoded, ok := strings.CutPrefix(module.Sum, "h1:")
+	if !ok || module.Version == "" || len(encoded) != base64.StdEncoding.EncodedLen(sha256.Size) {
+		return false
+	}
+
+	digest, err := base64.StdEncoding.Strict().DecodeString(encoded)
+
+	return err == nil && len(digest) == sha256.Size
 }
 
 func inspectFormat(f io.ReaderAt, r *Report, magic [4]byte) error {

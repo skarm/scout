@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
+	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/internal/syntax/source"
@@ -93,13 +93,8 @@ func (a sqlCheck) Find(ctx context.Context, f document.File, budget int) (result
 		}
 
 		for _, st := range tree.Statements {
-			if err := ctx.Err(); err != nil {
+			if err := check.Consume(ctx, uint64(len(st.Tokens)+1)); err != nil {
 				return out, err
-			}
-
-			if !analysisbudget.Consume(ctx, uint64(len(st.Tokens)+1)) {
-				out.Truncated = true
-				return out, nil
 			}
 
 			if !a.matches(st.Tokens) {

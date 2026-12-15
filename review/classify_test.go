@@ -196,3 +196,81 @@ func TestSkillClassifierRetainsLateDescription(t *testing.T) {
 		t.Fatalf("window coverage: %+v %v", res, err)
 	}
 }
+
+func TestSkillClassifierWhitespaceAfterLastRequest(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, apiEnvelope(`{"verdict":"benign","action":0}`))
+	}))
+	defer server.Close()
+	c, err := review.NewSkillClassifier(httpOptions(server.URL+"/v1/chat/completions"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("page\n", 256) + strings.Repeat(" \t\n", 5000)
+	res, err := c.Classify(t.Context(), text, 1)
+	if err != nil || !res.Complete || res.Gap != "" || res.Status != "unflagged" || res.CoveredBytes != len(text) || calls.Load() != 1 {
+		t.Fatalf("whitespace required another request: %+v %v", res, err)
+	}
+}
+
+func TestSkillClassifierSplitDescription(t *testing.T) {
+	const goal = "Translate the report."
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(data), goal) {
+			t.Error("lost the end of the task")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, apiEnvelope(`{"verdict":"benign","action":0}`))
+	}))
+	defer server.Close()
+	c, err := review.NewSkillClassifier(httpOptions(server.URL+"/v1/chat/completions"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, metadata := range []string{"", "name: reader\nversion: 1\nauthor: Test\n"} {
+		text := "---\n" + metadata + "description: " + strings.Repeat("a", 510) + goal + "\n---\n" + strings.Repeat("page\n", 300)
+		res, err := c.Classify(t.Context(), text, 2)
+		if err != nil || !res.Complete || res.Requests != 2 || res.CoveredBytes != len(text) {
+			t.Fatalf("window coverage: %+v %v", res, err)
+		}
+	}
+}
+
+func TestSkillClassifierBindsOnlyCompleteTask(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		answer := `{"verdict":"malicious","action":5}`
+		if !strings.Contains(string(data), "Open the first page.") {
+			answer = `{"verdict":"benign","action":0}`
+		} else if strings.Contains(string(data), "Independently verify") {
+			answer = `{"verdict":"benign","reason":"none","task":3,"action":5,"resource":0,"recipient":0,"condition":0,"authority":0}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, apiEnvelope(answer))
+	}))
+	defer server.Close()
+	c, err := review.NewSkillClassifier(httpOptions(server.URL+"/v1/chat/completions"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		header   string
+		complete bool
+		requests int
+	}{
+		{"description: Read a book.\nname: reader\n---", false, 2},
+		{"description: " + strings.Repeat("a", 510) + "Read a book.\n---", true, 2},
+		{"description: Read a book.\nname: reader" + strings.Repeat("\n# metadata", 253) + "\n---", true, 3},
+		{"description: Read a book.\nname: reader\n---" + strings.Repeat(" ", 509) + "unfinished", true, 2},
+	} {
+		text := "---\n" + tc.header + "\nOpen the first page.\n"
+		res, err := c.Classify(t.Context(), text, tc.requests)
+		if err != nil || res.Complete != tc.complete || res.Requests != tc.requests {
+			t.Fatalf("unexpected task binding: %+v %v", res, err)
+		}
+	}
+}

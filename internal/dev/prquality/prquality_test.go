@@ -171,6 +171,36 @@ jq -e '"inside string .recall > 1" and .metrics.recall>9e-1 and .slack <= -0.1 #
 	}
 }
 
+func TestEvaluationThresholdsKeepShellHookMetricsSeparate(t *testing.T) {
+	read := func(flags string) inventory {
+		t.Helper()
+		i := newInventory()
+		script := "scout-dev evaluate " + flags + " cases.json"
+		found, err := i.readShell(commandKey{"ci.yml", "evaluate"}, 13, script, "")
+		if err != nil || !found || len(i.gates) != 1 {
+			t.Fatalf("cannot read threshold from %q: %+v, %v", script, i.gates, err)
+		}
+		return i
+	}
+	for _, threshold := range []string{"--min-recall 1", "--max-fpr=0", "--max-incomplete 0"} {
+		overall := read("--shell-hooks " + threshold)
+		hooks := read("--shell-hooks --gate-shell-hooks " + threshold)
+		warnings := weakenedBounds(hooks.gates, overall.gates)
+		if len(warnings) != 1 || warnings[0].category != "Quality threshold removed" ||
+			!warnings[0].base || warnings[0].line != 13 || !strings.Contains(warnings[0].detail, "--gate-shell-hooks") {
+			t.Fatalf("switch to overall metrics missed for %s: %+v", threshold, warnings)
+		}
+		reordered := read(threshold + " --shell-hooks --gate-shell-hooks=true")
+		if got := weakenedBounds(hooks.gates, reordered.gates); len(got) != 0 {
+			t.Fatalf("equivalent shell hook gate warned for %s: %+v", threshold, got)
+		}
+		disabled := read("--shell-hooks --gate-shell-hooks " + threshold + " --gate-shell-hooks=false")
+		if got := weakenedBounds(overall.gates, disabled.gates); len(got) != 0 {
+			t.Fatalf("explicit false changed overall metrics for %s: %+v", threshold, got)
+		}
+	}
+}
+
 func TestIndependentJQGatesAndOptions(t *testing.T) {
 	before, after := newInventory(), newInventory()
 	key := commandKey{"ci.yml", "tests"}
@@ -475,4 +505,41 @@ func gitTest(t testing.TB, args ...string) string {
 		t.Fatalf("git %v: %s (%v)", args, out, err)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func TestEvaluationThresholdsFollowFlagSet(t *testing.T) {
+	key := commandKey{"ci.yml", "evaluate"}
+	read := func(flags string) inventory {
+		t.Helper()
+		i := newInventory()
+		if _, err := i.readShell(key, 17, "scout-dev evaluate "+flags+" cases.json", ""); err != nil {
+			t.Fatal(err)
+		}
+		return i
+	}
+	for _, tc := range []struct{ first, last string }{
+		{"--min-recall=1", "-min-recall 0.5"},
+		{"--max-fpr 0", "-max-fpr=0.3"},
+		{"--max-incomplete 0", "-max-incomplete 1"},
+	} {
+		strict := read(tc.first)
+		for _, flags := range []string{tc.last, tc.first + " " + tc.last, tc.first + " -" + tc.last} {
+			changed := read(flags)
+			if got := weakenedBounds(strict.gates, changed.gates); len(got) != 1 || got[0].category != "Quality threshold weakened" {
+				t.Errorf("missed effective change in %q: %+v", flags, got)
+			}
+		}
+		if got := weakenedBounds(read(tc.last+" "+tc.first).gates, strict.gates); len(got) != 0 {
+			t.Errorf("overridden threshold treated as independent: %+v", got)
+		}
+	}
+	if got := read("--max-fpr 0 --max-fpr=$RATE"); len(got.gates) != 0 {
+		t.Errorf("dynamic override kept stale literal: %+v", got.gates)
+	}
+	if got := read("--llm-config --gate-shell-hooks --min-recall 1"); len(got.gates[gateKey{key.path, key.scope, "--min-recall", true}]) != 1 {
+		t.Errorf("option value consumed as a flag: %+v", got.gates)
+	}
+	if got := read("--max-incomplete 010").gates[gateKey{key.path, key.scope, "--max-incomplete", false}]; len(got) != 1 || got[0].value != 8 {
+		t.Errorf("integer flag did not use base zero: %+v", got)
+	}
 }

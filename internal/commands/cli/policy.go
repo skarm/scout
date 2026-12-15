@@ -51,7 +51,7 @@ func policyCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if *at != "" {
 		var err error
 
-		now, err = time.Parse(time.RFC3339Nano, *at)
+		now, err = report.ParseTimestamp(*at)
 		if err != nil || now.IsZero() {
 			return usageError(stderr, "--at requires an RFC3339 evaluation time")
 		}

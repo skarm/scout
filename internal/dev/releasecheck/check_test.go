@@ -78,6 +78,7 @@ func TestReleaseRequiresNativeModulesAndBuildMetadata(t *testing.T) {
 		{name: "nocgo", change: func(b *debug.BuildInfo) { b.Settings[0].Value = "0" }, bad: true},
 		{name: "missing", change: func(b *debug.BuildInfo) { b.Deps = b.Deps[1:] }, bad: true},
 		{name: "malformed-sum", change: func(b *debug.BuildInfo) { b.Deps[0].Sum = "h1:not-a-checksum" }, bad: true},
+		{name: "wrapped-sum", change: func(b *debug.BuildInfo) { b.Deps[0].Sum += "\r\n" }, bad: true},
 		{name: "sum", change: func(b *debug.BuildInfo) { b.Deps[0].Sum = "" }, bad: true},
 		{
 			name:   "replace",

@@ -5,10 +5,57 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skarm/scout"
 	"github.com/skarm/scout/report"
 )
+
+func TestReplayBase64PaddingAcrossBlocks(t *testing.T) {
+	// The padded quartet ends exactly at the streaming decoder's 1024-byte boundary.
+	prefix := strings.Repeat("YWFh", 255)
+	input := func(data string) []byte {
+		return []byte(`{"id":"` + strings.Repeat("a", 64) + `","files":[{"name":"x.txt","data":"` + data + `"}]}`)
+	}
+	for _, tc := range []struct{ quartet, decoded string }{
+		{quartet: "YQ==", decoded: "a"},
+		{quartet: "YWI=", decoded: "ab"},
+	} {
+		t.Run(tc.quartet, func(t *testing.T) {
+			limits := scout.DefaultOptions().Limits
+			valid := prefix + tc.quartet
+			got, err := decodeRecord(input(valid), limits)
+			if err != nil || len(got.files) != 1 || string(got.files[0].data) != strings.Repeat("aaa", 255)+tc.decoded {
+				t.Fatalf("valid padded input changed: files=%d rejection=%q err=%v", len(got.files), got.rejection, err)
+			}
+			invalid := input(valid + "Yg==")
+			if _, err := decodeRecord(invalid, limits); err == nil {
+				t.Fatal("data after padding accepted as a truncated file")
+			}
+			limits.Capture.MaxFileBytes = 1
+			if _, err := decodeRecord(invalid, limits); err == nil {
+				t.Fatal("size refusal masked malformed base64")
+			}
+		})
+	}
+}
+
+func TestCancelledReplayCoverage(t *testing.T) {
+	for _, tc := range []struct{ received, want report.Completeness }{
+		{want: report.Failed},
+		{received: report.Partial, want: report.Partial},
+		{received: report.Complete, want: report.Complete},
+	} {
+		target := report.TargetResult{State: report.RunCancelled}
+		target.Analysis.Coverage.Completeness = tc.received
+		answer := initialResult(record{id: strings.Repeat("a", 64)}, Options{Timeout: time.Second})
+		answer.State, answer.Error = target.State, errorReplayDeadline
+		acceptAnalysis(&answer, target)
+		if err := answer.Validate(scout.Version()); err != nil || answer.Coverage != tc.want {
+			t.Fatalf("cancelled target with coverage %q produced %q, want %q: %v", tc.received, answer.Coverage, tc.want, err)
+		}
+	}
+}
 
 func TestCaptureUnicodeFilenamesArePreserved(t *testing.T) {
 	for _, tc := range []struct{ encoded, want string }{

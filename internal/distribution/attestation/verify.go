@@ -80,6 +80,10 @@ func Verify(ctx context.Context, trustedKey, envelope []byte, artifact Artifact)
 		return out, errors.New("invalid attestation input")
 	}
 
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+
 	if _, err := hex.DecodeString(artifact.SHA256); err != nil || artifact.SHA256 != strings.ToLower(artifact.SHA256) {
 		return out, errors.New("invalid artifact digest")
 	}
@@ -133,6 +137,10 @@ func parseEnvelope(ctx context.Context, envelope []byte) (signedEnvelope, error)
 
 	root, err := jsonconfig.Parse(ctx, string(envelope))
 	if err != nil {
+		if contextErr := ctx.Err(); contextErr != nil {
+			return out, contextErr
+		}
+
 		return out, errors.New("invalid attestation envelope")
 	}
 
@@ -182,6 +190,10 @@ func parseEnvelope(ctx context.Context, envelope []byte) (signedEnvelope, error)
 func matchesSubject(ctx context.Context, payload []byte, artifact Artifact) (bool, error) {
 	statement, err := jsonconfig.Parse(ctx, string(payload))
 	if err != nil {
+		if contextErr := ctx.Err(); contextErr != nil {
+			return false, contextErr
+		}
+
 		return false, errors.New("invalid signed statement")
 	}
 
@@ -314,6 +326,11 @@ func verifySignature(key crypto.PublicKey, body, sig []byte) bool {
 }
 
 func decode(text string) ([]byte, error) {
+	// Neither DSSE alphabet permits MIME line folding (RFC 4648 §3.3).
+	if strings.ContainsAny(text, "\r\n") {
+		return nil, errors.New("invalid base64")
+	}
+
 	for _, encoding := range []*base64.Encoding{base64.StdEncoding.Strict(), base64.RawStdEncoding.Strict(), base64.URLEncoding.Strict(), base64.RawURLEncoding.Strict()} {
 		if data, err := encoding.DecodeString(text); err == nil {
 			return data, nil

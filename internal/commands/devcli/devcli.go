@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/dev/maintenance"
 	"github.com/skarm/scout/internal/dev/releasecheck"
 )
@@ -25,6 +26,8 @@ const (
 )
 
 func Run(ctx context.Context, args []string, out, diag io.Writer) int {
+	out = output.CheckedWriter(out)
+
 	if len(args) == 0 {
 		return failure(diag, errors.New("usage: scout-dev evaluate|hook-scenarios|corpus collect|corpus review-template|releasecheck|<maintenance-command> [flags]"))
 	}

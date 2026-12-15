@@ -37,7 +37,7 @@ func classifyCommand(ctx context.Context, args []string, out, diag io.Writer) in
 			return usageError(diag, "classify --local requires one SKILL.md and no service flags")
 		}
 
-		return classifyLocal(fs.Arg(0), out, diag)
+		return classifyLocal(ctx, fs.Arg(0), out, diag)
 	}
 
 	if fs.NArg() != 1 || !*grant || *limit < 1 {
@@ -77,10 +77,18 @@ func classifyCommand(ctx context.Context, args []string, out, diag io.Writer) in
 	return 0
 }
 
-func classifyLocal(path string, out, diag io.Writer) int {
+func classifyLocal(ctx context.Context, path string, out, diag io.Writer) int {
+	if err := ctx.Err(); err != nil {
+		return requestError(err, diag)
+	}
+
 	data, err := readTrusted(path, nil, int(report.DefaultCaptureLimits().MaxFileBytes))
 	if err != nil {
 		return usageError(diag, "cannot read bounded regular skill file")
+	}
+
+	if err := ctx.Err(); err != nil {
+		return requestError(err, diag)
 	}
 
 	res, err := review.ClassifyLocalSkill(string(data))
@@ -88,7 +96,11 @@ func classifyLocal(path string, out, diag io.Writer) int {
 		return requestError(err, diag)
 	}
 
-	if writeStructured(out, "json", res) != nil {
+	if err := ctx.Err(); err != nil {
+		return requestError(err, diag)
+	}
+
+	if writeStructured(out, "json", res) != nil || ctx.Err() != nil {
 		return 2
 	}
 

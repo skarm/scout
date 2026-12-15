@@ -3,12 +3,12 @@ package evaluation
 import (
 	"crypto/sha256"
 	"errors"
-	"io/fs"
 	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/skarm/scout/internal/artifactpath"
+	"github.com/skarm/scout/report"
 )
 
 const (
@@ -99,7 +99,9 @@ func (c Case) validate(version int) error {
 	}
 
 	if version == 1 {
-		if !fs.ValidPath(c.Path) || len(c.Path) > maxCasePathBytes || len(c.Files) != 0 || c.SourceID != "" || c.Split != "" {
+		// Reader names can contain Unicode. Only the hard depth limit applies
+		// here, since individual scanners may select different capture limits.
+		if artifactpath.Validate(c.Path, maxCasePathBytes, report.MaxArtifactPathDepth) != nil || len(c.Files) != 0 || c.SourceID != "" || c.Split != "" {
 			return errors.New("schema 1 requires one reader file without split metadata")
 		}
 

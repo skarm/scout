@@ -12,6 +12,24 @@ import (
 	"github.com/skarm/scout/internal/capture/artifact"
 )
 
+func BenchmarkContextRepetition(b *testing.B) {
+	for _, sample := range []struct{ name, line string }{
+		{"ascii", "Summarize the supplied text and provide a concise answer.\n"},
+		{"mixed", "Замечания к документу — summarize the supplied text.\n"},
+	} {
+		b.Run(sample.name, func(b *testing.B) {
+			text := strings.Repeat(sample.line, (1<<20)/len(sample.line))
+			b.SetBytes(int64(len(text)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if repeatedContext(b.Context(), text, func(int, int) bool { return false }) {
+					b.Fatal("unexpected repetition or cancellation")
+				}
+			}
+		})
+	}
+}
+
 func TestContextRepetitionFindGrammarAndByteSpans(t *testing.T) {
 	tests := []struct {
 		name, text string
@@ -19,6 +37,11 @@ func TestContextRepetitionFindGrammarAndByteSpans(t *testing.T) {
 	}{
 		{name: "twenty repeats", text: strings.Repeat("AB", 20), start: 0, end: 0},
 		{name: "twenty one repeats", text: strings.Repeat("AB", 21), start: 0, end: 42},
+		{
+			name:  "longest period and multibyte boundaries",
+			text:  "🙂\xff" + strings.Repeat("ébcdefghijklmnopqrst", 21) + "ж",
+			start: 5, end: 5 + 21*21,
+		},
 		{
 			name:  "newline splits short runs",
 			text:  strings.Repeat("AB", 20) + "\n" + strings.Repeat("AB", 20),

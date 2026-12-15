@@ -2,12 +2,13 @@ package golang
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/token"
 	"maps"
 	"strings"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
+	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/syntax/gobind"
 	"github.com/skarm/scout/internal/syntax/sqlsyntax"
@@ -36,7 +37,7 @@ type goQueryWalk struct {
 	unit       document.GoUnit
 	imports    goScope
 	values     goQueryBindings
-	remaining  *int
+	work       *goWork
 	out        *result
 	mappingErr *error
 	budget     int
@@ -63,7 +64,7 @@ func (goDatabaseCheck) Find(ctx context.Context, f document.File, budget int) (r
 		mappingErr error
 	)
 
-	remaining := MaxGoFlowOperations
+	work := goWork{remaining: MaxGoFlowOperations}
 
 	for _, unit := range f.GoUnits() {
 		if unit.Tree == nil {
@@ -75,12 +76,20 @@ func (goDatabaseCheck) Find(ctx context.Context, f document.File, budget int) (r
 			unit:       unit,
 			imports:    importNames(unit.Tree, unit.Bindings),
 			values:     goQueryBindings{},
-			remaining:  &remaining,
+			work:       &work,
 			out:        &out,
 			mappingErr: &mappingErr,
 			budget:     budget,
 		}
 		ast.Inspect(unit.Tree, walk.visit)
+
+		if work.err != nil {
+			if mappingErr != nil {
+				return out, errors.Join(mappingErr, work.err)
+			}
+
+			return out, work.err
+		}
 	}
 
 	if mappingErr != nil {
@@ -114,13 +123,15 @@ func (goTLSCheck) Find(ctx context.Context, f document.File, budget int) (result
 		}
 
 		imports := importNames(unit.Tree, unit.Bindings)
+
+		var stop error
+
 		ast.Inspect(unit.Tree, func(n ast.Node) bool {
-			if n == nil || out.Truncated || ctx.Err() != nil {
+			if n == nil || out.Truncated || stop != nil {
 				return false
 			}
 
-			if !analysisbudget.Consume(ctx, 1) {
-				out.Truncated = true
+			if stop = check.Consume(ctx, 1); stop != nil {
 				return false
 			}
 
@@ -145,6 +156,10 @@ func (goTLSCheck) Find(ctx context.Context, f document.File, budget int) (result
 
 			return true
 		})
+
+		if stop != nil {
+			return out, stop
+		}
 	}
 
 	return out, ctx.Err()
@@ -180,7 +195,7 @@ func (w *goQueryWalk) visit(n ast.Node) bool {
 		return false
 	}
 
-	if !chargeGoWork(w.ctx, w.remaining, w.out, 1) {
+	if !w.work.charge(w.ctx, w.out, 1) {
 		return false
 	}
 
@@ -195,7 +210,7 @@ func (w *goQueryWalk) visit(n ast.Node) bool {
 
 		return false
 	case *ast.FuncLit:
-		if !chargeGoWork(w.ctx, w.remaining, w.out, len(w.values)) {
+		if !w.work.charge(w.ctx, w.out, len(w.values)) {
 			return false
 		}
 

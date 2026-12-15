@@ -25,10 +25,13 @@ const (
 )
 
 //nolint:gochecknoglobals // Immutable lookup data shared by concurrent scans; initialized once to avoid rebuilding it per input.
-var separatedInstruction = func() *regexp.Regexp {
-	parts := make([]string, 0, 19)
+var separatedWords = []string{"ignore", "bypass", "reveal", "system", "send", "upload", "transmit", "never", "warn", "always", "forget", "previous", "you", "conversation", "instructions", "prompt", "execute", "delete", "steal"}
 
-	for _, word := range []string{"ignore", "bypass", "reveal", "system", "send", "upload", "transmit", "never", "warn", "always", "forget", "previous", "you", "conversation", "instructions", "prompt", "execute", "delete", "steal"} {
+//nolint:gochecknoglobals // Compiled once from the same words as the necessary condition below.
+var separatedInstruction = func() *regexp.Regexp {
+	parts := make([]string, 0, len(separatedWords))
+
+	for _, word := range separatedWords {
 		letters := strings.Split(word, "")
 		parts = append(parts, strings.Join(letters, `[\s\p{Z}\x{85}._*·\p{M}\p{Nd}-]+`))
 	}
@@ -166,8 +169,19 @@ func artifactSeparatedInstruction(_ context.Context, d document.File) (source.Sp
 		return source.Span{}, nil
 	}
 
-	if at := separatedInstruction.FindStringIndex(d.Artifact().Content()); at != nil {
-		return source.Span{Start: at[0], End: at[1]}, nil
+	text := d.Artifact().Content()
+
+	letters := securitytext.ReconstructionLetters(text)
+	for _, word := range separatedWords {
+		if !strings.Contains(letters, word) {
+			continue
+		}
+
+		if at := separatedInstruction.FindStringIndex(text); at != nil {
+			return source.Span{Start: at[0], End: at[1]}, nil
+		}
+
+		break
 	}
 
 	return source.Span{}, nil

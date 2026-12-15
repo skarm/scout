@@ -4,11 +4,21 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 
 	"golang.org/x/mod/semver"
 
 	"github.com/skarm/scout/internal/textmatch"
 )
+
+func TestFoldPatternRuneAgreesWithSimpleFold(t *testing.T) {
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		next := unicode.SimpleFold(r)
+		if textmatch.FoldPatternRune(r) != textmatch.FoldPatternRune(next) {
+			t.Fatalf("different filter keys for %U and %U", r, next)
+		}
+	}
+}
 
 func FuzzASCIIGrammars(f *testing.F) {
 	specs := []struct {

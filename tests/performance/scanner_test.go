@@ -386,6 +386,7 @@ func profilePerformance(t *testing.T, dir, name, profile string, debug int) {
 // preparation and scanner construction stay outside the measured operation.
 func BenchmarkStandardInputs(b *testing.B) {
 	for _, input := range []struct{ name, text string }{
+		{"guide.md", strings.Repeat("Сводка по проекту — summarize the supplied text.\n", 96)},
 		{"sample.go", "package p\nfunc render() {\n" + strings.Repeat("println(\"example\")\n", 128) + "}\n"},
 		{"sample.py", "def render():\n" + strings.Repeat("    value = 'example'\n", 128)},
 		{"sample.js", "let value = '';\n" + strings.Repeat("value += 'example';\n", 128)},

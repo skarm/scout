@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"sync"
 
+	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/report"
 )
 
@@ -31,6 +32,6 @@ func agentSignal(id, title, expression, category, limitation string) Analyzer {
 			Severity: report.Medium, Category: category, Method: "literal-agent-signal", Limitation: limitation,
 		},
 		expression: regexp.MustCompile(expression),
-		hint:       literalFilter(expression),
+		hint:       textmatch.NewPatternFilter(expression),
 	}
 }

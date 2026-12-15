@@ -213,8 +213,18 @@ func ParseCache(data []byte) (Cache, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 
-	if d.Decode(&c) != nil || c.Version != 1 && c.Version != 2 || c.QueriedAt.IsZero() || c.Records == nil || !validCacheMetadataShape(shape, c.Version) {
+	// Decode the timestamp with the same grammar as classified reports.
+	wire := struct {
+		*Cache
+		QueriedAt string `json:"queried_at"`
+	}{Cache: &c}
+	if d.Decode(&wire) != nil || c.Version != 1 && c.Version != 2 || c.Records == nil || !validCacheMetadataShape(shape, c.Version) {
 		return c, errors.New("invalid cache schema")
+	}
+
+	c.QueriedAt, err = report.ParseTimestamp(wire.QueriedAt)
+	if err != nil || c.QueriedAt.IsZero() {
+		return c, errors.New("invalid cache query time")
 	}
 
 	if err := validateCacheRecords(c); err != nil {
@@ -340,7 +350,7 @@ func Export(r report.VulnerabilityReport) (Cache, error) {
 		}
 	}
 
-	at, err := time.Parse(time.RFC3339, r.QueriedAt)
+	at, err := report.ParseTimestamp(r.QueriedAt)
 	if err != nil || at.IsZero() {
 		return Cache{}, errors.New("report has no query time")
 	}

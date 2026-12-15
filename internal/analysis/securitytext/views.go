@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/report"
 )
 
@@ -295,14 +296,14 @@ func markupClosing(text string, start int, marker string) (int, bool) {
 
 func reconstruct(ctx context.Context, text string) []source.Replacement {
 	changes := make([]source.Replacement, 0)
-	letters, ascii := reconstructionLetters(text)
+	letters := ReconstructionLetters(text)
 
 	for _, p := range reconstruction {
 		if ctx.Err() != nil {
 			return changes
 		}
 
-		if ascii && !strings.Contains(letters, p.word) {
+		if !strings.Contains(letters, p.word) {
 			continue
 		}
 
@@ -332,31 +333,21 @@ func reconstruct(ctx context.Context, text string) []source.Replacement {
 	return nonOverlappingChanges(changes)
 }
 
-// On ASCII inputs every allowed separator is a non-letter. A regex match
-// therefore implies the word occurs in this letter stream. Boundaries and gap
-// lengths are still checked by RE2; Unicode/folding inputs bypass this filter.
-func reconstructionLetters(text string) (string, bool) {
-	for i := range len(text) {
-		if text[i] >= utf8.RuneSelf {
-			return "", false
-		}
-	}
-
+// ReconstructionLetters projects a string onto folded ASCII letters. None of the separator classes can fold
+// to one of these letters. Removing other runes can only admit extra RE2
+// candidates. RE2 still checks boundaries and gap lengths on the original.
+func ReconstructionLetters(text string) string {
 	var letters strings.Builder
 	letters.Grow(len(text))
 
-	for i := range len(text) {
-		c := text[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-
+	for _, r := range text {
+		c := textmatch.FoldPatternRune(r)
 		if c >= 'a' && c <= 'z' {
-			letters.WriteByte(c)
+			letters.WriteByte(byte(c))
 		}
 	}
 
-	return letters.String(), true
+	return letters.String()
 }
 
 func reconstructedWord(matched string) string {

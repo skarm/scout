@@ -2,7 +2,6 @@ package osv
 
 import (
 	"errors"
-	"time"
 
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/report"
@@ -38,7 +37,7 @@ func validateCachedMetadata(v ID, cache Cache) error {
 	}
 
 	if v.Kind == report.AdvisoryMaliciousPackage {
-		modified, _ := time.Parse(time.RFC3339, v.Modified)
+		modified, _ := report.ParseTimestamp(v.Modified)
 		if modified.After(cache.QueriedAt) {
 			return errors.New("advisory modification time exceeds cache query time")
 		}

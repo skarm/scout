@@ -79,3 +79,26 @@ func TestLocalClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalClassificationHonorsCancellation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(path, []byte("Summarize a story about a little red train."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"classify", "--local", path}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	var out, diag bytes.Buffer
+	if code := cli.Run(ctx, args, &out, &diag); code != 2 || out.Len() != 0 {
+		t.Fatalf("cancelled classification returned %d and %d output bytes", code, out.Len())
+	}
+
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	writer := &rulepackCancelWriter{cancel: cancel}
+	if code := cli.Run(ctx, args, writer, &diag); code != 2 || writer.buffer.Len() == 0 {
+		t.Fatalf("cancellation during output returned %d and %d output bytes", code, writer.buffer.Len())
+	}
+}

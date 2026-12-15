@@ -6,7 +6,6 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/literals"
@@ -90,9 +89,13 @@ func Collect(ctx context.Context, doc document.File, facts *check.FileLanguageFa
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		w.err = errors.Join(w.err, err)
+	}
+
 	for _, id := range ids {
 		if f := facts.Rules[id]; f != nil {
-			f.Finish(errors.Join(w.err, ctx.Err()), w.limited)
+			f.Finish(w.err, w.limited)
 		}
 	}
 }
@@ -210,12 +213,10 @@ func (w *scriptWalk) chargeOperations(depth, units int) bool {
 	}
 
 	w.operations -= units
-	if depth > maxScriptDepth || w.operations < 0 || !analysisbudget.Consume(w.ctx, uint64(units)) {
+	if depth > maxScriptDepth || w.operations < 0 {
 		w.err = errors.New("script analysis budget exceeded")
-	}
-
-	if err := w.ctx.Err(); err != nil {
-		w.err = err
+	} else {
+		w.err = check.Consume(w.ctx, uint64(units))
 	}
 
 	return w.err == nil

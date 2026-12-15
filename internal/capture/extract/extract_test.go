@@ -169,6 +169,35 @@ func TestImplicitBase64RejectsMalformedQuanta(t *testing.T) {
 	}
 }
 
+func TestBase64PaddingAcrossDecoderReads(t *testing.T) {
+	// A 512-byte output buffer makes the first read consume 680 encoded bytes.
+	prefix := strings.Repeat("YWEg", 169)
+	limits := report.DefaultExtractionLimits()
+	valid := expand(t, "input.b64", prefix+"YQ==\n", limits)
+	if len(valid.Files) != 1 || !contains(valid, strings.Repeat("aa ", 169)+"a") {
+		t.Fatalf("valid padded file lost: %+v", valid.Diagnostics)
+	}
+	for _, tc := range []struct {
+		name, input string
+		wantFiles   int
+	}{
+		{name: "input.b64", input: prefix + "YQ==\r\nYg=="},
+		{name: "input.base64", input: prefix + "YWI=Yg=="},
+		{name: "input.txt", input: "data:text/plain;base64," + prefix + "YQ%3D%3DYg== data:text/plain;base64,T0s=", wantFiles: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := expand(t, tc.name, tc.input, limits)
+			if len(got.Files) != tc.wantFiles || tc.wantFiles == 1 && !contains(got, "OK") {
+				t.Fatalf("malformed payload published or later URI lost: %+v", got.Report.Objects)
+			}
+			if !issue(got, "extraction_invalid_or_unsupported") || len(got.Report.Skipped) != 1 ||
+				got.Report.Skipped[0].Reason != "invalid_or_incomplete" || !got.HookNamespacesIncomplete {
+				t.Fatalf("malformed payload not accounted for: %+v, %+v", got.Report, got.Diagnostics)
+			}
+		})
+	}
+}
+
 func TestRecursiveGraph(t *testing.T) {
 	payload := "#!/usr/bin/env python3\nprint('SECRET_SENTINEL')\n"
 	encoded := base64.StdEncoding.EncodeToString([]byte(utf16Data(payload, true)))

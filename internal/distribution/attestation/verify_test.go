@@ -15,12 +15,46 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skarm/scout/internal/distribution/attestation"
 )
+
+func TestEnvelopeBase64LineBreaks(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact, envelope, trusted := signedEnvelope(t, key)
+	for _, field := range []string{`"payload":"`, `"sig":"`} {
+		broken := strings.Replace(string(envelope), field, field+`\r\n`, 1)
+		if _, err := attestation.Verify(t.Context(), trusted, []byte(broken), artifact); err == nil {
+			t.Errorf("line break accepted in %s", field)
+		}
+	}
+}
+
+func TestVerifyPreservesContextErrors(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact, envelope, trusted := signedEnvelope(t, key)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer stop()
+	for _, ctx := range []context.Context{cancelled, expired} {
+		result, err := attestation.Verify(ctx, trusted, envelope, artifact)
+		if result.Verified || !errors.Is(err, ctx.Err()) {
+			t.Fatalf("expected %v, got %+v and %v", ctx.Err(), result, err)
+		}
+	}
+}
 
 func TestExplicitKeyAndArtifactBinding(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)

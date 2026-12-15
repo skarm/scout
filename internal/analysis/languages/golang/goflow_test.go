@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/skarm/scout/internal/analysis/analysisbudget"
+	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/golang"
 	"github.com/skarm/scout/internal/capture/artifact"
@@ -170,6 +171,24 @@ func TestGoFlowLimits(t *testing.T) {
 	}
 }
 
+func TestGoOperationLimitReason(t *testing.T) {
+	doc := document.Prepare(t.Context(), artifact.NewFile("input.go", []byte("package p; func f(){println(1); println(2)}"), false))
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for _, rule := range golang.Rules() {
+		t.Run(rule.Rule().ID, func(t *testing.T) {
+			out, err := rule.Find(analysisbudget.WithLimit(t.Context(), 1), doc, 8)
+			if err != check.ErrOperationLimit || out.Truncated { //nolint:errorlint // Only the standalone sentinel identifies a quota stop.
+				t.Fatalf("operation limit: result=%+v err=%v", out, err)
+			}
+			if _, err := rule.Find(cancelled, doc, 8); !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancellation: %v", err)
+			}
+		})
+	}
+}
+
 func TestGoScopeCopiesSpendOperationQuota(t *testing.T) {
 	for _, ruleID := range []string{"GO004", "GO005"} {
 		t.Run(ruleID, func(t *testing.T) {
@@ -187,7 +206,7 @@ func TestGoScopeCopiesSpendOperationQuota(t *testing.T) {
 				for _, limit := range limits {
 					bounded := analysisbudget.WithLimit(t.Context(), limit)
 					partial, err := rule.Find(bounded, doc, 10)
-					if err != nil || !partial.Truncated || len(partial.Matches) != 1 || !analysisbudget.Exhausted(bounded) || analysisbudget.Used(bounded) > limit {
+					if !errors.Is(err, check.ErrOperationLimit) || partial.Truncated || len(partial.Matches) != 1 || !analysisbudget.Exhausted(bounded) || analysisbudget.Used(bounded) > limit {
 						t.Fatalf("scope quota lost or earlier evidence discarded: used=%d result=%+v err=%v", analysisbudget.Used(bounded), partial, err)
 					}
 				}
@@ -206,7 +225,11 @@ func TestGoScopeCopiesSpendOperationQuota(t *testing.T) {
 					ctx := analysisbudget.WithLimit(t.Context(), limit)
 					result, err := rule.Find(ctx, doc, 10)
 					limited := limit < used
-					if err != nil || analysisbudget.Used(ctx) > limit || result.Truncated != limited || analysisbudget.Exhausted(ctx) != limited || len(result.Matches) == 0 {
+					var wantErr error
+					if limited {
+						wantErr = check.ErrOperationLimit
+					}
+					if !errors.Is(err, wantErr) || analysisbudget.Used(ctx) > limit || result.Truncated || analysisbudget.Exhausted(ctx) != limited || len(result.Matches) == 0 {
 						t.Fatalf("incorrect exact boundary: limit=%d used=%d result=%+v err=%v", limit, analysisbudget.Used(ctx), result, err)
 					}
 					if !limited && !reflect.DeepEqual(result, complete) {

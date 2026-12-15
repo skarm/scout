@@ -1150,3 +1150,19 @@ func TestExportRejectsBrokenClassifiedReports(t *testing.T) {
 		})
 	}
 }
+
+func TestCacheRFC3339(t *testing.T) {
+	for _, stamp := range []string{"2024-01-01T01:00:00+24:00", "2024-01-01T01:00:00-03:60", "2024-01-01T1:00:00Z"} {
+		raw := []byte(`{"version":1,"queried_at":"` + stamp + `","records":[]}`)
+		if _, err := ParseCache(raw); err == nil {
+			t.Errorf("cache accepted %s", stamp)
+		}
+		if _, err := Export(report.VulnerabilityReport{QueriedAt: stamp}); err == nil {
+			t.Errorf("export accepted %s", stamp)
+		}
+	}
+	cache, err := ParseCache([]byte(`{"version":1,"queried_at":"1996-12-19t16:39:57-08:00","records":[]}`))
+	if err != nil || !cache.QueriedAt.Equal(time.Date(1996, 12, 20, 0, 39, 57, 0, time.UTC)) {
+		t.Fatalf("wrong query instant: %v %v", cache.QueriedAt, err)
+	}
+}

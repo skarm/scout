@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/environment"
@@ -155,7 +154,12 @@ func (a bundleCheck) Find(ctx context.Context, d document.File, budget int) (res
 		m.ContextSignals = slices.Clone(m.ContextSignals)
 	}
 
-	return out, errors.Join(a.err, a.fileGaps[d.Artifact().Metadata().Path], ctx.Err())
+	// Keep a standalone operation limit distinguishable from a mixed failure.
+	if gap, cancelled := a.fileGaps[d.Artifact().Metadata().Path], ctx.Err(); gap != nil || cancelled != nil {
+		return out, errors.Join(a.err, gap, cancelled)
+	}
+
+	return out, a.err
 }
 
 func Consumers(checks []analyzer) int {
@@ -250,7 +254,11 @@ func bind(ctx context.Context, checks []analyzer, docs []document.File, extracti
 	for i, a := range out {
 		if a, ok := a.(bundleCheck); ok {
 			a.facts = b.results[a.id]
-			a.err = errors.Join(b.err, b.gap)
+			a.err = b.err
+
+			if b.gap != nil {
+				a.err = errors.Join(b.err, b.gap)
+			}
 
 			if _, intent := intentRule(a.id); intent {
 				a.fileGaps = b.intentGaps
@@ -296,8 +304,13 @@ func (b *bundleAnalysis) spend(units int) bool {
 		return false
 	}
 
-	if units < 0 || units > maxBundleOperations-b.operations || !analysisbudget.Consume(b.ctx, uint64(units)) {
+	if units < 0 || units > maxBundleOperations-b.operations {
 		b.err = errors.New("captured bundle analysis budget exceeded")
+		return false
+	}
+
+	if err := check.Consume(b.ctx, uint64(units)); err != nil {
+		b.err = err
 		return false
 	}
 

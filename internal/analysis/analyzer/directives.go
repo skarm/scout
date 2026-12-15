@@ -56,8 +56,8 @@ type directiveCheck struct{ literal }
 // Use the same necessary literals as Find. A transformed view may introduce
 // a missing literal, so always inspect documents with additional views.
 func (a directiveCheck) AppliesTo(d document.File) bool {
-	folded, ascii := d.FoldedASCII()
-	return !ascii || a.hint == nil || d.HasAdditionalViews() || a.hint.allows(folded)
+	folded, ascii := d.FoldedPattern()
+	return !ascii || d.HasAdditionalViews() || a.hint.Allows(folded, ascii)
 }
 
 func (directiveCheck) OmitNotApplicableFileCoverage() bool { return true }

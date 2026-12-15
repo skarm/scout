@@ -171,3 +171,23 @@ func TestEvaluateShellHookGateOnAuthoredCases(t *testing.T) {
 		t.Fatalf("code=%d gate=%+v overall=%+v diag=%s", code, r.Gate, r.Overall, &diag)
 	}
 }
+
+type shortOutputWriter struct{}
+
+func (shortOutputWriter) Write(data []byte) (int, error) { return len(data) / 2, nil }
+
+func TestEvaluateRejectsShortOutput(t *testing.T) {
+	corpus := filepath.Join(t.TempDir(), "case.json")
+	data := []byte(`{"schema_version":1,"kind":"authored_regression_not_holdout","cases":[{"id":"benign","category":"fixture","label":"benign","path":"fixture.txt","content":"ordinary documentation"}]}`)
+	if err := os.WriteFile(corpus, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"evaluate", "--profile", "custom", corpus}
+	var out, diag bytes.Buffer
+	if code := devcli.Run(t.Context(), args, &out, &diag); code != 0 || !json.Valid(out.Bytes()) {
+		t.Fatalf("complete write returned %d, diagnostics %s", code, &diag)
+	}
+	if code := devcli.Run(t.Context(), args, shortOutputWriter{}, &diag); code != 2 || !strings.Contains(diag.String(), "short write") {
+		t.Fatalf("short write returned %d, diagnostics %s", code, &diag)
+	}
+}

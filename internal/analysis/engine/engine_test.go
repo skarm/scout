@@ -95,6 +95,68 @@ func TestFailuresNeverAllow(t *testing.T) {
 	}
 }
 
+func TestRulesPreserveExecutionOrderAndOwnGuidance(t *testing.T) {
+	e, err := engine.New([]check.Analyzer{fake{id: "PI001"}, fake{id: "EX001"}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := e.Rules()
+	if len(rules) != 2 || rules[0].ID != "PI001" || rules[1].ID != "EX001" ||
+		rules[0].Guidance == nil || len(rules[0].Guidance.ReviewChecks) == 0 {
+		t.Fatalf("unexpected execution descriptors: %+v", rules)
+	}
+	first := rules[0].Guidance.ReviewChecks[0]
+	rules[0].ID = "changed"
+	rules[0].Guidance.ReviewChecks[0] = "changed"
+	if got := e.Rules()[0]; got.ID != "PI001" || got.Guidance.ReviewChecks[0] != first {
+		t.Fatal("caller changed the engine's validated descriptors")
+	}
+}
+
+func TestIndependentCheckShares(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		operations uint64
+		matchLimit int
+		calls      int
+		status     string
+	}{
+		{"unlimited", 0, 0, 2, report.OutcomeCompleted},
+		{"zero-share", 1, 3, 0, report.OutcomePartial},
+		{"one-per-check", 2, 3, 2, report.OutcomeCompleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := options(report.DefaultCaptureLimits())
+			o.MaxOperations, o.MatchLimit = tc.operations, tc.matchLimit
+			want := o.Limits.MaxFindings
+			if tc.matchLimit != 0 {
+				want = tc.matchLimit
+			}
+			calls := 0
+			find := func(_ context.Context, _ document.File, limit int) (check.Result, error) {
+				calls++
+				if limit != want {
+					t.Errorf("candidate limit %d, want %d", limit, want)
+				}
+				return check.Result{}, nil
+			}
+			e, err := engine.New([]check.Analyzer{fake{id: "A", find: find}, fake{id: "B", find: find}}, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := e.Run(t.Context(), fixture(), o)
+			if err != nil || calls != tc.calls || len(r.Coverage.Checks) != 2 {
+				t.Fatalf("calls=%d checks=%v err=%v", calls, r.Coverage.Checks, err)
+			}
+			for _, c := range r.Coverage.Checks {
+				if c.Status != tc.status {
+					t.Errorf("%s status %q, want %q", c.AnalyzerID, c.Status, tc.status)
+				}
+			}
+		})
+	}
+}
+
 func TestOperationLimitRetainsPartialFindings(t *testing.T) {
 	e, err := engine.New([]check.Analyzer{fake{id: "LIMIT", find: func(context.Context, document.File, int) (check.Result, error) {
 		return check.Result{Matches: []check.Match{{Start: 0, End: 1}}}, check.ErrOperationLimit
@@ -395,4 +457,45 @@ func decision(r report.Analysis) report.Decision {
 		panic(err)
 	}
 	return gate.Evaluate(run, time.Unix(0, 0).UTC()).Decision
+}
+
+func TestCancellationDuringFindRetainsMatches(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra error
+		want  string
+	}{
+		{"cancelled", nil, report.OutcomeCancelled},
+		{"repeated cancellation", context.Canceled, report.OutcomeCancelled},
+		{"joined failure", errors.New("other error"), report.OutcomeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e, err := engine.New([]check.Analyzer{fake{id: "STOP", find: func(task context.Context, _ document.File, _ int) (check.Result, error) {
+				cancel()
+				err := task.Err()
+				if tc.extra != nil {
+					err = errors.Join(err, tc.extra)
+				}
+				return check.Result{Matches: []check.Match{{Start: 0, End: 1}}}, err
+			}}}, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := e.Run(ctx, fixture(), options(report.DefaultCaptureLimits()))
+			if !errors.Is(err, context.Canceled) || len(r.Findings) != 1 || r.Coverage.Completeness == report.Complete {
+				t.Fatalf("partial results lost: %v findings %d", err, len(r.Findings))
+			}
+			summary := r.Coverage.Checks[0]
+			if summary.Status != tc.want || summary.FilesDone != 0 || r.Coverage.Files[0].Checks[0].Status != tc.want {
+				t.Fatalf("unexpected coverage: %+v diagnostics %+v", summary, r.Diagnostics)
+			}
+			for _, diagnostic := range r.Diagnostics {
+				if diagnostic.Code == "operation_limit" || diagnostic.Code == "analyzer_failed" && tc.want == report.OutcomeCancelled {
+					t.Fatalf("misreported cancellation: %+v", diagnostic)
+				}
+			}
+		})
+	}
 }

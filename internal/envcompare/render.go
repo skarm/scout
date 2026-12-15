@@ -3,6 +3,7 @@ package envcompare
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -13,13 +14,30 @@ import (
 
 // Write renders a comparison in a supported report format.
 func (r Comparison) Write(w io.Writer, format report.Format) error {
-	switch format {
-	case report.JSON:
-		return json.NewEncoder(w).Encode(r)
-	case report.SARIF:
-		return r.writeSARIF(w)
+	if w == nil {
+		return errors.New("nil report writer")
 	}
 
+	switch format {
+	case report.JSON:
+		var b bytes.Buffer
+		if err := json.NewEncoder(&b).Encode(r); err != nil {
+			return err
+		}
+
+		_, err := io.Copy(w, &b)
+
+		return err
+	case report.SARIF:
+		return r.writeSARIF(w)
+	case report.Text, report.Markdown:
+		return r.writeSummary(w, format)
+	default:
+		return errors.New("unsupported report format")
+	}
+}
+
+func (r Comparison) writeSummary(w io.Writer, format report.Format) error {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "Environment changes: decision=%s; exit=%d.\n\n", r.Decision, r.Code)
 	fmt.Fprintln(&b, relationshipSummary(r.Relationships))
@@ -61,7 +79,7 @@ func (r Comparison) Write(w io.Writer, format report.Format) error {
 		}
 	}
 
-	_, err := w.Write(b.Bytes())
+	_, err := io.Copy(w, &b)
 
 	return err
 }

@@ -8,7 +8,6 @@ import (
 	"github.com/skarm/scout/internal/analysis/analyzer"
 	"github.com/skarm/scout/internal/analysis/bundle"
 	"github.com/skarm/scout/internal/analysis/check"
-	"github.com/skarm/scout/internal/analysis/configuration"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/harness"
 	"github.com/skarm/scout/internal/analysis/hooktrace"
@@ -19,24 +18,25 @@ import (
 )
 
 type execution struct {
-	engine                        *Engine
-	ctx                           context.Context
-	snapshot                      artifact.Snapshot
-	options                       RunOptions
-	files                         []artifact.File
-	documents                     []document.File
-	graph                         report.ComponentGraph
-	hookSources                   hooktrace.Sources
-	expanded                      extract.Result
-	inputs                        []report.File
-	checks                        []check.Analyzer
-	ledger                        *validation.Ledger
-	results                       []outcome
-	collector                     *findingCollector
-	byPath                        map[string]document.File
-	fileIndex                     map[string]int
-	operationTasks, capturedCount int
-	analysis                      report.Analysis
+	engine          *Engine
+	ctx             context.Context
+	snapshot        artifact.Snapshot
+	options         RunOptions
+	files           []artifact.File
+	documents       []document.File
+	graph           report.ComponentGraph
+	hookSources     hooktrace.Sources
+	expanded        extract.Result
+	inputs          []report.File
+	checks          []check.Analyzer
+	ledger          *validation.Ledger
+	results         []outcome
+	collector       *findingCollector
+	byPath          map[string]document.File
+	fileIndex       map[string]int
+	checkOperations uint64
+	capturedCount   int
+	analysis        report.Analysis
 
 	collectWorkflows, hasWorkflows bool
 }
@@ -60,27 +60,14 @@ func (run *execution) prepare() error {
 	documents := document.PrepareAllForHarness(run.ctx, files, run.engine.registry, run.options.Harness.Host, expanded.Report)
 	graph, documents, hookSources := harness.DiscoverWithHookSources(run.ctx, run.snapshot.Metadata().Files, documents, expanded.Report, run.options.Harness)
 
-	candidates := run.options.Limits.MaxFindings
-	if run.options.MatchLimit > 0 {
-		candidates = run.options.MatchLimit
-	}
-
-	documents = analyzer.PrepareGeneratedShellWithin(run.ctx, run.engine.analyzers, documents, run.options.MaxOperations)
-	documents, preparedChecks := analyzer.PrepareDerivedWithin(run.ctx, run.engine.analyzers, documents, candidates, run.options.MaxOperations)
-	preparedChecks = analyzer.BindLanguage(run.ctx, preparedChecks, documents, candidates, run.options.MaxOperations)
-	documents, preparedChecks = analyzer.PrepareShellPatternsWithin(run.ctx, preparedChecks, documents, candidates, run.options.MaxOperations)
-	documents = document.Freeze(documents)
-
+	documents, prepared := analyzer.Prepare(run.ctx, run.engine.analyzers, documents, run.options.candidateLimit(), run.options.MaxOperations)
 	documents = harness.ApplyConfigScopes(documents, graph)
+
 	if run.options.Environment != nil {
 		*run.options.Environment = bundle.CollectSurface(run.ctx, documents, expanded.Report, environmentOperations, run.options.Environment.IncludeCapabilityDetails)
 	}
 
-	checks := configuration.Bind(run.ctx, preparedChecks, documents, expanded.Report)
-	checks = analyzer.BindBundle(run.ctx, checks, documents, expanded.Report, candidates, run.options.MaxOperations)
-	checks = analyzer.BindGraph(checks, documents, graph)
-	operationTasks := analyzer.OperationTasks(checks)
-	checks = analyzer.BindPython(run.ctx, checks, documents, candidates, run.options.MaxOperations)
+	checks, checkOperations := prepared.Bind(run.ctx, documents, expanded.Report, graph)
 
 	inputs := make([]report.File, len(files))
 	for i, f := range files {
@@ -98,7 +85,7 @@ func (run *execution) prepare() error {
 	run.files, run.documents, run.graph, run.expanded = files, documents, graph, expanded
 	run.hookSources = hookSources
 	run.inputs, run.checks, run.ledger = inputs, checks, ledger
-	run.results, run.collector, run.operationTasks, run.capturedCount = results, collector, operationTasks, capturedCount
+	run.results, run.collector, run.checkOperations, run.capturedCount = results, collector, checkOperations, capturedCount
 
 	run.byPath = make(map[string]document.File, len(documents))
 	for i, doc := range documents {
@@ -189,6 +176,14 @@ func (run *execution) fillCancelledChecks() {
 	}
 }
 
+func (o *RunOptions) candidateLimit() int {
+	if o.MatchLimit > 0 {
+		return o.MatchLimit
+	}
+
+	return o.Limits.MaxFindings
+}
+
 // executeCheck owns the concurrency slot and the per-check operation budget.
 func (run *execution) executeCheck(i int, done <-chan struct{}) (outcome, bool) {
 	if run.options.Slots != nil {
@@ -199,17 +194,12 @@ func (run *execution) executeCheck(i int, done <-chan struct{}) (outcome, bool) 
 		}
 	}
 
-	budget := run.options.Limits.MaxFindings
-	if run.options.MatchLimit > 0 {
-		budget = run.options.MatchLimit
-	}
-
 	task := run.ctx
 	if run.options.MaxOperations > 0 {
-		task = analysisbudget.WithLimit(run.ctx, run.options.MaxOperations/uint64(run.operationTasks)) //nolint:gosec // G115: OperationTasks counts this executing check plus nonnegative preparation tasks.
+		task = analysisbudget.WithLimit(run.ctx, run.checkOperations)
 	}
 
-	out := run.engine.runCheck(task, run.checks[i], run.engine.rules[i], run.documents, run.byPath, budget, run.ledger)
+	out := run.engine.runCheck(task, run.checks[i], run.engine.rules[i], run.documents, run.byPath, run.options.candidateLimit(), run.ledger)
 	if run.options.Slots != nil {
 		<-run.options.Slots
 	}

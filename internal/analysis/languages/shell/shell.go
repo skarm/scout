@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/literals"
@@ -348,12 +347,14 @@ func (a *shellWalk) charge(units int) bool {
 	}
 
 	a.operations += units
-	if units < 0 || a.operations > MaxShellOperations || !analysisbudget.Consume(a.ctx, uint64(units)) {
+	if units < 0 || a.operations > MaxShellOperations {
 		a.err = check.ErrOperationLimit
 		return false
 	}
 
-	return true
+	a.err = check.Consume(a.ctx, uint64(units))
+
+	return a.err == nil
 }
 
 func (a *shellWalk) emit(kind string, s source.Span, origin *shellOrigin, signals ...string) {

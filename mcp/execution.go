@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/skarm/scout"
@@ -70,6 +71,11 @@ func (s *Server) authorizedInput(args map[string]*string) (scout.Target, error) 
 	name, encoded := args[fieldName], args[fieldUploadData]
 	if name == nil || *name == "" || encoded == nil || len(*encoded) > base64.StdEncoding.EncodedLen(MaxUploadBytes) {
 		return scout.Target{}, errors.New("upload requires name and bounded data")
+	}
+
+	// Go's Strict decoder still ignores CR and LF. Uploads use RFC 4648 §3.3.
+	if strings.ContainsAny(*encoded, "\r\n") {
+		return scout.Target{}, errors.New("invalid upload")
 	}
 
 	data, err := base64.StdEncoding.Strict().DecodeString(*encoded)

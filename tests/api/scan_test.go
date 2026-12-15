@@ -40,8 +40,12 @@ func TestScanManyPreservesFailedSiblingAndOrder(t *testing.T) {
 
 func TestDefaultFileLimitFollowsSmallerTargetBudget(t *testing.T) {
 	o := basicOptions()
+	original := o.Limits.Capture.MaxFileBytes
 	o.Limits.Capture.MaxTotalBytes = 4
 	s := testScanner(t, o)
+	if got, plan := s.Limits().Capture.MaxFileBytes, s.InspectionPlan().Limits.Capture.MaxFileBytes; got != 4 || plan != got || o.Limits.Capture.MaxFileBytes != original {
+		t.Fatalf("effective file limit %d, plan %d, input %d", got, plan, o.Limits.Capture.MaxFileBytes)
+	}
 	for _, content := range []string{"abcd", "abcde"} {
 		run, err := s.Scan(t.Context(), scout.Reader("a.txt", strings.NewReader(content)))
 		if len(content) == 4 && (err != nil || run.State != report.RunComplete) {

@@ -8,11 +8,28 @@ import (
 	"testing"
 
 	"github.com/skarm/scout"
+	"github.com/skarm/scout/internal/analysis/analysisbudget"
+	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/sql"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/report"
 )
+
+func TestOperationQuotaIsIndependentOfMatchRetention(t *testing.T) {
+	file := document.Prepare(t.Context(), artifact.NewFile("query.sql", []byte("SELECT 1;"), false))
+	for _, rule := range sql.Rules() {
+		got, err := rule.Find(analysisbudget.WithLimit(t.Context(), 1), file, 10)
+		if !errors.Is(err, check.ErrOperationLimit) || got.Truncated || len(got.Matches) != 0 {
+			t.Errorf("%s: got %+v, %v", rule.Rule().ID, got, err)
+		}
+	}
+	changes := document.Prepare(t.Context(), artifact.NewFile("change.sql", []byte("DROP TABLE a; DROP TABLE b;"), false))
+	got, err := sql.Rules()[0].Find(t.Context(), changes, 1)
+	if err != nil || !got.Truncated || len(got.Matches) != 1 {
+		t.Fatalf("expected a retained prefix at the finding limit, got %+v, %v", got, err)
+	}
+}
 
 func TestExecutionLimitUsesAssignedValue(t *testing.T) {
 	for _, tc := range []struct {

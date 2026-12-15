@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/skarm/scout/internal/analysis/analysisbudget"
+	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/javascript"
 	"github.com/skarm/scout/internal/capture/artifact"
@@ -41,7 +42,7 @@ func TestScopeCopiesSpendTheOperationQuota(t *testing.T) {
 				limit := analysisbudget.Used(sufficient)
 				bounded := analysisbudget.WithLimit(t.Context(), limit)
 				result, err := rule.Find(bounded, doc, 10)
-				if err == nil || !analysisbudget.Exhausted(bounded) || analysisbudget.Used(bounded) > limit || len(result.Matches) != 1 || result.Matches[0].Start != setup.Len() {
+				if err != check.ErrOperationLimit || result.Truncated || !analysisbudget.Exhausted(bounded) || analysisbudget.Used(bounded) > limit || len(result.Matches) != 1 || result.Matches[0].Start != setup.Len() { //nolint:errorlint // Only the standalone sentinel identifies a quota stop.
 					t.Fatalf("scope work bypassed quota or lost prior evidence: used=%d result=%+v err=%v", analysisbudget.Used(bounded), result, err)
 				}
 				cancelled, cancel := context.WithCancel(t.Context())

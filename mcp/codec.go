@@ -223,6 +223,13 @@ func strictParams(raw []byte, v any, names ...string) error {
 		if !slices.Contains(names, field.Key) {
 			return errInvalidParams
 		}
+
+		// Optional does not mean nullable. RawMessage accepts any JSON value
+		// and decoding null into a string silently leaves its zero value.
+		if field.Key == fieldCursor && field.Value.Kind != jsonconfig.KindString ||
+			field.Key == fieldArguments && field.Value.Kind != jsonconfig.KindObject {
+			return errInvalidParams
+		}
 	}
 
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -268,42 +275,69 @@ func marshalResponse(r *response) ([]byte, error) {
 		return nil, err
 	}
 
-	result.StructuredContent = json.RawMessage(document)
+	// Encode all variable envelope fields (including the original request ID)
+	// with encoding/json. The report is already compact, escaped JSON. Passing
+	// it back as RawMessage makes the encoder parse the entire tree again.
+	summary := result.Content[0].Text
+	result.Content[0].Text = ""
+	result.StructuredContent = nil
 	wire := *r
-	// Most reports fit in both representations. Avoid encoding and
-	// allocating the structured-only envelope before adding the fallback.
-	if len(document) <= MaxResponseBytes/8 {
-		withFallback, err := marshalResponseWithFallback(wire, result, document)
-		if err == nil && len(withFallback) <= MaxResponseBytes {
-			return withFallback, nil
+	wire.Result = result
+
+	envelope, err := json.Marshal(wire)
+	if err != nil {
+		return nil, err
+	}
+
+	prefix, ok := bytes.CutSuffix(envelope, []byte(`""}]}}`))
+	if !ok {
+		return nil, errInvalidJSON
+	}
+
+	const (
+		middle = `}],"structuredContent":`
+		end    = `}}`
+	)
+
+	base := len(prefix) + len(middle) + len(document) + len(end)
+	if base > MaxResponseBytes {
+		return nil, errInvalidJSON
+	}
+
+	// json.Marshal has already escaped control characters, HTML and line
+	// separators. Only quotes and backslashes need another escape in text.
+	quoted := len(document) + 2 + bytes.Count(document, []byte{'"'}) + bytes.Count(document, []byte{'\\'})
+
+	var data []byte
+	if quoted <= MaxResponseBytes-base {
+		data = make([]byte, 0, base+quoted+1) // leave room for the line delimiter
+		data = append(data, prefix...)
+		data = append(data, '"')
+
+		for _, c := range document {
+			if c == '"' || c == '\\' {
+				data = append(data, '\\')
+			}
+
+			data = append(data, c)
 		}
+
+		data = append(data, '"')
+	} else {
+		text, err := json.Marshal(summary)
+		if err != nil || len(text) > MaxResponseBytes-base {
+			return nil, errInvalidJSON
+		}
+
+		data = make([]byte, 0, base+len(text)+1)
+		data = append(data, prefix...)
+		data = append(data, text...)
 	}
 
-	wire.Result = result
+	data = append(data, middle...)
+	data = append(data, document...)
 
-	base, err := json.Marshal(wire)
-	if err != nil || len(base) > MaxResponseBytes {
-		return base, err
-	}
-
-	summary, err := json.Marshal(result.Content[0].Text)
-	if err != nil || len(document)+2 > MaxResponseBytes-len(base)+len(summary) {
-		return base, err
-	}
-
-	withFallback, err := marshalResponseWithFallback(wire, result, document)
-	if err != nil || len(withFallback) > MaxResponseBytes {
-		return base, err
-	}
-
-	return withFallback, nil
-}
-
-func marshalResponseWithFallback(wire response, result toolResult, document []byte) ([]byte, error) {
-	result.Content[0].Text = string(document)
-	wire.Result = result
-
-	return json.Marshal(wire)
+	return append(data, end...), nil
 }
 
 func validClientInfo(capabilities, info []byte) bool {

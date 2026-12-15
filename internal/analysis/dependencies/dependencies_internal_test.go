@@ -3,6 +3,8 @@ package dependencies
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/skarm/scout/internal/analysis/document"
@@ -12,6 +14,24 @@ import (
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/report"
 )
+
+func TestVendorInventoryExactLimit(t *testing.T) {
+	var text strings.Builder
+	for i := range maxDeclarations {
+		text.WriteString("# example.com/pkg" + strconv.Itoa(i) + " v1.0.0\n")
+	}
+	text.WriteString("## explicit\n# example.com/pkg0 => ./local\n")
+	for _, tc := range []struct{ extra, want string }{
+		{"", report.OutcomeCompleted},
+		{"# example.com/extra v1.0.0\n", report.OutcomePartial},
+	} {
+		file := artifact.NewFile("vendor/modules.txt", []byte(text.String()+tc.extra), false)
+		got := Collect(t.Context(), document.PrepareAll(t.Context(), []artifact.File{file}))
+		if len(got.Declarations) != maxDeclarations || len(got.Manifests) != 1 || got.Manifests[0].Status != tc.want {
+			t.Errorf("want %s at limit, got %d declarations, manifests=%+v", tc.want, len(got.Declarations), got.Manifests)
+		}
+	}
+}
 
 func TestTrustedNPMResolutionGrammar(t *testing.T) {
 	for _, tc := range []struct {

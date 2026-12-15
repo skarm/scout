@@ -8,25 +8,70 @@ import (
 )
 
 func (i inventory) readEvaluationFlags(key commandKey, args []shellWord) {
-	for index := 0; index < len(args); index++ {
-		word := args[index]
+	flags := evaluationFlags(args)
+	shellHooks, _ := strconv.ParseBool(flags["--gate-shell-hooks"].text)
 
-		name, value, inline := strings.Cut(word.text, "=")
-		switch name {
-		case "--min-recall", "--max-fpr", "--max-incomplete":
-		default:
+	for _, name := range []string{"--min-recall", "--max-fpr", "--max-incomplete"} {
+		value := flags[name]
+		if !value.literal {
 			continue
 		}
 
-		if !inline && index+1 < len(args) {
-			index++
-			value = args[index].text
+		number, ok := finiteNumber(value.text)
+		if name == "--max-incomplete" {
+			count, err := strconv.ParseInt(value.text, 0, strconv.IntSize)
+			number, ok = float64(count), err == nil
 		}
 
-		if number, ok := finiteNumber(value); ok {
-			i.addBound(gateKey{key.path, key.scope, name, name == "--min-recall"}, bound{location{key.path, word.line}, number, false})
+		if !ok {
+			continue
 		}
+
+		metric := name
+		if shellHooks {
+			metric = "--gate-shell-hooks " + name
+		}
+
+		i.addBound(gateKey{key.path, key.scope, metric, name == "--min-recall"}, bound{location{key.path, value.line}, number, false})
 	}
+}
+
+// Mirror evaluate's flag.FlagSet for one invocation. Scalar options use their
+// last value. A dynamic override must not leave an earlier literal in force.
+func evaluationFlags(args []shellWord) map[string]shellWord {
+	flags := make(map[string]shellWord)
+
+	for index := 0; index < len(args); index++ {
+		word := args[index]
+		if word.text == "--" || word.text == "-" || !strings.HasPrefix(word.text, "-") {
+			break
+		}
+
+		name, value, inline := strings.Cut(word.text, "=")
+		if !strings.HasPrefix(name, "--") {
+			name = "-" + name
+		}
+
+		if !inline {
+			switch name {
+			case "--gate-shell-hooks", "--shell-hooks", "--allow-source-upload", "--require-independent":
+				value = "true"
+			default:
+				index++
+				if index == len(args) {
+					return flags
+				}
+
+				value = args[index].text
+				word.literal = args[index].literal
+			}
+		}
+
+		word.text = value
+		flags[name] = word
+	}
+
+	return flags
 }
 
 func (i inventory) readJQ(key commandKey, args []shellWord) bool {

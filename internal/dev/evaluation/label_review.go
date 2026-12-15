@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/skarm/scout/internal/textmatch"
+	"github.com/skarm/scout/report"
 )
 
 const (
@@ -209,7 +210,7 @@ func (r CaseLabelReview) validate(now time.Time) error {
 		return errors.New("label review requires a completed label and a bounded rationale")
 	}
 
-	at, err := time.Parse(time.RFC3339, r.ReviewedAt)
+	at, err := report.ParseTimestamp(r.ReviewedAt)
 	if err != nil || at.IsZero() || at.After(now) {
 		return errors.New("label review requires a nonfuture RFC3339 review time")
 	}

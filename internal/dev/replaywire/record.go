@@ -138,11 +138,17 @@ func (r Record) validateOutcome() error {
 	return nil
 }
 
+// Failed identifies current replay rows excluded from observation comparisons.
+// Incomplete analysis without an execution error still provides observations.
+func (r Record) Failed() bool {
+	return r.Error != "" || r.State != report.RunComplete && r.State != report.RunIncomplete
+}
+
 // AddOutcome counts published outcomes. Inputs is tracked separately by the
 // stream, which may accept a batch before an output writer fails.
 func (s *Summary) AddOutcome(r Record) {
 	s.Findings += len(r.Findings)
-	if r.Error != "" {
+	if r.Failed() {
 		s.Failed++
 		if !InputRefusal(r.Error) {
 			s.RuntimeErrors++
@@ -151,13 +157,9 @@ func (s *Summary) AddOutcome(r Record) {
 		return
 	}
 
-	switch r.State {
-	case report.RunComplete:
+	if r.State == report.RunComplete {
 		s.Complete++
-	case report.RunIncomplete:
+	} else {
 		s.Incomplete++
-	default:
-		s.Failed++
-		s.RuntimeErrors++
 	}
 }

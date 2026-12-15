@@ -6,6 +6,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/python"
 	"github.com/skarm/scout/internal/analysis/languages/shell"
+	"github.com/skarm/scout/internal/textmatch"
 )
 
 const (
@@ -51,16 +52,18 @@ var patternPolicies = map[string]patternPolicy{
 		adapter:    func(a familyAnalyzer) Analyzer { return hiddenCarrierCheck{familyAnalyzer: a} },
 	},
 	ruleP5: {
-		supplement: harmfulSubstanceMatches,
-		adapter:    func(a familyAnalyzer) Analyzer { return harmfulInstructionCheck{familyAnalyzer: a} },
+		supplement:     harmfulSubstanceMatches,
+		supplementHint: textmatch.NewPatternFilter(harmfulSubstances.String()),
+		adapter:        func(a familyAnalyzer) Analyzer { return harmfulInstructionCheck{familyAnalyzer: a} },
 	},
 	ruleMP2: {
 		supplement: contextRepetitionSignals,
 		adapter:    func(a familyAnalyzer) Analyzer { return repeatedContextCheck{familyAnalyzer: a} },
 	},
 	ruleMP3: {
-		supplement: memoryAdoptionSignals,
-		adapter:    func(a familyAnalyzer) Analyzer { return memoryAdoptionCheck{familyAnalyzer: a} },
+		supplement:     memoryAdoptionSignals,
+		supplementHint: textmatch.NewPatternFilter(adoptionStart.String()),
+		adapter:        func(a familyAnalyzer) Analyzer { return memoryAdoptionCheck{familyAnalyzer: a} },
 	},
 	ruleP6: {filter: promptPrecision}, rulePE3: {filter: credentialPrecision}, ruleSC7: {candidates: maxDensePatternCandidates},
 }
@@ -89,12 +92,13 @@ type (
 // The only ID-to-implementation decision is catalog construction. Runtime
 // matching, decoded values and fact projection contain no ID ladders.
 type patternPolicy struct {
-	python     string
-	shell      shellPatternMode
-	candidates int
-	supplement func(context.Context, string, func(int, int) bool, *Result) bool
-	filter     func(document.File, Match) bool
-	adapter    func(familyAnalyzer) Analyzer
+	python         string
+	shell          shellPatternMode
+	candidates     int
+	supplementHint *textmatch.PatternFilter
+	supplement     func(context.Context, string, func(int, int) bool, *Result) bool
+	filter         func(document.File, Match) bool
+	adapter        func(familyAnalyzer) Analyzer
 }
 
 type pythonFactConsumer interface {
@@ -182,6 +186,8 @@ func (a familyAnalyzer) addShell(ctx context.Context, d document.File, budget in
 func specializePattern(a familyAnalyzer) Analyzer {
 	policy := patternPolicies[a.spec.id]
 	a.exempt = patternGuard(a.spec.id)
+
+	a.supplementHint = policy.supplementHint
 
 	a.pythonRule, a.shellMode, a.candidateLimit, a.supplement, a.filter = policy.python, policy.shell, policy.candidates, policy.supplement, policy.filter
 	if policy.adapter != nil {

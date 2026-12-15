@@ -7,6 +7,7 @@ import (
 
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/literals"
+	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/report"
 )
 
@@ -16,7 +17,7 @@ import (
 type providerTokenCheck struct {
 	rule       report.Rule
 	expression *regexp.Regexp
-	hint       *patternLiteralFilter
+	hint       *textmatch.PatternFilter
 }
 
 //nolint:gochecknoglobals // Immutable compiled checks are shared across scans.
@@ -46,7 +47,7 @@ func newProviderToken(id string, provider literals.TokenProvider) providerTokenC
 			Limitation: definition.Limitation + " Token boundaries, whole-secret-payload placeholders and a minimum secret-payload Shannon entropy of 3 bits/byte are checked; Slack numeric segments are excluded. Low-entropy credentials can be missed. No liveness, ownership or authorization is established. Raw bytes, supported security views and decoded structured scalars are inspected; other encodings and constructed tokens remain outside scope. Values and source excerpts are never included in findings.",
 		},
 		expression: definition.Pattern,
-		hint:       literalFilter(definition.Pattern.String()),
+		hint:       textmatch.NewPatternFilter(definition.Pattern.String()),
 	}
 }
 
@@ -60,7 +61,7 @@ func (a providerTokenCheck) Find(ctx context.Context, d document.File, budget in
 		exempt:   literals.ProviderTokenExempt, candidateLimit: maxDensePatternCandidates,
 	}
 	if a.hint != nil {
-		matcher.patternHints = []patternLiteralFilter{*a.hint}
+		matcher.patternHints = []*textmatch.PatternFilter{a.hint}
 	}
 
 	return matcher.findDocument(ctx, d, budget, patternStages{})

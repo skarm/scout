@@ -96,9 +96,9 @@ type WorkflowFence struct {
 
 type File struct {
 	workflow             *workflowAnnotations
-	foldedASCII          string
+	foldedPattern        string
 	isASCII              bool
-	securityViews        []source.View
+	securityViews        []SecurityView
 	configScopes         []ConfigScope
 	file                 artifact.File
 	index                source.Index
@@ -211,16 +211,24 @@ func (f File) ConfigScopes() []ConfigScope { return append([]ConfigScope(nil), f
 
 func (f File) Artifact() artifact.File { return f.file }
 
-// FoldedASCII is prepared once and shared by concurrent read-only checks.
-func (f File) FoldedASCII() (string, bool) { return f.foldedASCII, f.isASCII }
+// FoldedPattern is prepared once and shared by concurrent read-only checks.
+func (f File) FoldedPattern() (string, bool) { return f.foldedPattern, f.isASCII }
 
 // HasAdditionalViews reports whether checks have prepared units or reconstructed
 // security text to inspect beyond the original bytes.
 func (f File) HasAdditionalViews() bool { return len(f.units) > 0 || len(f.securityViews) > 0 }
 
-func (f File) SecurityViews() []source.View { return append([]source.View(nil), f.securityViews...) }
-func (f File) Index() source.Index          { return f.index }
-func (f File) Regions() []region            { return append([]region(nil), f.regions...) }
+// SecurityView shares the search text across checks, preserving original
+// coordinates in View. Only View may be used for evidence.
+type SecurityView struct {
+	source.View
+	Folded string
+	ASCII  bool
+}
+
+func (f File) SecurityViews() []SecurityView { return slices.Clone(f.securityViews) }
+func (f File) Index() source.Index           { return f.index }
+func (f File) Regions() []region             { return append([]region(nil), f.regions...) }
 
 // Workflows yields physical shell fences found during document preparation.
 func (f File) Workflows() []WorkflowFence {
@@ -684,7 +692,11 @@ func prepare(ctx context.Context, file artifact.File, budget *parseBudget, regis
 		return out
 	}
 
-	out.foldedASCII, out.isASCII = textmatch.FoldASCII(file.Content())
+	if file.Metadata().Kind == report.FileKindText {
+		out.foldedPattern, out.isASCII = textmatch.FoldPattern(file.Content())
+	} else {
+		out.foldedPattern, out.isASCII = textmatch.FoldASCII(file.Content())
+	}
 
 	if file.Metadata().Kind != report.FileKindText {
 		return out
@@ -735,9 +747,12 @@ func (f *filePreparation) prepareSecurityViews(ctx context.Context) {
 	} else {
 		f.budget.securityBytes += len(f.file.Content())
 
-		var limited bool
+		views, limited := securitytext.Views(ctx, f.file.Content())
+		for _, v := range views {
+			folded, ascii := textmatch.FoldPattern(v.Text())
+			f.securityViews = append(f.securityViews, SecurityView{View: v, Folded: folded, ASCII: ascii})
+		}
 
-		f.securityViews, limited = securitytext.Views(ctx, f.file.Content())
 		if limited {
 			f.issue("security_reconstruction_limit", "Security-text reconstruction exceeded its source, mapping or runtime budget; raw checks remain available.")
 		}

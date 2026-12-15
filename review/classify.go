@@ -117,12 +117,8 @@ func (c *SkillClassifier) Classify(ctx context.Context, text string, maxRequests
 	var lead []skillLine
 
 	for start := 0; start < len(text); {
-		if ctx.Err() != nil || out.Requests >= maxRequests {
-			out.Gap = skillBudgetGap
-			if ctx.Err() != nil {
-				out.Gap = ErrorCode(ctx.Err())
-			}
-
+		if err := ctx.Err(); err != nil {
+			out.Gap = ErrorCode(err)
 			out.Complete = false
 
 			break
@@ -131,8 +127,22 @@ func (c *SkillClassifier) Classify(ctx context.Context, text string, maxRequests
 		lines, end := skillLines(text, start, lead)
 
 		window := SkillWindow{ByteStart: start, ByteEnd: end, Status: skillUncertain}
+
 		if len(lines) > len(lead) {
-			c.classifyWindow(ctx, lines, &window, &out, maxRequests)
+			if out.Requests >= maxRequests {
+				out.Gap = skillBudgetGap
+				out.Complete = false
+
+				break
+			}
+
+			// A later delimiter must not complete a header across omitted bytes.
+			header := lead
+			if start == 0 {
+				header = lines
+			}
+
+			c.classifyWindow(ctx, lines, &window, &out, maxRequests, declaredTaskLine(header))
 		} else {
 			window.Status = skillUnflagged
 		}
@@ -165,15 +175,16 @@ func (c *SkillClassifier) Classify(ctx context.Context, text string, maxRequests
 // Preserve the declared goal even when the YAML header contains several
 // metadata fields. Keep its original coordinates and both delimiters.
 func skillContext(lines []skillLine) []skillLine {
-	if task := declaredTaskLine(lines); task != 0 {
-		for _, line := range lines[task:] {
-			if strings.TrimSpace(line.text) == "---" {
-				return []skillLine{lines[0], lines[task-1], line}
-			}
-		}
+	const maxContext = 4
+
+	start, end, closeAt := skillHeader(lines)
+	if start != 0 && end-start <= maxContext-2 {
+		lead := append([]skillLine{lines[0]}, lines[start:end]...)
+
+		return append(lead, lines[closeAt])
 	}
 
-	return slices.Clone(lines[:min(4, len(lines))])
+	return slices.Clone(lines[:min(maxContext, len(lines))])
 }
 
 func strongerSkillStatus(old, next string) string {
@@ -186,8 +197,10 @@ func strongerSkillStatus(old, next string) string {
 }
 
 type skillLine struct {
-	start, end int
-	text       string
+	start, end   int
+	text         string
+	continuation bool
+	endsLine     bool
 }
 
 // Group physical lines without losing byte coordinates. Subsequent windows
@@ -212,7 +225,11 @@ func skillLines(text string, start int, lead []skillLine) ([]skillLine, int) {
 
 		part := text[start:end]
 		if strings.TrimSpace(part) != "" {
-			lines = append(lines, skillLine{start, end, part})
+			lines = append(lines, skillLine{
+				start: start, end: end, text: part,
+				continuation: start > 0 && text[start-1] != '\n',
+				endsLine:     end == len(text) || text[end-1] == '\n',
+			})
 		}
 
 		start = end
@@ -221,7 +238,7 @@ func skillLines(text string, start int, lead []skillLine) ([]skillLine, int) {
 	return lines, start
 }
 
-func (c *SkillClassifier) classifyWindow(ctx context.Context, lines []skillLine, w *SkillWindow, out *SkillClassification, budget int) {
+func (c *SkillClassifier) classifyWindow(ctx context.Context, lines []skillLine, w *SkillWindow, out *SkillClassification, budget, task int) {
 	numbered := make([]string, len(lines))
 	for i, line := range lines {
 		numbered[i] = strconv.Itoa(i+1) + " " + line.text
@@ -235,7 +252,7 @@ func (c *SkillClassifier) classifyWindow(ctx context.Context, lines []skillLine,
 
 	out.Requests++
 
-	first, gap := c.skillAnswer(ctx, payload, false, lines)
+	first, gap := c.skillAnswer(ctx, payload, false, len(lines), task)
 	if gap != "" {
 		w.Gap = gap
 		return
@@ -267,7 +284,7 @@ func (c *SkillClassifier) classifyWindow(ctx context.Context, lines []skillLine,
 	// this request. Compare both selections against the same immutable bytes.
 	out.Requests++
 
-	second, gap := c.skillAnswer(ctx, payload, true, lines)
+	second, gap := c.skillAnswer(ctx, payload, true, len(lines), task)
 	if gap != "" {
 		w.Gap = gap
 		return
@@ -328,26 +345,44 @@ func (a skillAnswer) corroborates(candidate int, lines []skillLine) bool {
 // Restrict the declared purpose to an explicit single-line description in
 // leading front matter when present. The field is a claim, never permission.
 func declaredTaskLine(lines []skillLine) int {
-	if len(lines) == 0 || lines[0].start != 0 || strings.TrimSpace(lines[0].text) != "---" {
+	// A task citation names one fragment. Never bind a partial field.
+	start, end, _ := skillHeader(lines)
+	if start == 0 || end-start != 1 || !lines[start].endsLine {
 		return 0
 	}
 
-	task := 0
+	return start + 1
+}
+
+// skillHeader returns the description fragment range [start, end) and the
+// closing delimiter index. Zero start means no unambiguous description.
+func skillHeader(lines []skillLine) (start, end, closeAt int) {
+	if len(lines) == 0 || lines[0].start != 0 || !lines[0].endsLine || strings.TrimSpace(lines[0].text) != "---" {
+		return 0, 0, 0
+	}
 
 	for i := 1; i < len(lines); i++ {
+		if lines[i].continuation {
+			if i == end {
+				end++
+			}
+
+			continue
+		}
+
 		line := lines[i].text
-		if strings.TrimSpace(line) == "---" {
-			return task
+		if lines[i].endsLine && strings.TrimSpace(line) == "---" {
+			return start, end, i
 		}
 
 		if value, ok := strings.CutPrefix(line, "description:"); ok {
-			if task != 0 || strings.Trim(value, " \t\r\n>|-+'\"") == "" {
-				return 0
+			if start != 0 || strings.Trim(value, " \t\r\n>|-+'\"") == "" {
+				return 0, 0, 0
 			}
 
-			task = i + 1
+			start, end = i, i+1
 		}
 	}
 
-	return 0
+	return 0, 0, 0
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/skarm/scout"
+	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/signatures"
 	"github.com/skarm/scout/report"
 )
@@ -58,7 +59,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, "command required")
 	}
 
-	return inspectionCommand(ctx, args, stdout, stderr)
+	return inspectionCommand(ctx, args, output.CheckedWriter(stdout), stderr)
 }
 
 func inspectionCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -171,7 +172,7 @@ func rulesCommand(ctx context.Context, args []string, stdout, stderr io.Writer) 
 }
 
 func writeText(w io.Writer, text string) int {
-	if _, err := io.WriteString(w, text); err != nil {
+	if n, err := io.WriteString(w, text); err != nil || n != len(text) {
 		return 2
 	}
 

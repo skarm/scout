@@ -116,3 +116,24 @@ func resolveDestination(destination string) (string, error) {
 
 	return name, nil
 }
+
+// CheckedWriter turns a short write without an error into a publication failure.
+// Keep files intact for terminal detection. os.File already checks short writes.
+func CheckedWriter(w io.Writer) io.Writer {
+	if _, ok := w.(*os.File); ok {
+		return w
+	}
+
+	return checkedWriter{w}
+}
+
+type checkedWriter struct{ io.Writer }
+
+func (w checkedWriter) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+
+	return n, err
+}

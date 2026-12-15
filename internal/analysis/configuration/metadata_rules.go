@@ -8,7 +8,6 @@ package configuration
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -96,12 +95,9 @@ func (a pluginCheck) Find(ctx context.Context, f document.File, budget int) (che
 		}
 
 		emit := pluginEmitter(u, &out, seen, budget)
-		check := a.pluginTextCheck(emit)
-		a.walkMetadata(ctx, t.Root, 0, &ops, &out, check, emit)
-	}
-
-	if ops >= maxMetadataOperations {
-		return out, errors.New("metadata operation limit")
+		if err := a.walkMetadata(ctx, t.Root, &ops, &out, a.pluginTextCheck(emit), emit); err != nil {
+			return out, err
+		}
 	}
 
 	return out, ctx.Err()
@@ -143,34 +139,40 @@ func (a pluginCheck) pluginTextCheck(emit func(*jsonconfig.Node)) func(*jsonconf
 	}
 }
 
-func (a pluginCheck) walkMetadata(ctx context.Context, n *jsonconfig.Node, depth int, ops *int, out *check.Result, check func(*jsonconfig.Node, bool, bool), emit func(*jsonconfig.Node)) {
-	for entry := range jsonconfig.Walk(ctx, n, maxMetadataDepth-depth, jsonconfig.SourceOrder) {
-		if out.Truncated || *ops >= maxMetadataOperations {
-			return
+func (a pluginCheck) walkMetadata(ctx context.Context, n *jsonconfig.Node, ops *int, out *check.Result, inspect func(*jsonconfig.Node, bool, bool), emit func(*jsonconfig.Node)) error {
+	for entry := range jsonconfig.Walk(ctx, n, maxMetadataDepth, jsonconfig.SourceOrder) {
+		if out.Truncated {
+			break
+		}
+
+		if *ops >= maxMetadataOperations {
+			return check.ErrOperationLimit
 		}
 
 		*ops++
 
-		if entry.Depth+depth > maxMetadataDepth || entry.Node.Kind != jsonconfig.KindObject {
+		if entry.Depth > maxMetadataDepth || entry.Node.Kind != jsonconfig.KindObject {
 			continue
 		}
 
 		node := entry.Node
-		check(node.Get("name"), true, false)
-		check(node.Get("description"), false, false)
+		inspect(node.Get("name"), true, false)
+		inspect(node.Get("description"), false, false)
 
 		for _, trigger := range node.GetOrEmpty("triggers").Elements {
-			check(trigger, true, false)
+			inspect(trigger, true, false)
 		}
 
 		for _, parameter := range node.GetOrEmpty("parameters").Elements {
-			check(parameter.Get("name"), true, true)
-			check(parameter.Get("description"), false, true)
-			check(parameter.Get("default"), false, true)
+			inspect(parameter.Get("name"), true, true)
+			inspect(parameter.Get("description"), false, true)
+			inspect(parameter.Get("default"), false, true)
 		}
 
-		a.checkToolProperties(node, check, emit)
+		a.checkToolProperties(node, inspect, emit)
 	}
+
+	return ctx.Err()
 }
 
 func (a pluginCheck) checkToolProperties(n *jsonconfig.Node, check func(*jsonconfig.Node, bool, bool), emit func(*jsonconfig.Node)) {

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"strings"
-	"time"
 
 	"github.com/skarm/scout/report"
 )
@@ -141,7 +140,7 @@ func loadEcosystem(ctx context.Context, ecosystem string, archive SnapshotArchiv
 
 		seen[record.ID] = struct{}{}
 		if record.Withdrawn != "" {
-			if _, err := time.Parse(time.RFC3339, record.Withdrawn); err != nil {
+			if _, err := report.ParseTimestamp(record.Withdrawn); err != nil {
 				out.complete = false
 			}
 

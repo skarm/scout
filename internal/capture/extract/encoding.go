@@ -335,7 +335,15 @@ func decodeBase64(o *operation, name, data string, span *report.ByteRange) error
 		return errFormat
 	}
 
-	encoding := base64Encoding(strings.ContainsAny(compact, "-_"), strings.Contains(compact, "="))
+	// The streaming decoder can accept another block after a padded block.
+	// Padding must terminate the entire payload, regardless of read size.
+	_, tail, padded := strings.Cut(compact, "=")
+	if padded && tail != "" && tail != "=" {
+		o.skipMember(name, extractionFailureReason(errFormat), -1)
+		return errFormat
+	}
+
+	encoding := base64Encoding(strings.ContainsAny(compact, "-_"), padded)
 
 	return o.emit(name, base64.NewDecoder(encoding, strings.NewReader(compact)), -1, false, span)
 }

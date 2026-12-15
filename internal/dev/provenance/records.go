@@ -157,7 +157,7 @@ func readReplay(ctx context.Context, root string, replay artifact, version strin
 		}
 
 		sortObservations(observations)
-		evidence.rows[row.ID] = observedRow{error: row.Error != "", observations: observations}
+		evidence.rows[row.ID] = observedRow{error: row.Failed(), observations: observations}
 		evidence.summary.Inputs++
 		evidence.summary.AddOutcome(row)
 

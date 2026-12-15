@@ -102,6 +102,32 @@ func TestJSONLVerificationHashesTheBytesItParses(t *testing.T) {
 	}
 }
 
+func TestComparisonExcludesFailedAndCancelledReplayRowsWithoutErrorCode(t *testing.T) {
+	f := verificationArtifacts{root: t.TempDir()}
+	row := replayRow{
+		ID: strings.Repeat("a", 64), Version: "fixture", BudgetSeconds: 5,
+		State: report.RunComplete, Coverage: report.Complete, Decision: report.Review,
+		RunDigest: "sha256:" + strings.Repeat("b", 64),
+	}
+	f.write(t, "before.jsonl", row)
+	row.Coverage = report.Partial
+	row.Findings = []report.Finding{{RuleID: "R", Location: report.Location{Path: "x", ByteEnd: 1}}}
+	for _, state := range []report.State{report.RunFailed, report.RunCancelled, report.RunIncomplete} {
+		row.State = state
+		f.write(t, "after.jsonl", row)
+		wantExcluded, wantChanged := 1, 0
+		if state == report.RunIncomplete {
+			wantExcluded, wantChanged = 0, 1
+		}
+		for _, paths := range [][2]string{{"before.jsonl", "after.jsonl"}, {"after.jsonl", "before.jsonl"}} {
+			got, err := Compare(t.Context(), f.root, paths[0], paths[1])
+			if err != nil || got.ExcludedExecutionErrorRows != wantExcluded || got.ChangedRows != wantChanged {
+				t.Fatalf("%s, %v: excluded=%d changed=%d err=%v", state, paths, got.ExcludedExecutionErrorRows, got.ChangedRows, err)
+			}
+		}
+	}
+}
+
 func TestComparisonCannotHideChangedObservations(t *testing.T) {
 	id := "input"
 	before := replayEvidence{

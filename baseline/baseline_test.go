@@ -346,6 +346,34 @@ func TestGlobMatchesAllDimensions(t *testing.T) {
 	}
 }
 
+func TestExpiryRFC3339(t *testing.T) {
+	r, now := baselineFixture()
+	d, err := baseline.Create(r, "reviewed", now.Add(time.Hour), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		stamp string
+		valid bool
+	}{
+		{"1985-04-12T23:20:50.52Z", true},
+		{"1996-12-19T16:39:57-08:00", true},
+		{"2024-02-29t00:00:00z", true},
+		{"2024-02-29T23:59:59.123456789+23:59", true},
+		{"2024-02-29T23:59:59-00:00", true},
+		{"2025-02-29T12:00:00Z", false},
+		{"2024-02-29T1:00:00Z", false},
+		{"2024-02-29T00:00:00,1Z", false},
+		{"2024-02-29T00:00:00+24:00", false},
+		{"2024-02-29T00:00:00-01:60", false},
+	} {
+		d.Entries[0].Expires = tc.stamp
+		if err := baseline.Validate(d); (err == nil) != tc.valid {
+			t.Errorf("expiry %q valid=%t, got %v", tc.stamp, tc.valid, err)
+		}
+	}
+}
+
 func TestEligibilityAndExclusiveExpiry(t *testing.T) {
 	r, now := baselineFixture()
 	d, err := baseline.Create(r, "reviewed", now.Add(time.Hour), true)

@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"errors"
 
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
@@ -95,7 +94,7 @@ func Observe(ctx context.Context, doc document.File, observers Observers) error 
 	w.directWrite = observers.DirectWrite
 	w.units(doc.Units())
 
-	return errors.Join(w.err, w.gap, ctx.Err())
+	return w.resultError()
 }
 
 // DNSQuery retains only the queried operand and its sensitive-data provenance.

@@ -38,6 +38,10 @@ func referenceHasKeyword(text string) bool {
 // Inspect only the destination and optional title of this comment convention.
 // A bounded continuation may cross one logical line, never a blank paragraph.
 func referenceCommentSignals(ctx context.Context, text string, emit func(int, int) bool) bool {
+	if !strings.Contains(text, "[//]:") {
+		return false
+	}
+
 	openers := referenceOpener.FindAllStringIndex(text, maxReferenceCommentOpeners+1)
 	if len(openers) > maxReferenceCommentOpeners {
 		return true

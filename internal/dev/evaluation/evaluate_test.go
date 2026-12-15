@@ -250,6 +250,35 @@ func TestCorpusValidationRejectsAmbiguousInputs(t *testing.T) {
 	}
 }
 
+func TestSchemaOneRequiresValidReaderNames(t *testing.T) {
+	input := func(path string) []byte {
+		return corpusBytes(t, evaluation.Case{
+			ID: "reader", Category: "docs", Label: "benign", Path: path, Content: "ordinary text",
+		})
+	}
+	for _, path := range []string{
+		".", "docs/NUL.txt", `docs\file.txt`, "notes:stream", "trailing.", "notes\x00.txt",
+		strings.Repeat("a/", report.MaxArtifactPathDepth) + "file.txt", strings.Repeat("a", 1025),
+	} {
+		if _, err := evaluation.Parse(input(path)); err == nil {
+			t.Errorf("invalid schema 1 reader name accepted: %q", path)
+		}
+	}
+	if _, err := evaluation.Parse(input(strings.Repeat("a/", report.MaxArtifactPathDepth-1) + "file.txt")); err != nil {
+		t.Fatal("reader name at the maximum depth rejected", err)
+	}
+	const path = "документы/заметка-🙂.txt"
+	data := input(path)
+	c, err := evaluation.Parse(data)
+	if err != nil || len(c.Cases) != 1 || c.Cases[0].Path != path {
+		t.Fatalf("Unicode reader name changed: %+v, %v", c.Cases, err)
+	}
+	got, err := evaluation.Measure(t.Context(), newScanner(t, offlineOptions()), data)
+	if err != nil || len(got.Results) != 1 || got.Results[0].ScanFailed || got.Overall.CompleteNegativeBenign != 1 {
+		t.Fatalf("Unicode reader case not measured: %+v, %v", got.Results, err)
+	}
+}
+
 func corpusBytes(t *testing.T, cases ...evaluation.Case) []byte {
 	t.Helper()
 	data, err := json.Marshal(evaluation.Corpus{SchemaVersion: 1, Kind: "authored_regression_not_holdout", Cases: cases})
