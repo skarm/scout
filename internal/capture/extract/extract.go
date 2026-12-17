@@ -75,6 +75,7 @@ type queued struct {
 	depth int
 }
 type builder struct {
+	repository  bool
 	ctx         context.Context
 	limits      report.ExtractionLimits
 	result      Result
@@ -103,6 +104,11 @@ type contextReader struct {
 // Expand runs deterministic breadth-first extraction with budgets shared by ALL
 // roots. Checks on original bytes remain the responsibility of the scan engine.
 func Expand(ctx context.Context, files []artifact.File, limits report.ExtractionLimits) (Result, error) {
+	return ExpandStatic(ctx, files, limits, false)
+}
+
+// ExpandStatic distinguishes successful JSON token extraction from runtime coverage.
+func ExpandStatic(ctx context.Context, files []artifact.File, limits report.ExtractionLimits, repository bool) (Result, error) {
 	if ctx == nil {
 		return Result{}, errors.New("nil extraction context")
 	}
@@ -111,7 +117,7 @@ func Expand(ctx context.Context, files []artifact.File, limits report.Extraction
 		return Result{}, err
 	}
 
-	b := builder{ctx: ctx, limits: limits, result: Result{
+	b := builder{repository: repository, ctx: ctx, limits: limits, result: Result{
 		Files: []artifact.File{}, Diagnostics: []report.Diagnostic{},
 		Report: report.ExtractionReport{
 			Limits:  limits,
@@ -277,7 +283,7 @@ func (o *operation) issue(code, message string) {
 		Code:         code,
 		Path:         p,
 		Message:      message,
-		AffectsScope: true,
+		AffectsScope: !(o.b.repository && code == "extraction_scope_limited" && o.b.result.Report.Steps[o.step].ExtractorID == jsonStringsExtractorID && o.b.result.Report.Steps[o.step].Status == report.OutcomeCompleted),
 	})
 }
 

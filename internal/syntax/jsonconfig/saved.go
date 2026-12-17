@@ -14,13 +14,26 @@ import (
 
 const (
 	maxSavedJSONNodes = 4_000_000
-	maxSavedJSONDepth = 64
+	// Full reports include per-file analyzer outcomes, over four million
+	// JSON values for 10,000 small files with the standard profile.
+	maxRepositoryReportNodes = 8_000_000
+	maxSavedJSONDepth        = 64
 )
 
 // ValidateSavedJSON rejects ambiguous object keys and enforces structural
 // limits before decoding saved data with encoding/json's field matching.
 // The caller supplies the byte limit and the destination schema.
 func ValidateSavedJSON(data []byte) error {
+	return validateSavedJSON(data, maxSavedJSONNodes)
+}
+
+// ValidateRepositoryReportJSON checks a byte-bounded repository report before
+// strict schema decoding. State, receipts and other saved data use ValidateSavedJSON.
+func ValidateRepositoryReportJSON(data []byte) error {
+	return validateSavedJSON(data, maxRepositoryReportNodes)
+}
+
+func validateSavedJSON(data []byte, maxNodes int) error {
 	if !json.Valid(data) {
 		// Unmarshal reports the syntax error without copying an otherwise
 		// valid leading value out of a malformed input.
@@ -28,19 +41,19 @@ func ValidateSavedJSON(data []byte) error {
 		return fmt.Errorf("invalid or trailing saved JSON: %w", json.Unmarshal(data, &raw))
 	}
 
-	reader := savedJSON{data: data}
+	reader := savedJSON{data: data, maxNodes: maxNodes}
 
 	return reader.value(0)
 }
 
 type savedJSON struct {
-	data      []byte
-	at, nodes int
+	data                []byte
+	at, nodes, maxNodes int
 }
 
 func (r *savedJSON) value(depth int) error {
 	r.nodes++
-	if r.nodes > maxSavedJSONNodes || depth > maxSavedJSONDepth {
+	if r.nodes > r.maxNodes || depth > maxSavedJSONDepth {
 		return errors.New("saved JSON structural limit")
 	}
 

@@ -23,10 +23,6 @@ const (
 )
 
 func attestationCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "verify" {
-		return usageError(stderr, "attestation verify required")
-	}
-
 	fs := flag.NewFlagSet("attestation verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	key := fs.String(flagPublicKey, "", "explicit trusted PKIX public key PEM outside inspected inputs")
@@ -35,13 +31,13 @@ func attestationCommand(ctx context.Context, args []string, stdout, stderr io.Wr
 
 	subject := fs.String(flagSubject, "", "exact signed subject name")
 
-	format := fs.String(flagFormat, "json", "verification result format: json or yaml")
-	if err := parseFlags(fs, args[1:]); err != nil {
+	format := fs.String(flagFormat, "json", "verification result format")
+	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if fs.NArg() != 0 || *key == "" || *envelope == "" || *artifact == "" || *subject == "" || !structuredFormat(*format) {
-		return usageError(stderr, "attestation verify requires --public-key, --envelope, --artifact and --subject and accepts --format json|yaml")
+	if fs.NArg() != 0 {
+		return usageError(stderr, "unexpected positional argument")
 	}
 
 	trusted, err := readTrusted(*key, []string{*envelope, *artifact}, attestation.MaxTrustedKeyBytes)

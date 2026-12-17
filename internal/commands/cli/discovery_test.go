@@ -33,7 +33,7 @@ func TestDiscoverInventoryAndOrdinaryScan(t *testing.T) {
 
 	out.Reset()
 	diagnostics.Reset()
-	scan := append(append([]string{}, args...), "--scan", "--", "--profile", "custom", "--checks", "none", "--format", "json", "--scope", "selected")
+	scan := append(append([]string{}, args...), "--scan", "--", "--profile", "custom", "--checks", "none", "--format", "json", "--coverage", "selected")
 	code := cli.Run(context.Background(), scan, &out, &diagnostics)
 	var document report.Document
 	if json.Unmarshal(out.Bytes(), &document) != nil || document.Validate() != nil || document.Operation != report.ScanOperation || len(document.Run.Targets) != 1 || code != policy.Code(document) {
@@ -45,7 +45,7 @@ func TestDiscoverInventoryAndOrdinaryScan(t *testing.T) {
 	}
 
 	var direct, directDiagnostics bytes.Buffer
-	directArgs := []string{"scan", "--profile", "custom", "--checks", "none", "--format", "json", "--scope", "selected", snapshot.Targets[0]}
+	directArgs := []string{"scan", "--profile", "custom", "--checks", "none", "--format", "json", "--coverage", "selected", snapshot.Targets[0]}
 	directCode := cli.Run(context.Background(), directArgs, &direct, &directDiagnostics)
 	var ordinary report.Document
 	if json.Unmarshal(direct.Bytes(), &ordinary) != nil || directCode != code || ordinary.Run.Digest != document.Run.Digest {
@@ -148,7 +148,7 @@ func TestDiscoveredScanProtectsConfigurationOutsideScanTargets(t *testing.T) {
 			if flag == "--report" {
 				value = "json=" + config
 			}
-			args := []string{"discover", "--home", home, "--agent", "codex", "--system=false", "--no-project", "--scan", "--", "--profile", "custom", "--checks", "none", "--scope", "selected", "--format", "json", flag, value}
+			args := []string{"discover", "--home", home, "--agent", "codex", "--system=false", "--no-project", "--scan", "--", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json", flag, value}
 			var out, diagnostics bytes.Buffer
 			if code := cli.Run(context.Background(), args, &out, &diagnostics); code != 2 || out.Len() != 0 {
 				t.Fatalf("protected config accepted: code=%d diagnostics=%s", code, &diagnostics)
@@ -190,7 +190,7 @@ func TestDiscoveryFiltersKeepExcludedInputsProtected(t *testing.T) {
 	}
 	args := make([]string, 0, len(base)+12)
 	args = append(args, base...)
-	args = append(args, "--scan", "--", "--profile", "custom", "--checks", "none", "--scope", "selected", "--format", "json", "--output", excluded)
+	args = append(args, "--scan", "--", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json", "--output", excluded)
 	out.Reset()
 	if code := cli.Run(context.Background(), args, &out, &diagnostics); code != 2 || out.Len() != 0 {
 		t.Fatalf("excluded source accepted as output: %d %s", code, &diagnostics)

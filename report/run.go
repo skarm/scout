@@ -327,6 +327,10 @@ func validateRun(run Run) error {
 		return err
 	}
 
+	if err := validateRepository(run); err != nil {
+		return err
+	}
+
 	if err := validateTargets(run.Targets); err != nil {
 		return err
 	}

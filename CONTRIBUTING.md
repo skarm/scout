@@ -21,6 +21,11 @@ make lint
 make test-core test race host-test releasecheck acceptance
 ```
 
+When changing CLI options or compatibility rules, run `make generate-cli`,
+review the diff and run `make check-cli-full` locally. For quick feedback while
+editing, use `make check-cli`. These [CLI checks](docs/development/validation.md#cli)
+are opt-in and run separately from the standard test and release workflows.
+
 Acceptance checks the integrity of recorded measurements independently of the
 current checkout. Editing code or comments does not require refreshing receipts.
 Use [the provenance commands](docs/development/commands.md#source-bound-provenance)

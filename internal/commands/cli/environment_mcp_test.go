@@ -38,7 +38,7 @@ func TestEnvironmentImportedMCPCatalogs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "example.md"), []byte("```json\n{\"mcpServers\":{\"demo\":{\"command\":\"never-run\"}}}\n```\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"scan", "--environment", "--profile", "custom", "--checks", "none", "--scope", "selected", "--format", "json", root}
+	args := []string{"scan", "--environment", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json", root}
 	code, out := runCheckpoint(t, args)
 	var doc report.Document
 	if err := json.Unmarshal(out, &doc); err != nil || doc.Validate() != nil || code != 2 {
@@ -111,7 +111,7 @@ func TestEnvironmentImportedMCPCatalogs(t *testing.T) {
 		t.Fatal("an unusable catalog supplied collision evidence", mixedEvidence)
 	}
 
-	limitedArgs := append(slices.Clone(args[:len(args)-1]), "--max-file-bytes", "1", first)
+	limitedArgs := append(slices.Clone(args[:len(args)-1]), "--max-file-size", "1", first)
 	code, out = runCheckpoint(t, limitedArgs)
 	var skipped report.Document
 	if err := json.Unmarshal(out, &skipped); err != nil || skipped.Validate() != nil || skipped.Run.Environment == nil || code != 2 ||
@@ -127,7 +127,7 @@ func TestEnvironmentComparisonRetainsMCPCollisionWhenCatalogCoverageChanges(t *t
 	first := importEnvironmentCatalog(t, root, "a.mcp-snapshot.json", "alpha")
 	second := importEnvironmentCatalog(t, root, "b.mcp-snapshot.json", "beta")
 	snapshot := filepath.Join(t.TempDir(), "saved.json")
-	roots := []string{"--root", "first=" + first, "--root", "second=" + second, "--scope", "selected"}
+	roots := []string{"--root", "first=" + first, "--root", "second=" + second, "--coverage", "selected"}
 	_, out := runCheckpoint(t, checkpointArgs("create", snapshot, roots...))
 	var saved report.Document
 	if err := json.Unmarshal(out, &saved); err != nil || saved.Validate() != nil || saved.Run.Environment == nil || len(saved.Run.Environment.Observations) != 1 {
@@ -195,7 +195,7 @@ func TestEnvironmentReportsRecognizedMCPCatalogBeyondMetadataLimit(t *testing.T)
 		}
 	}
 	catalog := filepath.Base(importEnvironmentCatalog(t, root, "z-catalog.json", "alpha"))
-	code, out := runCheckpoint(t, []string{"scan", "--environment", "--profile", "custom", "--checks", "none", "--scope", "selected", "--format", "json", root})
+	code, out := runCheckpoint(t, []string{"scan", "--environment", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json", root})
 	var doc report.Document
 	if err := json.Unmarshal(out, &doc); err != nil || doc.Validate() != nil || doc.Run.Environment == nil || code != 2 {
 		t.Fatalf("expected a sealed partial report: %d %v", code, err)

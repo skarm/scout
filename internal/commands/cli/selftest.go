@@ -17,11 +17,11 @@ const (
 )
 
 func selftest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("selftest", flag.ContinueOnError)
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	format := fs.String(flagFormat, "terminal", "text, json or yaml; terminal is an alias for text")
+	format := fs.String(flagFormat, "text", "diagnostic output format")
 
-	timeout := fs.Duration(flagTimeout, defaultSelftestTimeout, "cooperative total selftest deadline, <=2m")
+	timeout := fs.Duration(flagTimeout, defaultSelftestTimeout, "cooperative diagnostic deadline, <=2m")
 	if e := parseFlags(fs, args); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
 			return 0
@@ -50,7 +50,7 @@ func selftest(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 }
 
 func validSelftestRequest(ctx context.Context, fs *flag.FlagSet, format string, timeout time.Duration) bool {
-	return fs.NArg() == 0 && (structuredFormat(format) || format == "terminal" || format == "text") && timeout > 0 && timeout <= maxSelftestTimeout && ctx != nil
+	return fs.NArg() == 0 && (structuredFormat(format) || format == "text") && timeout > 0 && timeout <= maxSelftestTimeout && ctx != nil
 }
 
 func writeSelftest(stdout io.Writer, r nativecheck.Report, format string) error {

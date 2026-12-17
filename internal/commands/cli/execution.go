@@ -13,6 +13,7 @@ import (
 	"github.com/skarm/scout"
 	"github.com/skarm/scout/baseline"
 	"github.com/skarm/scout/fetch"
+	"github.com/skarm/scout/internal/repostate"
 	"github.com/skarm/scout/internal/signatures"
 	"github.com/skarm/scout/policy"
 	"github.com/skarm/scout/report"
@@ -23,10 +24,9 @@ const (
 	maxOfflineCacheFileBytes = 8 << 20
 )
 
-func scanCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	r, err := parseRequest("scan", args, stderr)
-	if err != nil {
-		return requestError(err, stderr)
+func scanCommand(ctx context.Context, r request, stdin io.Reader, stdout, stderr io.Writer) int {
+	if r.showConfig && len(r.targets) == 0 {
+		return displayConfig(ctx, r, stdout, stderr)
 	}
 
 	targets, err := r.scanTargets(stdin)
@@ -37,10 +37,9 @@ func scanCommand(ctx context.Context, args []string, stdin io.Reader, stdout, st
 	return executeRequest(ctx, r, targets, report.ScanOperation, stdout, stderr)
 }
 
-func compareCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	r, err := parseRequest("compare", args, stderr)
-	if err != nil {
-		return requestError(err, stderr)
+func compareCommand(ctx context.Context, r request, stdout, stderr io.Writer) int {
+	if r.showConfig && len(r.targets) == 0 {
+		return displayConfig(ctx, r, stdout, stderr)
 	}
 
 	if err := r.validateComparison(); err != nil {
@@ -60,7 +59,7 @@ func requestError(err error, stderr io.Writer) int {
 
 func (r *request) scanTargets(stdin io.Reader) ([]scout.Target, error) {
 	if len(r.skillExcludes) != 0 {
-		if len(r.targets) != 1 || r.stdinName != "" || r.environment || r.followExternal || fetch.IsRemote(r.targets[0]) {
+		if len(r.targets) != 1 || fetch.IsRemote(r.targets[0]) {
 			return nil, errors.New("--exclude requires one local skill directory without stdin, environment or external traversal")
 		}
 
@@ -73,10 +72,6 @@ func (r *request) scanTargets(stdin io.Reader) ([]scout.Target, error) {
 	}
 
 	if r.stdinName != "" {
-		if r.environment {
-			return nil, errors.New("environment analysis requires local paths")
-		}
-
 		if len(r.targets) != 0 {
 			return nil, errors.New("--stdin requires a single named input without positional targets")
 		}
@@ -175,10 +170,6 @@ func loadOperatorBaseline(path string, inputs []string) (*baseline.Document, err
 
 func (r *request) loadTrustedServices(inputs []string) error {
 	if r.settings.RulepackPath != "" {
-		if r.settings.ExtraRulesPath != "" {
-			return errors.New("rulepack and yara-rules are mutually exclusive")
-		}
-
 		data, err := readTrusted(r.settings.RulepackPath, inputs, rulepack.MaxBytes)
 		if err != nil {
 			return errors.New("cannot read rulepack artifact")
@@ -218,7 +209,14 @@ func (r *request) publishRun(ctx context.Context, outputs []destination, operati
 		return 2
 	}
 
-	d := report.NewDocument(run, gate.Evaluate(run, time.Now().UTC()))
+	d, recordErr := r.evaluateRecord(ctx, run, gate)
+	if recordErr != nil {
+		if d.Run.Digest == "" {
+			return usageError(stderr, recordErr.Error())
+		}
+
+		_, _ = fmt.Fprintln(stderr, recordErr)
+	}
 
 	prepared, err := report.Prepare(d)
 	if err != nil {
@@ -230,9 +228,25 @@ func (r *request) publishRun(ctx context.Context, outputs []destination, operati
 	publish, cancel := context.WithTimeout(context.WithoutCancel(ctx), reportPublicationTimeout)
 	defer cancel()
 
+	if r.repo.approve {
+		if err = r.approveRecord(ctx, repostate.Candidate(d), stdout); err != nil {
+			return usageError(stderr, err.Error())
+		}
+
+		return 0
+	}
+
 	if err = r.publish(publish, outputs, prepared, stdout); err != nil {
 		_, _ = fmt.Fprintln(stderr, "report publication failed:", err)
 		return 2
+	}
+
+	if recordErr != nil {
+		return 2
+	}
+
+	if err = r.saveRecords(publish, d); err != nil {
+		return usageError(stderr, err.Error())
 	}
 
 	return policy.PreparedCode(prepared)
@@ -281,9 +295,19 @@ func (r *request) validateComparison() error {
 }
 
 func executeRequest(ctx context.Context, r request, targets []scout.Target, operation report.Operation, stdout, stderr io.Writer) int {
+	if r.showConfig {
+		return displayConfig(ctx, r, stdout, stderr)
+	}
+
 	outputs, err := r.outputs(true)
 	if err != nil {
 		return usageError(stderr, err.Error())
+	}
+
+	if r.repo.scope != "" {
+		if err = r.prepareRecord(outputs); err != nil {
+			return usageError(stderr, err.Error())
+		}
 	}
 
 	if err = r.loadTrusted(ctx); err != nil {

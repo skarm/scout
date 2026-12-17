@@ -1,15 +1,7 @@
 {
-  "schema": "scout.config/v1",
-  "profile": "review",
-  "concurrency": {
-    "targets": 1,
-    "workers": 4
-  },
-  "timeout": "5m",
   "policy": {
-    "fail_at": "high",
-    "scope": "conservative",
-    "review_below_threshold": false
+    "review_below_threshold": false,
+    "fail_on": "high"
   },
   "review": {
     "provider": "chat-completions",
@@ -22,5 +14,14 @@
     "max_output_tokens": 2048,
     "max_response_bytes": 65536,
     "timeout": "30s"
+  },
+  "scan": {
+    "profile": "review",
+    "coverage": "conservative"
+  },
+  "execution": {
+    "workers": 4,
+    "target_workers": 1,
+    "timeout": "5m"
   }
 }

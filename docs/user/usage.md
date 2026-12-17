@@ -6,6 +6,8 @@ Scan a local skill, save the report and apply reviewed exceptions. For options a
 
 See [JSON handoff checks](skill-workflows.md) for automatic checks of shell examples in a skill.
 
+Use `scout scan -R ./project` to [check a worktree](repository.md) or `scout scan -RA ./project` for activation entries and their local dependencies. See [options, sizes and history](../reference/cli.md#unified).
+
 ## First scan
 
 Use `scout` from `PATH`, or replace it with the path to your binary. The examples
@@ -35,7 +37,7 @@ ordinary paths. Keep it before a path from a variable or one beginning with `-`:
 scout scan --format json -- "$target"
 ```
 
-`scan` accepts up to 32 targets; `batch` is an alias. `--target-workers` controls
+`scan` accepts up to 32 targets. `--target-workers` controls
 target concurrency, `--workers` analyzer concurrency, and `--timeout` the entire operation.
 
 ## Configuration
@@ -176,9 +178,9 @@ The cache allows 256 KiB, 4,096 coordinates and 4,096 advisories per coordinate.
 Use a trusted local `scout.rulepack/v1` artifact to add YARA source. The artifact records its ID, version, ABI and source digest. Keep it outside the inspected roots.
 
 ```sh
-scout rules pack create --id team/agent --version 1.2.3 \
+scout pack create --id team/agent --version 1.2.3 \
   --yara /ci/agent.yar --output /ci/agent-1.2.3.rulepack.json
-scout rules pack inspect --sha256 "$trusted_sha256" /ci/agent-1.2.3.rulepack.json
+scout pack inspect --type rules --sha256 "$trusted_sha256" /ci/agent-1.2.3.rulepack.json
 scout scan --rulepack /ci/agent-1.2.3.rulepack.json \
   --rulepack-sha256 "$trusted_sha256" --format json ./my-plugin
 ```

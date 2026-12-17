@@ -66,6 +66,10 @@ func (s *Scanner) executeWithin(ctx context.Context, targets []Target, operation
 		}
 	}
 
+	if err := s.validateRepositoryTargets(targets, operation, joint); err != nil {
+		return report.Run{}, err
+	}
+
 	if err := s.admit(); err != nil {
 		return report.Run{}, err
 	}
@@ -165,6 +169,7 @@ func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operatio
 		Targets:   make([]report.TargetResult, len(targets)),
 		Problems:  []report.Problem{},
 	}
+	run.Plan.Repository = targets[0].repositoryPlan()
 	outcomes := make([]targetOutcome, len(targets))
 	slots := make(chan struct{}, s.options.Concurrency.Workers)
 
@@ -252,7 +257,18 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 		return result, targetOutcome{err: ErrIncomplete}
 	}
 
-	snapshot, source, captureErr := capture(ctx, target, options.Options)
+	var (
+		snapshot   artifact.Snapshot
+		source     *fetch.Provenance
+		captureErr error
+		repo       *engine.RepositoryPreparation
+	)
+	if target.repository != nil {
+		repo = s.engine.PrepareRepository(ctx, target.repository.Scope)
+		snapshot, captureErr = ingest.ReadRepository(ctx, target.name, options.captureLimits(), repo.Report, repo.Select)
+	} else {
+		snapshot, source, captureErr = capture(ctx, target, options.Options)
+	}
 
 	var closure *report.ExternalClosure
 
@@ -269,6 +285,7 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 
 	engineOptions := s.engineOptions(options, slots)
 	engineOptions.Environment = surface
+	engineOptions.Repository = repo
 	collectWorkflows := target.kind != remoteTarget && closure == nil && ctx.Value(withoutSkillWorkflowsKey{}) == nil
 	analysis, workflows, runErr := s.engine.RunWithWorkflows(ctx, snapshot, engineOptions, collectWorkflows)
 
@@ -278,6 +295,12 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 	}
 
 	s.describeAnalysis(&analysis, source, captureErr)
+
+	if repo != nil {
+		analysis.Inspection.Repository = target.repositoryPlan()
+		analysis.Inspection.Limits.Capture = options.captureLimits()
+		analysis.Inspection.Limits.MaxOperations = options.Limits.Analysis.MaxOperations
+	}
 
 	if target.skillExclusions != nil {
 		analysis.Artifact.ExcludeGlobs = target.skillExclusions.Patterns()

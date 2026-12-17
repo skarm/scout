@@ -35,13 +35,13 @@ func inspectEnvironmentSnapshot(ctx context.Context, args []string, stdout, stde
 	fs.SetOutput(stderr)
 	path := fs.String(flagSnapshot, "", "required operator-selected checkpoint")
 
-	format := fs.String(flagFormat, "text", "output format: text, json or yaml; no source bytes")
+	format := fs.String(flagFormat, "text", "output format; no source bytes")
 	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if *path == "" || fs.NArg() != 0 || *format != "text" && !structuredFormat(*format) {
-		return usageError(stderr, "snapshot inspect requires --snapshot FILE and --format text|json|yaml")
+	if fs.NArg() != 0 {
+		return usageError(stderr, "unexpected positional argument")
 	}
 
 	saved, err := readEnvironmentCheckpoint(*path, nil)

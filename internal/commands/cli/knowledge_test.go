@@ -78,7 +78,7 @@ func TestCompiledKnowledgeCanBeInspectedWithoutScanning(t *testing.T) {
 
 func TestRuleDescriptorsExposeGuidance(t *testing.T) {
 	var out, errs bytes.Buffer
-	if cli.Run(context.Background(), []string{"rules", "--all"}, &out, &errs) != 0 {
+	if cli.Run(context.Background(), []string{"rules", "list", "--all"}, &out, &errs) != 0 {
 		t.Fatal(errs.String())
 	}
 	for _, s := range []string{`"NV-TR1M"`, `"NV-SC7M"`, `"remediation"`, `"review_checks"`, `"sources"`} {
@@ -156,7 +156,7 @@ func TestKnowledgeSQLReachesActualCLIReport(t *testing.T) {
 			}))
 			defer srv.Close()
 			var out, errs bytes.Buffer
-			code := cli.Run(context.Background(), []string{"scan", "--profile", "basic", "--format", "json", "--review", "--allow-source-upload", "--llm-allow-loopback", "--llm-endpoint", srv.URL + "/v1/chat/completions", "--llm-model", "scripted-fixture-no-live-model", root}, &out, &errs)
+			code := cli.Run(context.Background(), []string{"scan", "--profile", "custom", "--checks", "none", "--format", "json", "--review", "--allow-source-upload", "--llm-allow-loopback", "--llm-endpoint", srv.URL + "/v1/chat/completions", "--llm-model", "scripted-fixture-no-live-model", root}, &out, &errs)
 			var result scantest.Result
 			if err := scantest.DecodeJSON(out.Bytes(), &result); err != nil || errs.Len() != 0 && code != 2 {
 				t.Fatalf("CLI failed code=%d: %s %v", code, errs.String(), err)
@@ -184,7 +184,7 @@ func TestRulepackCreateInspectAndSourceProtection(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, diagnostics bytes.Buffer
-	args := []string{"rules", "pack", "create", "--id", "team/agent", "--version", "1.2.3", "--yara", source, "--output", artifact}
+	args := []string{"pack", "create", "--id", "team/agent", "--version", "1.2.3", "--yara", source, "--output", artifact}
 	if code := cli.Run(t.Context(), args, &out, &diagnostics); code != 0 || out.Len() != 0 || diagnostics.Len() != 0 {
 		t.Fatalf("create: code=%d diagnostics=%s", code, &diagnostics)
 	}
@@ -197,7 +197,7 @@ func TestRulepackCreateInspectAndSourceProtection(t *testing.T) {
 	if _, err := rulepack.Parse(data, pin); err != nil {
 		t.Fatal(err)
 	}
-	args = []string{"rules", "pack", "inspect", "--sha256", pin, artifact}
+	args = []string{"pack", "inspect", "--type", "rules", "--sha256", pin, artifact}
 	if code := cli.Run(t.Context(), args, &out, &diagnostics); code != 0 || diagnostics.Len() != 0 {
 		t.Fatalf("inspect: code=%d diagnostics=%s", code, &diagnostics)
 	}
@@ -206,17 +206,16 @@ func TestRulepackCreateInspectAndSourceProtection(t *testing.T) {
 		t.Fatal("inspect did not return source-free verified identity", err)
 	}
 	var yamlOut bytes.Buffer
-	if code := cli.Run(t.Context(), []string{"rules", "pack", "inspect", "--format", "yaml", "--sha256", pin, artifact}, &yamlOut, &diagnostics); code != 0 {
+	if code := cli.Run(t.Context(), []string{"pack", "inspect", "--type", "rules", "--format", "yaml", "--sha256", pin, artifact}, &yamlOut, &diagnostics); code != 0 {
 		t.Fatalf("rulepack YAML: %s", &diagnostics)
 	}
 	requireSameStructuredOutput(t, out.Bytes(), yamlOut.Bytes())
 	for _, args := range [][]string{
-		{"rules", "pack"},
-		{"rules", "pack", "unknown"},
-		{"rules", "pack", "create"},
-		{"rules", "pack", "inspect"},
-		{"rules", "pack", "inspect", "--sha256", strings.Repeat("0", 64), artifact},
-		{"rules", "pack", "create", "--id", "team/agent", "--version", "1", "--yara", source, "--output", source},
+		{"pack", "unknown"},
+		{"pack", "create"},
+		{"pack", "inspect", "--type", "rules"},
+		{"pack", "inspect", "--type", "rules", "--sha256", strings.Repeat("0", 64), artifact},
+		{"pack", "create", "--id", "team/agent", "--version", "1", "--yara", source, "--output", source},
 	} {
 		out.Reset()
 		diagnostics.Reset()
@@ -230,7 +229,7 @@ func TestRulepackCreateInspectAndSourceProtection(t *testing.T) {
 	}
 	out.Reset()
 	diagnostics.Reset()
-	if code := cli.Run(t.Context(), []string{"rules", "pack", "create", "--id", "team/agent", "--version", "1.2.3", "--yara", source}, &out, &diagnostics); code != 0 || !bytes.Equal(out.Bytes(), data) {
+	if code := cli.Run(t.Context(), []string{"pack", "create", "--id", "team/agent", "--version", "1.2.3", "--yara", source}, &out, &diagnostics); code != 0 || !bytes.Equal(out.Bytes(), data) {
 		t.Fatal("stdout and file artifacts differ", code)
 	}
 }
@@ -249,7 +248,7 @@ func TestRulepackCLISelectionBoundariesAndPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin := sha256.Sum256(data)
-	flags := []string{"scan", "--profile", "custom", "--checks", "yara", "--scope", "selected", "--format", "json", "--rulepack", path, "--rulepack-sha256", hex.EncodeToString(pin[:]), input}
+	flags := []string{"scan", "--profile", "custom", "--checks", "yara", "--coverage", "selected", "--format", "json", "--rulepack", path, "--rulepack-sha256", hex.EncodeToString(pin[:]), input}
 	var out, diagnostics bytes.Buffer
 	code := cli.Run(t.Context(), flags, &out, &diagnostics)
 	if signatures.Backend().Available {
@@ -302,8 +301,8 @@ func TestRulepackCommandsHonorCancelledContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
-		{"rules", "pack", "create", "--id", "team/agent", "--version", "1.2.3", "--yara", source},
-		{"rules", "pack", "inspect", artifact},
+		{"pack", "create", "--id", "team/agent", "--version", "1.2.3", "--yara", source},
+		{"pack", "inspect", "--type", "rules", artifact},
 	} {
 		t.Run(args[2], func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())

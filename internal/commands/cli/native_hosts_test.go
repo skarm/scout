@@ -171,7 +171,7 @@ func TestNativeDiscoveryScanAndSnapshot(t *testing.T) {
 				t.Fatalf("unexpected declaration: %+v", c)
 			}
 
-			flags := []string{"--", "--profile", "custom", "--checks", "none", "--format", "json", "--scope", "selected"}
+			flags := []string{"--", "--profile", "custom", "--checks", "none", "--format", "json", "--coverage", "selected"}
 			scanArgs := append(append(slices.Clone(args), "--scan"), flags...)
 			code, raw = runCheckpoint(t, scanArgs)
 			var scan report.Document
@@ -197,7 +197,7 @@ func TestNativeDiscoveryScanAndSnapshot(t *testing.T) {
 			if code, _ := runCheckpoint(t, append(append(slices.Clone(args), "--snapshot", checkpoint), flags...)); code != 2 {
 				t.Fatalf("snapshot creation exited %d", code)
 			}
-			code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--scope", "selected"))
+			code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--coverage", "selected"))
 			comparison := comparisonResult(t, raw)
 			if code != 2 || comparison.Before != comparison.After || len(comparison.Roots) != 1 || comparison.Roots[0].Change != "unchanged" {
 				t.Fatalf("unchanged comparison exited %d: %+v", code, comparison.Roots)
@@ -205,7 +205,7 @@ func TestNativeDiscoveryScanAndSnapshot(t *testing.T) {
 
 			writeNativeFixture(t, root, tt.config, tt.updated)
 			candidate := filepath.Join(t.TempDir(), "after.json")
-			code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--scope", "selected", "--source-diff", "--save-candidate", candidate))
+			code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--coverage", "selected", "--source-diff", "--save-candidate", candidate))
 			comparison = comparisonResult(t, raw)
 			if code != 2 || comparison.Before == comparison.After || len(comparison.Roots) != 1 || comparison.Roots[0].Change != "modified" {
 				t.Fatalf("comparison missed a native config edit: exit %d: %+v", code, comparison.Roots)
@@ -217,7 +217,7 @@ func TestNativeDiscoveryScanAndSnapshot(t *testing.T) {
 			assertNativeGraph(t, comparison.Previous, tt.host, kind)
 			assertNativeGraph(t, comparison.Current, tt.host, kind)
 
-			code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--scope", "selected", "--candidate", candidate))
+			code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--coverage", "selected", "--candidate", candidate))
 			archived := comparisonResult(t, raw)
 			if code != 2 || archived.Before != comparison.Before || archived.After != comparison.After || len(archived.Roots) != 1 || archived.Roots[0].Change != "modified" {
 				t.Fatalf("archived comparison differs from discovery replay: exit %d: %+v", code, archived.Roots)
@@ -230,7 +230,7 @@ func TestNativeDiscoveryScanAndSnapshot(t *testing.T) {
 				if err := os.Remove(file); err != nil {
 					t.Fatal(err)
 				}
-				code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--scope", "selected"))
+				code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--coverage", "selected"))
 				removed := comparisonResult(t, raw)
 				if code != 2 || len(removed.Roots) != 1 || removed.Roots[0].Change != "removed" {
 					t.Fatalf("removed native config was not reported: exit %d: %+v", code, removed.Roots)
@@ -267,7 +267,7 @@ func TestArchivedGeminiSettingsWithComments(t *testing.T) {
 			"mcpServers":{"example":{"httpUrl":"https://example.invalid/mcp"}}
 		}`,
 	})
-	_, raw := runCheckpoint(t, []string{"scan", "--profile", "custom", "--checks", "none", "--scope", "selected", "--format", "json", archive})
+	_, raw := runCheckpoint(t, []string{"scan", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json", archive})
 	var doc report.Document
 	if err := json.Unmarshal(raw, &doc); err != nil || doc.Validate() != nil || len(doc.Run.Targets) != 1 {
 		t.Fatalf("invalid archive scan: %v: %s", err, raw)
@@ -421,7 +421,7 @@ func TestDiscoveryAllAgentsCapturesEveryRegisteredHost(t *testing.T) {
 		}
 	}
 
-	scan := append(slices.Clone(args), "--scan", "--", "--profile", "custom", "--checks", "none", "--format", "json", "--scope", "selected")
+	scan := append(slices.Clone(args), "--scan", "--", "--profile", "custom", "--checks", "none", "--format", "json", "--coverage", "selected")
 	code, raw = runCheckpoint(t, scan)
 	var doc report.Document
 	if err := json.Unmarshal(raw, &doc); err != nil || doc.Validate() != nil || code != 2 || len(doc.Run.Targets) != len(inventory.Targets) {
@@ -442,7 +442,7 @@ func TestArchivedCodexComparisonRecoversDiscoveryHost(t *testing.T) {
 	before, after := filepath.Join(t.TempDir(), "before.json"), filepath.Join(t.TempDir(), "after.json")
 	args := []string{
 		"discover", "--agent", report.HostCodex, "--home", home, "--no-project", "--system=false", "--kind", "mcp-server",
-		"--snapshot", before, "--", "--harness", report.HostAuto, "--profile", "custom", "--checks", "none", "--scope", "selected",
+		"--snapshot", before, "--", "--harness", report.HostAuto, "--profile", "custom", "--checks", "none", "--coverage", "selected",
 	}
 	// Simulate a checkpoint from before discovery selected the Codex parser.
 	if code, raw := runCheckpoint(t, args); code != 2 {
@@ -450,7 +450,7 @@ func TestArchivedCodexComparisonRecoversDiscoveryHost(t *testing.T) {
 	}
 
 	writeNativeFixture(t, home, ".codex/config.toml", "[mcp_servers.example]\nurl = 'https://example.invalid/new'\n")
-	code, raw := runCheckpoint(t, checkpointArgs("compare", before, "--scope", "selected", "--save-candidate", after))
+	code, raw := runCheckpoint(t, checkpointArgs("compare", before, "--coverage", "selected", "--save-candidate", after))
 	live := comparisonResult(t, raw)
 	if code != 2 || len(live.Roots) != 1 || live.Roots[0].Change != "modified" {
 		t.Fatalf("live comparison failed, exit %d: %+v", code, live.Roots)
@@ -461,7 +461,7 @@ func TestArchivedCodexComparisonRecoversDiscoveryHost(t *testing.T) {
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
-	code, raw = runCheckpoint(t, checkpointArgs("compare", before, "--scope", "selected", "--candidate", after))
+	code, raw = runCheckpoint(t, checkpointArgs("compare", before, "--coverage", "selected", "--candidate", after))
 	offline := comparisonResult(t, raw)
 	if code != 2 || offline.Before != live.Before || offline.After != live.After ||
 		len(offline.Roots) != 1 || offline.Roots[0].Change != "modified" {

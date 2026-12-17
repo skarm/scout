@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -18,16 +17,12 @@ func knowledgeCommand(args []string, stdout, stderr io.Writer) int {
 
 	mode := f.String(flagMode, "", "print the exact trusted runtime prompt for a mode; default prints pack/catalog JSON")
 
-	format := f.String(flagFormat, "json", "catalog format: json or yaml")
+	format := f.String(flagFormat, "json", "catalog format")
 	if err := parseFlags(f, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-
-		return 2
+		return requestError(err, stderr)
 	}
 
-	if f.NArg() != 0 || !structuredFormat(*format) || *mode != "" && *format != "json" {
+	if f.NArg() != 0 {
 		return usageError(stderr, "knowledge accepts --mode MODE for prompt text or --format json|yaml for the catalog")
 	}
 

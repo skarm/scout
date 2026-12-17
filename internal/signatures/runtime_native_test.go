@@ -242,3 +242,55 @@ func TestRealYARAXTimeoutAndScannerRecovery(t *testing.T) {
 		t.Fatalf("stale predicate or missing sentinel: %+v", report)
 	}
 }
+
+func TestRepositorySignatureLargeInventory(t *testing.T) {
+	const count = 10_000
+	o := signatures.DefaultOptions()
+	o.Enabled = true
+	o.MaxFiles = count
+	o.ExtraRules = []byte(`rule InventoryMarker { meta: category="malware" strings: $s="SCOUT_INERT_BOUNDARY" condition: $s }`)
+	inputs := make([]signatures.Input, count+1)
+	for i := range inputs {
+		data := fmt.Sprintf("plain %d", i)
+		if i == 4096 || i == count-1 || i == count {
+			data += " SCOUT_INERT_BOUNDARY"
+		}
+		inputs[i] = signatures.Input{Path: fmt.Sprintf("%05d.txt", i), Data: data, SHA256: digest(data)}
+	}
+
+	for _, workers := range []int{1, 4} {
+		t.Run(strconv.Itoa(workers), func(t *testing.T) {
+			runtime, err := signatures.Open(t.Context(), o, workers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := runtime.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			result, err := runtime.Check(t.Context(), inputs[:count])
+			if err != nil || result.Completeness != "complete" || len(result.Outcomes) != count {
+				t.Fatalf("scan: %v, %s, %d outcomes", err, result.Completeness, len(result.Outcomes))
+			}
+			for i, out := range result.Outcomes {
+				if out.Status != "completed" || out.Truncated || out.EngineVersion == "" ||
+					out.Path != inputs[i].Path || out.SHA256 != inputs[i].SHA256 {
+					t.Fatalf("outcome %d: %+v", i, out)
+				}
+				if (len(out.Matches) > 0) != (i == 4096 || i == count-1) {
+					t.Fatalf("unexpected matches at %d: %+v", i, out.Matches)
+				}
+			}
+
+			over, err := runtime.Check(t.Context(), inputs)
+			if err != nil || over.Completeness != "partial" || len(over.Outcomes) != len(inputs) {
+				t.Fatalf("over budget: %v, %s, %d outcomes", err, over.Completeness, len(over.Outcomes))
+			}
+			if !reflect.DeepEqual(over.Outcomes[:count], result.Outcomes) ||
+				over.Outcomes[count].Status != "limit" || len(over.Outcomes[count].Matches) != 0 {
+				t.Fatal("file budget changed admitted results or allowed an extra scan")
+			}
+		})
+	}
+}

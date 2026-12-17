@@ -2,27 +2,101 @@
 
 English · [Русский](cli.ru.md)
 
-This page lists the current public `scout` commands and every named flag.
-For examples, see [CLI usage](../user/usage.md). Developer-only `scout-dev`
-commands have a [separate guide](../development/commands.md).
+[Repository commands and flags](../user/repository.md) · [Repository wire formats](repository.md)
 
-Contents
+[Complete command and option reference](options.md) · [Examples](../user/usage.md) · [Developer CLI](../development/commands.md)
 
-- [Syntax and help](#syntax-and-help)
-- [Commands](#commands)
-- [Scan flags](#scan-flags)
-- [Compare](#compare)
-- [Environment discovery](#environment-discovery)
-- [Configuration validation](#configuration-validation)
-- [MCP server](#mcp-server)
-- [Doctor](#doctor)
-- [Baseline](#baseline)
-- [Policy shadow](#policy-shadow)
-- [Rules, profiles and capabilities](#rules-profiles-and-capabilities)
-- [Knowledge and integrations](#knowledge-and-integrations)
-- [Registry](#registry)
-- [Attestation verification](#attestation-verification)
-- [Exit codes](#exit-codes)
+<a id="unified"></a>
+
+## Unified scan and compare options
+
+```sh
+scout scan -R .
+scout scan -RA -f json .
+scout compare -R --changes activation ./base ./candidate
+scout scan -R --max-files 50_000 --max-size 256MiB --show-config .
+scout scan -R -f auto -o ../result.json -r ../summary.md .
+scout config init > ../operator.json
+scout config show -c ../operator.json
+scout help scan limits
+```
+
+Put options before paths. Use `--` before a path starting with a dash. `-R` or `--repo` selects one local tree for scan and two for compare. The default commands still inspect ordinary inputs. `-E` and `-G` abbreviate `--environment` and `--git` for ordinary scan. They grant no network access.
+
+`-RA` selects `--repo --files activation`. The default `--files all` covers the whole tree. `--changes all|activation` controls change review in comparisons and `pack trial`. `--coverage conservative|selected` controls the coverage policy. Mandatory checks still apply.
+
+`--max-files`, `--max-entries` and `--max-size` limit the entire run. `--per-target-files`, `--per-target-entries` and `--per-target-size` limit individual inputs. Shared budgets fill implicit target budgets. A shared limit in the configuration may be tightened by a flag. Sizes support B, KB, MB, GB, KiB, MiB and GiB. Use `_` between groups of digits.
+
+`-o report.json` selects the format by extension. Explicit `-f` takes precedence. `-o -` writes to stdout. Repeat `-r PATH` or `-r FORMAT=PATH` for additional reports. `--pretty` indents JSON.
+
+`scout config init` prints a JSON template. `config show --defaults` shows built-in values. `config show -c FILE` and `scan --show-config` show resolved settings and sources without secrets. `config validate -c FILE` validates settings. Explicitly supply a configuration file in JSON or YAML outside all inputs.
+
+`scout help scan` and `scout help compare` accept `limits`, `output`, `security`, `extraction`, `repository`, `examples` or one option name. Use `--help-all` for all options in the selected mode.
+
+```yaml
+scan:
+  profile: standard
+  coverage: conservative
+repository:
+  files: all
+  changes: all
+policy:
+  fail_on: high
+limits:
+  files: 12000
+  entries: 24000
+  size: 128MiB
+  file_size: 32MiB
+execution:
+  workers: 4
+  target_workers: 1
+output:
+  format: auto
+```
+
+[CLI JSON Schema](../../schemas/scout.cli.schema.json) · [Config JSON Schema](../../schemas/scout.config.schema.json) · [Bash, Zsh, Fish](../../completions/)
+
+```sh
+scout generate docs
+scout generate schema
+scout generate config-schema
+scout completion bash > scout.bash
+scout completion zsh > scout.zsh
+scout completion fish > scout.fish
+make generate-cli
+```
+
+Run `make check-cli` to verify the registry and published files, or
+`make check-cli-full` to include both binaries and all three shells.
+See [CLI validation](../development/validation.md#cli).
+
+Load completions in the current shell with `source completions/scout.bash` in Bash, `source completions/scout.zsh` after `compinit` in Zsh or `source completions/scout.fish` in Fish.
+
+The CLI schema describes an object with `command` and `options`. Include the mode in the command. Use long names without `--` as keys and arrays for repeatable options. The schema checks required options, dependencies, conflicts and conditional values. With `--config`, Scout resolves inherited values at runtime. Explicit flags override file settings. Access grants must be supplied on the command line. Scout also checks paths, signed artifacts and backend availability at runtime.
+
+The [generated reference](options.md) and command help list the same rules. Completion hides conflicts and incompatible enum values while allowing prerequisites in either order. It reads only the command line. Already supplied options disappear together with their short forms, except for repeatable options. For example, `scout scan -R --save-candidate FILE` excludes `--state` and its dependent options. With a named profile, completion offers the full list for `--checks`.
+
+```json
+{"command":"scan --repo","options":{"files":"activation","max-size":"128MiB","report":["summary.md"]}}
+```
+
+### Named repository policies
+
+Use `scout scan -R -c /trusted/operator.json --policy team ./project`. Replace the placeholder with the pinned payload digest. Select either `pack` or `pack_store`. Never mix a named policy with explicit package flags. The external key and signed requirements are verified on each use.
+
+```json
+{
+  "repository_policies": {
+    "team": {
+      "pack": "/trusted/team.json",
+      "key": "/trusted/team.pem",
+      "publisher": "team",
+      "version": 3,
+      "sha256": "REPLACE_WITH_PAYLOAD_SHA256"
+    }
+  }
+}
+```
 
 ## Syntax and help
 
@@ -34,62 +108,29 @@ scout scan --format json -- "$target"
 scout scan --stdin SKILL.md -f json < ./SKILL.md
 ```
 
-Use `--help` (`-h`) at the root or run `scout help` for the complete reference.
-`scout scan -h` prints scan flags and defaults. Commands with a flag parser
-accept either spelling before their inputs.
+Use `scout -h`, `scout --help` or `scout help` for the complete reference.
+For a command synopsis, try `scout help state inspect` or `scout state inspect -h`.
+`scan` and `compare` show common flags with `-h` and the complete list with
+`--help-all`. Put `-h` or `--help` before positional inputs.
 
-Put flags before positional inputs. `--` ends flag parsing; it is optional for
-ordinary paths such as `./my-plugin`. Keep it before a path supplied by a variable
-or a name beginning with `-`. Every token after `--` is an input, including tokens
-that look like flags.
+Put flags before paths. Use `--` before a variable or a path starting with
+`-` so that subsequent arguments are treated as paths. In `discover --scan`
+and `discover --snapshot FILE`, `--` instead introduces local scan flags.
+For example, `scout discover --agent codex --scan -- --format json` selects
+JSON for the scan report.
 
-Boolean flags enable an option when written without a value. Use `--flag=false`
-to disable it; do not write `--flag false`. Byte limits take integer byte counts,
-without `MiB` suffixes. Durations take units, for example `500ms`, `30s`, `2m` or
+Boolean flags take an optional value joined by `=`. For example,
+`--environment` enables environment analysis and `--environment=false`
+disables it. Byte limits take integer byte counts. Scan and compare also accept
+size suffixes such as `MiB`. Durations take units, for example `500ms`, `30s`, `2m` or
 `168h`. Defaults below apply without configuration; explicit flags override fields
 from `--config`. Permissions always come from the current invocation.
 
+
 ## Commands
 
-```text
-scout scan [flags] <target> [target...]
-scout scan [flags] --stdin NAME
-scout classify --allow-source-upload --llm-endpoint URL --llm-model MODEL [flags] SKILL.md
-scout compare [flags] <before> <after>
-scout snapshot create|compare|inspect --snapshot FILE [flags]
-scout discover [flags] [--scan -- <scan flags>]
-scout config validate [flags]
-scout mcp [flags]
-scout mcp snapshot --source-id ID [--output FILE] <capture.json>
-scout doctor [flags]
-scout baseline create|approve|renew [flags]
-scout policy shadow --report FILE --current FILE --trial FILE [flags]
-scout rules list [--all]
-scout rules pack create|inspect [flags]
-scout profiles
-scout capabilities
-scout knowledge [--mode MODE]
-scout integrations list
-scout integrations export --bundle NAME --output FILE
-scout registry fetch [flags]
-scout registry compare [--output FILE] <previous> <current>
-scout attestation verify --public-key KEY --envelope FILE --artifact FILE --subject NAME
-scout version
-```
+[All command options](options.md)
 
-Current aliases are `batch` for `scan`, `selftest` for `doctor`, `rules` for
-`rules list`, `integrations` for `integrations list`, and root `--version` for
-`version`. A scan accepts 1 through 32 local paths or explicit HTTP(S) URLs.
-Stdin accepts one named input and cannot be mixed with positional targets.
-
-Use `--format yaml` for scan and comparison reports, snapshot reports and
-summaries, discovery inventory, doctor, configuration plans, policy shadow,
-baseline dry runs, registry comparison, attestation verification, rules
-catalogs and pack identity, profiles, capabilities, knowledge catalogs, and
-integration manifests. Reusable inputs such as configuration, baselines,
-registry snapshots, rulepacks and MCP snapshots use JSON.
-
-## Environment discovery
 
 `scout discover` inventories Codex, Claude Code, Cursor, GitHub Copilot CLI, OpenCode, Gemini CLI, OpenClaw, Grok CLI, DeepSeek Harness, ZCode, Qwen Code, and Kimi Code. `--scan` passes discovered
 roots to the existing Scanner. See [locations, format and limits](../user/discovery.md).
@@ -146,17 +187,16 @@ for admission decisions.
 
 ### Input and configuration
 
-- `--environment` (`--env`): explicitly relate selected local roots as one agent/project
+- `--environment` (`-E`): explicitly relate selected local roots as one agent/project
   environment; default `false`. Independent scans remain independent by default.
   Requires existing, nonoverlapping local roots and does not support external traversal.
   See [environment analysis](../user/environment-analysis.md).
 
-- `--config FILE` (`-c`): explicit operator JSON configuration; unset by default. May be
+- `--config FILE` (`-c`): explicit operator JSON or YAML configuration; unset by default. May be
   supplied only once. Configuration is never discovered inside targets.
 - `--profile standard|review|custom` (`-p`): inspection preset; default `standard`.
   `standard` selects all static checks; `review` also requires a configured reviewer;
-  `custom` permits explicit check selection. CLI aliases: `extended` = `standard`,
-  `semantic` = `review`, `basic` = `custom` with all optional static checks disabled.
+  `custom` permits explicit check selection.
 - `--harness auto|claude-code|codex|cursor|copilot-cli|opencode|gemini-cli|openclaw|grok-cli|deepseek-harness|zcode|qwen-code|kimi-code|agent-skills`: interpretation of agent/plugin
   declarations; default `auto`.
 - `--stdin NAME` (`-i`): read one input from stdin. Use a relative filename such as
@@ -182,16 +222,15 @@ Copy a [ready-to-use config](../../examples/configs/README.md) for a common work
 
 ### Reports
 
-- `--format text|pretty|json|yaml|sarif|markdown` (`-f`): primary report format; default `text`.
+- `--format text|pretty|json|yaml|sarif|markdown|auto` (`-f`): primary report format; default `auto`.
   For `scan` and `compare`, `pretty` prints a compact finding tree with color on
   terminal stdout. Redirection, file reports, `TERM=dumb` and a non-empty
   `NO_COLOR` disable color. Use `text` for full inspection details.
   YAML uses the same keys and values as the JSON report.
-  `terminal` is an alias for `text`.
 - `--output FILE` (`-o`): primary report destination; default stdout. An existing regular
   file is replaced atomically; directories and symlinks are rejected.
-- `--report FORMAT=PATH` (`-r`): additional report destination; repeatable, none by default.
-  Uses the same formats as `--format`. Destinations must be distinct and outside
+- `--report FORMAT=PATH` / `--report PATH` (`-r`): additional report destination; repeatable, none by default.
+  Use an explicit output format or a file extension. `auto` is for the primary report. Destinations must be distinct and outside
   inputs and trusted operator files. The primary report is still produced.
 
 Diagnostics go to stderr. Create destination directories before running Scout.
@@ -201,10 +240,10 @@ See [report publication](../user/usage.md#save-reports).
 
 ### Policy
 
-- `--fail-on info|low|medium|high|critical` (`--fo`): minimum unsuppressed finding severity
+- `--fail-on info|low|medium|high|critical`: minimum unsuppressed finding severity
   that blocks admission; default `high`. Other policy reasons can still require
   review, and incomplete execution still exits with code 2.
-- `--scope conservative|selected`: language coverage policy; default `conservative`.
+- `--coverage conservative|selected`: language coverage policy; default `conservative`.
   `selected` accepts declared language-analysis limitations, but does not waive
   parsing failures, unfinished checks or exhausted budgets.
 - `--baseline FILE` (`-b`): trusted operator baseline JSON; unset by default.
@@ -215,9 +254,7 @@ See [baseline](../user/usage.md#baseline) and
 
 ### Optional static checks
 
-- `--checks LIST` (`--chk`): complete comma-separated selection of optional static checks.
-  Default without config: `python,yaml,toml,yara,patterns`; the `basic` profile alias
-  defaults to `none`. An explicit list replaces the configured selection.
+- `--checks LIST`: complete comma-separated selection of optional static checks.
   Names: `python` for Python AST checks, `yaml` and `toml` for structural parsing,
   `yara` for native YARA-X signatures, and `patterns` for adapted SkillSpector checks.
   `none` disables all optional static checks. Built-in checks always remain enabled.
@@ -232,52 +269,7 @@ See [checks and extensions](../user/inspection-profiles.md).
 
 ### Concurrency and budgets
 
-- `--rulepack FILE`: explicit trusted `scout.rulepack/v1` additional YARA source
-  artifact; unset by default. Requires YARA selection and is mutually exclusive
-  with `--yara`. The file must be outside every inspected input.
-- `--rulepack-sha256 DIGEST`: optional lowercase 64-digit SHA-256 pin for all
-  artifact bytes. Requires `--rulepack`; version metadata and whitespace are bound.
-  A mismatch or incompatible ABI fails initialization. No automatic download or fallback.
-- `--workers N` (`-w`): analyzer workers shared across the operation's targets; default
-  `4`, range 1..32.
-- `--target-workers N` (`--tw`): simultaneous targets; default `1`, range 1..32.
-- `--timeout DURATION` (`-t`): entire scan or comparison deadline; default `2m`, positive
-  and at most `10m`.
-- `--parser-timeout DURATION`: deadline for one parser operation; default `3s`,
-  positive and at most `10s`.
-- `--max-files N`: captured files per target; default `4096`, positive and no larger
-  than `--max-entries`.
-- `--max-entries N`: inventoried entries per target, including rejected entries;
-  default `8192`, range 1..100000.
-- `--max-file-bytes N`: bytes per captured file; default `33554432` (32 MiB),
-  range 1..33554432. The default follows a smaller target budget. Individual
-  analyzers may report partial coverage for large files.
-- `--max-target-bytes N`: captured bytes per target; default `33554432` (32 MiB),
-  at least `--max-file-bytes` and at most `268435456`.
-- `--max-archive-bytes N`: source archive bytes per target; default `33554432`,
-  range 1..134217728.
-- `--max-run-bytes N`: aggregate captured bytes across the run; default
-  `33554432`, range 1..268435456.
-- `--max-operations N`: analysis work budget shared across targets and tasks;
-  default `16777216`, range 1..1099511627776.
-- `--max-matches-per-rule N`: candidate match ceiling per analyzer across one
-  target's files; default `1024`, range 1..100000.
-- `--max-findings N`: retained findings across the whole run; default `1024`,
-  range 1..100000. Omitted findings make the run incomplete.
-- `--extract-depth N`: recursive extraction depth; default `4`, range 1..16.
-- `--extract-objects N`: derived objects per target; default `256`, range 1..4096.
-- `--extract-entries N`: visited extraction entries per target; default `8192`,
-  range 1..100000.
-- `--extract-object-bytes N`: bytes per derived object; default `1048576`,
-  range 1..33554432.
-- `--extract-bytes N`: extracted bytes per target; default `16777216`
-  (16 MiB), at least `--extract-object-bytes` and at most `134217728`.
-
-Per-target ceilings are also bounded by shared run budgets, divided among targets.
-Configuration additionally exposes `limits.max_extracted_bytes` (default 16 MiB),
-`limits.max_capture_files` (4096), `limits.max_capture_entries` (8192) and
-`limits.max_service_requests` (64); these currently have no CLI flags.
-Increasing a per-target limit does not increase the corresponding run budget.
+[Defaults and options](options.md#scout-scan)
 
 ### Downloads
 
@@ -343,7 +335,7 @@ See [OSV usage](../user/usage.md#network-services-and-extra-rules).
 
 ### LLM review
 
-- `--review` (`--llm`): enable a reviewer configured by flags; default `false`. A `review`
+- `--review`: enable a reviewer configured by flags; default `false`. A `review`
   object in config also enables the reviewer. `--review=false` disables that
   configured service; also select a non-review profile when disabling it.
 - `--allow-source-upload`: authorize captured source upload; default `false`.
@@ -434,9 +426,9 @@ source identifier and `--output FILE` (`-o`) to write the snapshot to a file.
 
 ## Doctor
 
-`doctor` (alias `selftest`) checks the linked native backends.
+`doctor` checks the linked native backends.
 
-- `--format text|json|yaml` (`-f`): output format; default `terminal`, an alias for `text`.
+- `--format text|json|yaml` (`-f`): output format; default `text`.
 - `--timeout DURATION` (`-t`): cooperative total self-test deadline; default `90s`,
   positive and at most `2m`.
 
@@ -469,7 +461,7 @@ scout policy shadow --report scan.json --current current.json --trial trial.json
 - `--report FILE` selects a saved `scout.report/v1` JSON from `scan` or
   `compare`, up to 64 MiB.
 - `--current FILE` and `--trial FILE` select two operator-owned
-  `scout.config/v1` files. Only the `policy` section is applied, including
+  configuration files. The command applies `scan.coverage` and `policy`, including
   explicitly configured baseline paths. Each policy starts from the CLI
   defaults. Include any scan-time policy flag overrides in the current config
   to reproduce its policy settings.
@@ -481,7 +473,7 @@ A trial config that raises the blocking threshold and sends lower-severity
 findings to review can be written as:
 
 ```json
-{"schema":"scout.config/v1","policy":{"fail_at":"critical","review_below_threshold":true}}
+{"policy":{"fail_on":"critical","review_below_threshold":true}}
 ```
 
 Both policies evaluate the same validated observations offline. The saved
@@ -567,14 +559,14 @@ self-test fails. Other operator commands use `0` for success and `2` for failure
 
 ### Rulepack artifacts
 
-`scout rules pack create --id ID --version VERSION --yara FILE [--output FILE]`
+`scout pack create --id ID --version VERSION --yara FILE [--output FILE]`
 packages trusted UTF-8 additional source as deterministic JSON. The artifact goes
 to stdout by default. Use `--output FILE` (`-o`) to write it to a file.
 Publication cannot overwrite the source file. The command requires `--id`,
 `--version` (`-v`) and `--yara` (`-y`) and rejects positional arguments.
 Creation validates metadata and bounds; it does not compile YARA.
 
-`scout rules pack inspect [--sha256 DIGEST] FILE` validates exact schema fields,
+`scout pack inspect --type rules [--sha256 DIGEST] FILE` validates exact schema fields,
 `scout.yara-source/v1` compatibility, the embedded source checksum and an optional
 independent artifact pin. Use `--format json|yaml` to select the identity format.
 No installation, compilation or network access occurs. Scanner initialization

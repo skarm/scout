@@ -42,3 +42,21 @@ func TestSavedJSONStructure(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryReportJSONBudget(t *testing.T) {
+	// The outer array counts as one value as well.
+	data := []byte("[" + strings.Repeat("0,", maxRepositoryReportNodes-2) + "0]")
+	if err := ValidateSavedJSON(data); err == nil {
+		t.Fatal("ordinary saved inputs inherited the report budget")
+	}
+	if err := ValidateRepositoryReportJSON(data); err != nil {
+		t.Fatal(err)
+	}
+	data = append(data[:len(data)-1], ',', '0', ']')
+	if err := ValidateRepositoryReportJSON(data); err == nil {
+		t.Fatal("accepted a report above the node budget")
+	}
+	if err := ValidateRepositoryReportJSON([]byte(`{"Run":{},"run":{}}`)); err == nil {
+		t.Fatal("accepted duplicate report keys")
+	}
+}

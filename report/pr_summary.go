@@ -106,6 +106,7 @@ func (p PreparedDocument) WritePRSummary(w io.Writer, summary PRSummary) error {
 	document := p.document
 	candidate := document.Run.Targets[1].Analysis
 	capabilities := document.Run.Comparison.Capabilities
+	writeRepository(&out, candidate, document.Run.Comparison.Repository, true)
 
 	out.WriteString("## Scout package review\n\n")
 

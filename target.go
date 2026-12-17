@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/skarm/scout/internal/capture/ingest"
+	"github.com/skarm/scout/report"
 )
 
 type targetKind uint8
@@ -21,7 +22,8 @@ const (
 // Target is a caller-selected input. Reader targets are single-use.
 type Target struct {
 	// kind records the constructor used to select capture behavior.
-	kind targetKind
+	kind       targetKind
+	repository *report.RepositoryPlan
 	// name retains the caller's local path, reader label or explicit remote
 	// address.
 	name string

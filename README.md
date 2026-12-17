@@ -4,6 +4,8 @@
 
 Scout inspects AI agent skills and plugins before installation or updates. It checks instructions, configuration, code and supported attachments without executing the package.
 
+[Check a local worktree](docs/user/repository.md) with `scout scan -R -f markdown ./project` before opening it.
+
 ## Install
 
 Download the archive for your platform and `SHA256SUMS` from [GitHub Releases](https://github.com/skarm/scout/releases). Look for `macos-arm64` on Apple Silicon, `linux-amd64` on x86-64 Linux, or `windows-amd64` on Windows x64. Available archives are listed on each release.

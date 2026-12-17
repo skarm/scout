@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skarm/scout/internal/commands/compat"
+
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/discovery"
@@ -131,7 +133,7 @@ func parseDiscoveryArguments(args []string, stderr io.Writer) (discoveryArgument
 	a := discoveryArguments{options: discovery.DefaultOptions(""), timeout: defaultDiscoveryTimeout, format: "text"}
 	fs := flag.NewFlagSet("discover", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&a.options.Agent, flagAgent, a.options.Agent, "agent to inventory: "+strings.Join(discovery.AgentSelectors(), ", "))
+	fs.StringVar(&a.options.Agent, flagAgent, a.options.Agent, "agent to inventory")
 	fs.StringVar(&a.options.Home, flagHome, "", "selected user home; default current user's home")
 
 	for _, override := range a.options.HomeOverrides() {
@@ -145,11 +147,11 @@ func parseDiscoveryArguments(args []string, stderr io.Writer) (discoveryArgument
 	fs.IntVar(&a.options.MaxDepth, flagMaxDepth, a.options.MaxDepth, "maximum skill/plugin traversal depth")
 	fs.Int64Var(&a.options.MaxBytes, flagMaxBytes, a.options.MaxBytes, "aggregate configuration and manifest byte budget")
 	fs.DurationVar(&a.timeout, flagTimeout, a.timeout, "discovery deadline; maximum 2m")
-	fs.StringVar(&a.format, flagFormat, a.format, "inventory format: text, json or yaml")
+	fs.StringVar(&a.format, flagFormat, a.format, "inventory format")
 	fs.StringVar(&a.output, flagOutput, "", "inventory destination outside selected configuration locations; default stdout")
 	fs.StringVar(&a.snapshot, flagSnapshot, "", "save discovered environment and inspection; scanner flags follow --")
 	fs.BoolVar(&a.scan, flagScan, false, "scan discovered roots; pass ordinary scan flags after --")
-	fs.Var(&a.kinds, flagKind, "select scan roots by kind (repeatable): "+strings.Join(discovery.KindSelectors(), ", "))
+	fs.Var(&a.kinds, flagKind, "select scan roots by kind (repeatable)")
 	fs.Var(&a.includePaths, flagIncludePath, "narrow discovered scan roots to this path; repeatable; cannot expand discovery")
 	fs.Var(&a.excludePaths, flagExcludePath, "omit scan roots overlapping this path; repeatable; use --kind for component-level roots")
 
@@ -158,7 +160,7 @@ func parseDiscoveryArguments(args []string, stderr io.Writer) (discoveryArgument
 	}
 
 	fs.Visit(func(f *flag.Flag) {
-		switch canonicalFlagName(f.Name) {
+		switch f.Name {
 		case flagHome:
 			a.explicitHome = true
 		case flagFormat, flagOutput:
@@ -167,8 +169,8 @@ func parseDiscoveryArguments(args []string, stderr io.Writer) (discoveryArgument
 	})
 
 	a.scanArgs = fs.Args()
-	if a.timeout <= 0 || a.timeout > maxDiscoveryTimeout || a.format != "text" && !structuredFormat(a.format) ||
-		a.noProject && len(a.projects) > 0 || !a.scan && a.snapshot == "" && len(a.scanArgs) > 0 || (a.scan || a.snapshot != "") && a.explicitOutput || a.scan && a.snapshot != "" {
+	if a.timeout <= 0 || a.timeout > maxDiscoveryTimeout ||
+		!a.scan && a.snapshot == "" && len(a.scanArgs) > 0 {
 		return a, errors.New("invalid discovery arguments; scan options belong after --")
 	}
 
@@ -224,8 +226,18 @@ func scanDiscovered(ctx context.Context, a discoveryArguments, snapshot discover
 		return usageError(stderr, "--exclude requires an explicitly selected skill directory with scout scan")
 	}
 
-	if r.environment && (a.options.Agent == discovery.AllAgents || len(a.options.Projects) > 1) {
-		return usageError(stderr, "environment analysis requires one --agent and at most one --project; split independent environments")
+	if r.environment {
+		var rules compat.Rules
+		rules.SingleEnvironment("")
+
+		values := map[string]string{"agent": a.options.Agent}
+		if len(a.options.Projects) > 1 {
+			values["project"] = compat.Multiple
+		}
+
+		if err := rules.Validate(values, "--"); err != nil {
+			return usageError(stderr, err.Error())
+		}
 	}
 
 	r.targets = snapshot.Targets

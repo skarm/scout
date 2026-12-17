@@ -17,14 +17,14 @@ import (
 )
 
 func TestDefaultsAndPartialMerge(t *testing.T) {
-	got, err := parseResolved([]byte(`{"schema":"scout.config/v1"}`), config.Grants{}, nil)
+	got, err := parseResolved([]byte(`{}`), config.Grants{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got.Scanner, scout.DefaultOptions()) || got.Policy.FailAt != report.High {
 		t.Fatalf("defaults changed: %#v", got)
 	}
-	got, err = parseResolved([]byte(`{"schema":"scout.config/v1","profile":"custom","checks":{"python":false},"concurrency":{"workers":7},"timeout":"45s","harness":"codex","policy":{"fail_at":"critical","baseline":"approvals.json","allow_globs":true,"review_below_threshold":true},"signatures":{"rules_file":"extra.yar","timeout":"2s"}}`), config.Grants{}, nil)
+	got, err = parseResolved([]byte(`{"policy":{"baseline":"approvals.json","allow_globs":true,"review_below_threshold":true,"fail_on":"critical"},"signatures":{"rules_file":"extra.yar","timeout":"2s"},"scan":{"profile":"custom","checks":{"python":false},"harness":"codex"},"execution":{"workers":7,"timeout":"45s"}}`), config.Grants{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,20 +46,18 @@ func TestDefaultsAndPartialMerge(t *testing.T) {
 
 func TestStrictConfigurationBoundary(t *testing.T) {
 	for name, input := range map[string]string{
-		"missing schema":    `{}`,
-		"wrong schema":      `{"schema":"scout.config/v2"}`,
-		"unknown":           `{"schema":"scout.config/v1","secret":"never"}`,
-		"unknown nested":    `{"schema":"scout.config/v1","limits":{"capture":{"max_file_byte":1}}}`,
-		"case alias":        `{"Schema":"scout.config/v1"}`,
-		"nested case alias": `{"schema":"scout.config/v1","policy":{"Fail_At":"high"}}`,
-		"duplicate":         `{"schema":"scout.config/v1","schema":"scout.config/v1"}`,
-		"nested duplicate":  `{"schema":"scout.config/v1","concurrency":{"workers":2,"workers":3}}`,
-		"escaped duplicate": `{"schema":"scout.config/v1","policy":{"fail_at":"high","fail_\u0061t":"low"}}`,
-		"trailing":          `{"schema":"scout.config/v1"} {}`,
-		"null":              `{"schema":"scout.config/v1","policy":null}`,
-		"wrong type":        `{"schema":"scout.config/v1","concurrency":{"workers":"2"}}`,
-		"fractional budget": `{"schema":"scout.config/v1","limits":{"max_service_requests":1.5}}`,
-		"negative unsigned": `{"schema":"scout.config/v1","limits":{"analysis":{"max_operations":-1}}}`,
+		"unknown":           `{"secret":"never"}`,
+		"unknown nested":    `{"limits":{"max_file_byte":1}}`,
+		"case alias":        `{"Scan":{}}`,
+		"nested case alias": `{"policy":{"Fail_On":"high"}}`,
+		"duplicate":         `{"scan":{},"scan":{}}`,
+		"nested duplicate":  `{"execution":{"workers":2,"workers":3}}`,
+		"escaped duplicate": `{"policy":{"fail_on":"high","fail_\u006fn":"low"}}`,
+		"trailing":          `{} {}`,
+		"null":              `{"policy":null}`,
+		"wrong type":        `{"execution":{"workers":"2"}}`,
+		"fractional budget": `{"limits":{"service_requests":1.5}}`,
+		"negative unsigned": `{"limits":{"analysis":{"operations":-1}}}`,
 		"oversized":         strings.Repeat(" ", jsonconfig.MaxBytes+1),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -71,7 +69,7 @@ func TestStrictConfigurationBoundary(t *testing.T) {
 }
 
 func TestEveryBudgetPatchPreservesExplicitZero(t *testing.T) {
-	input := `{"schema":"scout.config/v1","concurrency":{"targets":0,"workers":0},"limits":{"capture":{"max_entries":0,"max_files":0,"max_file_bytes":0,"max_total_bytes":0,"max_archive_bytes":0,"max_path_bytes":0,"max_depth":0},"extraction":{"max_depth":0,"max_objects":0,"max_entries":0,"max_object_bytes":0,"max_total_bytes":0},"analysis":{"max_operations":0,"max_matches_per_rule":0,"parser_timeout":"1s"},"retention":{"max_findings":0},"max_capture_bytes":0,"max_extracted_bytes":0,"max_capture_files":0,"max_capture_entries":0,"max_service_requests":0}}`
+	input := `{"limits":{"per_target_entries":0,"per_target_files":0,"file_size":0,"per_target_size":0,"archive_size":0,"path_size":0,"depth":0,"extract":{"depth":0,"objects":0,"entries":0,"object_size":0,"size":0},"analysis":{"operations":0,"matches_per_rule":0,"findings":0},"size":0,"extracted_size":0,"files":0,"entries":0,"service_requests":0},"execution":{"workers":0,"target_workers":0,"parser_timeout":"1s"}}`
 	got, err := parseResolved([]byte(input), config.Grants{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -83,34 +81,34 @@ func TestEveryBudgetPatchPreservesExplicitZero(t *testing.T) {
 }
 
 func TestServiceGrantsAndOfflineCache(t *testing.T) {
-	if _, err := parseResolved([]byte(`{"schema":"scout.config/v1","download":{"timeout":"10s"}}`), config.Grants{}, nil); err == nil {
+	if _, err := parseResolved([]byte(`{"download":{"timeout":"10s"}}`), config.Grants{}, nil); err == nil {
 		t.Fatal("download config granted its own network access")
 	}
-	got, err := parseResolved([]byte(`{"schema":"scout.config/v1","download":{"timeout":"10s","allow_loopback":true},"vulnerabilities":{"cache":"missing-file.json","endpoint":"https://api.osv.dev/v1/querybatch","max_requests":5}}`), config.Grants{Download: true}, nil)
+	got, err := parseResolved([]byte(`{"download":{"timeout":"10s","allow_loopback":true},"vulnerabilities":{"cache":"missing-file.json","endpoint":"https://api.osv.dev/v1/querybatch","max_requests":5}}`), config.Grants{Download: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Scanner.Download == nil || !got.Scanner.Download.Enabled || !got.Scanner.Download.AllowLoopback || got.Scanner.Download.Timeout != 10*time.Second || got.OSVCachePath != "missing-file.json" || got.Scanner.Vulnerabilities == nil || got.Scanner.Vulnerabilities.AllowNetwork || len(got.Scanner.Vulnerabilities.Offline) != 0 || got.Scanner.Vulnerabilities.MaxRequests != 5 {
 		t.Fatalf("grants/cache not preserved: %#v", got)
 	}
-	got, err = parseResolved([]byte(`{"schema":"scout.config/v1","vulnerabilities":{}}`), config.Grants{
+	got, err = parseResolved([]byte(`{"vulnerabilities":{}}`), config.Grants{
 		VulnerabilityNetwork: true,
 		Download:             true,
 	}, nil)
 	if err != nil || got.Scanner.Vulnerabilities == nil || !got.Scanner.Vulnerabilities.AllowNetwork || got.Scanner.Download == nil {
 		t.Fatalf("explicit grants not honored: %#v %v", got, err)
 	}
-	got, err = parseResolved([]byte(`{"schema":"scout.config/v1","vulnerabilities":{}}`), config.Grants{}, nil)
+	got, err = parseResolved([]byte(`{"vulnerabilities":{}}`), config.Grants{}, nil)
 	if err != nil || got.Scanner.Vulnerabilities == nil || got.Scanner.Vulnerabilities.AllowNetwork {
 		t.Fatalf("bundled advisories should work without granting network: %#v %v", got, err)
 	}
-	if _, err := parseResolved([]byte(`{"schema":"scout.config/v1","vulnerabilities":{"endpoint":"file:///tmp/osv"}}`), config.Grants{}, nil); err == nil {
+	if _, err := parseResolved([]byte(`{"vulnerabilities":{"endpoint":"file:///tmp/osv"}}`), config.Grants{}, nil); err == nil {
 		t.Fatal("invalid OSV endpoint accepted without a network grant")
 	}
 }
 
 func TestReviewConsentPrecedesCredentialLookup(t *testing.T) {
-	input := []byte(`{"schema":"scout.config/v1","profile":"review","review":{"provider":"chat-completions","endpoint":"https://example.com/v1/chat/completions","model":"model-v1","key_env":"SCOUT_REVIEW_KEY","quality":true,"max_requests":3,"max_input_bytes":65536,"timeout":"8s"}}`)
+	input := []byte(`{"review":{"provider":"chat-completions","endpoint":"https://example.com/v1/chat/completions","model":"model-v1","key_env":"SCOUT_REVIEW_KEY","quality":true,"max_requests":3,"max_input_bytes":65536,"timeout":"8s"},"scan":{"profile":"review"}}`)
 	calls := 0
 	lookup := func(name string) (string, bool) {
 		calls++
@@ -137,7 +135,7 @@ func TestReviewConsentPrecedesCredentialLookup(t *testing.T) {
 
 func TestReviewProviderValidation(t *testing.T) {
 	for _, provider := range []string{"anthropic", "anthropic-proxy"} {
-		got, err := parseResolved([]byte(`{"schema":"scout.config/v1","review":{"provider":"`+provider+`","endpoint":"https://example.com/v1/messages","model":"model-v1"}}`), config.Grants{SourceUpload: true}, nil)
+		got, err := parseResolved([]byte(`{"review":{"provider":"`+provider+`","endpoint":"https://example.com/v1/messages","model":"model-v1"}}`), config.Grants{SourceUpload: true}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +153,7 @@ func TestReviewProviderValidation(t *testing.T) {
 		"literal key":                 `"provider":"chat-completions","endpoint":"https://example.com","model":"m","api_key":"secret"`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := parseResolved([]byte(`{"schema":"scout.config/v1","review":{`+patch+`}}`), config.Grants{SourceUpload: true}, func(string) (string, bool) { return "", false })
+			_, err := parseResolved([]byte(`{"review":{`+patch+`}}`), config.Grants{SourceUpload: true}, func(string) (string, bool) { return "", false })
 			if err == nil {
 				t.Fatal("malformed provider accepted")
 			}
@@ -167,7 +165,7 @@ func TestReviewProviderValidation(t *testing.T) {
 }
 
 func TestReviewLoopbackAndCredentialBoundary(t *testing.T) {
-	base := `{"schema":"scout.config/v1","review":{"provider":"chat-completions","endpoint":"http://127.0.0.1:1/v1/chat/completions","model":"model-v1"`
+	base := `{"review":{"provider":"chat-completions","endpoint":"http://127.0.0.1:1/v1/chat/completions","model":"model-v1"`
 	if _, err := parseResolved([]byte(base+`}}`), config.Grants{SourceUpload: true}, nil); err == nil {
 		t.Fatal("loopback permission inferred from source-upload consent")
 	}
@@ -185,7 +183,7 @@ func TestReviewLoopbackAndCredentialBoundary(t *testing.T) {
 }
 
 func TestBedrockConsentAndExplicitCredentials(t *testing.T) {
-	const input = `{"schema":"scout.config/v1","profile":"review","review":{"provider":"bedrock","endpoint":"https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.test-v1:0/invoke","model":"anthropic.test-v1:0","aws_region":"us-east-1","access_key_env":"SCOUT_BEDROCK_ACCESS","secret_key_env":"SCOUT_BEDROCK_SECRET","session_token_env":"SCOUT_BEDROCK_SESSION","timeout":"8s"}}`
+	const input = `{"review":{"provider":"bedrock","endpoint":"https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.test-v1:0/invoke","model":"anthropic.test-v1:0","aws_region":"us-east-1","access_key_env":"SCOUT_BEDROCK_ACCESS","secret_key_env":"SCOUT_BEDROCK_SECRET","session_token_env":"SCOUT_BEDROCK_SESSION","timeout":"8s"},"scan":{"profile":"review"}}`
 	values := map[string]string{
 		"SCOUT_BEDROCK_ACCESS":  "ACCESSKEY12345",
 		"SCOUT_BEDROCK_SECRET":  "scout-secret-test-value",
@@ -257,7 +255,7 @@ func TestBedrockCredentialFailuresNeverUseAmbientCredentials(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "AMBIENTKEY12345")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "ambient-secret-test-value")
 	t.Setenv("AWS_SESSION_TOKEN", "ambient-session-test-value")
-	const base = `{"schema":"scout.config/v1","review":{"provider":"bedrock","endpoint":"https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.test-v1:0/invoke","model":"anthropic.test-v1:0"`
+	const base = `{"review":{"provider":"bedrock","endpoint":"https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.test-v1:0/invoke","model":"anthropic.test-v1:0"`
 	for _, tc := range []struct {
 		name, patch string
 		missing     bool
@@ -346,7 +344,7 @@ func TestReviewRejectsUnexpectedAWSFieldsBeforeLookup(t *testing.T) {
 	for _, provider := range []string{"chat-completions", "anthropic", "anthropic-proxy"} {
 		for _, field := range []string{"aws_region", "access_key_env", "secret_key_env", "session_token_env"} {
 			t.Run(provider+"/"+field, func(t *testing.T) {
-				input := `{"schema":"scout.config/v1","review":{"provider":"` + provider + `","endpoint":"https://example.com/v1/messages","model":"model-v1","` + field + `":""}}`
+				input := `{"review":{"provider":"` + provider + `","endpoint":"https://example.com/v1/messages","model":"model-v1","` + field + `":""}}`
 				calls := 0
 				lookup := func(string) (string, bool) { calls++; return "scout-test-key", true }
 				if got, err := parseResolved([]byte(input), config.Grants{SourceUpload: true}, lookup); err == nil || calls != 0 || !reflect.DeepEqual(got, config.Settings{}) {
@@ -355,7 +353,7 @@ func TestReviewRejectsUnexpectedAWSFieldsBeforeLookup(t *testing.T) {
 			})
 		}
 	}
-	input := `{"schema":"scout.config/v1","review":{"provider":"bedrock","endpoint":"https://bedrock-runtime.us-east-1.amazonaws.com/model/m/invoke","model":"m","aws_region":"us-east-1","access_key_env":"ACCESS","secret_key_env":"SECRET","key_env":"KEY"}}`
+	input := `{"review":{"provider":"bedrock","endpoint":"https://bedrock-runtime.us-east-1.amazonaws.com/model/m/invoke","model":"m","aws_region":"us-east-1","access_key_env":"ACCESS","secret_key_env":"SECRET","key_env":"KEY"}}`
 	calls := 0
 	lookup := func(string) (string, bool) { calls++; return "scout-test-key", true }
 	if _, err := parseResolved([]byte(input), config.Grants{SourceUpload: true}, lookup); err == nil || calls != 0 {
@@ -367,11 +365,11 @@ func TestInvalidDurationsProfilesAndPolicy(t *testing.T) {
 	for _, patch := range []string{
 		`"timeout":"tomorrow"`, `"timeout":"0s"`, `"timeout":"11m"`,
 		`"limits":{"analysis":{"parser_timeout":"11s"}}`, `"signatures":{"timeout":"11s"}`,
-		`"harness":"unknown"`, `"profile":"unknown"`, `"profile":"custom"`,
-		`"checks":{"python":false}`, `"policy":{"fail_at":"unknown"}`,
+		`"scan":{"harness":"unknown"}`, `"scan":{"profile":"unknown"}`, `"scan":{"profile":"custom"}`,
+		`"scan":{"checks":{"python":false}}`, `"policy":{"fail_on":"unknown"}`,
 		`"download":{"timeout":"3m"}`, `"review":{"provider":"chat-completions","timeout":"3m"}`,
 	} {
-		if _, err := parseResolved([]byte(`{"schema":"scout.config/v1",`+patch+`}`), config.Grants{
+		if _, err := parseResolved([]byte(`{`+patch+`}`), config.Grants{
 			Download:     true,
 			SourceUpload: true,
 		}, nil); err == nil {
@@ -383,7 +381,7 @@ func TestInvalidDurationsProfilesAndPolicy(t *testing.T) {
 func TestRemotePinsAreExplicitAndValidated(t *testing.T) {
 	revision := strings.Repeat("a", 40)
 	checksum := strings.Repeat("b", 64)
-	got, err := parseResolved([]byte(`{"schema":"scout.config/v1","remote_pins":{"https://github.com/example/repo":{"revision":"`+revision+`","sha256":"`+checksum+`"}}}`), config.Grants{}, nil)
+	got, err := parseResolved([]byte(`{"remote_pins":{"https://github.com/example/repo":{"revision":"`+revision+`","sha256":"`+checksum+`"}}}`), config.Grants{}, nil)
 	if err != nil || got.RemotePins["https://github.com/example/repo"] != (scout.RemotePin{
 		Revision: revision,
 		SHA256:   checksum,
@@ -391,14 +389,14 @@ func TestRemotePinsAreExplicitAndValidated(t *testing.T) {
 		t.Fatalf("remote pin lost: %#v %v", got.RemotePins, err)
 	}
 	for _, pins := range []string{`{"file:///tmp/input":{"sha256":"` + checksum + `"}}`, `{"https://example.com":{}}`, `{"https://example.com":{"revision":"main"}}`, `{"https://example.com":{"sha256":"short"}}`, `{"https://example.com":{"sha256":"` + checksum + `","unknown":true}}`} {
-		if _, err := parseResolved([]byte(`{"schema":"scout.config/v1","remote_pins":`+pins+`}`), config.Grants{}, nil); err == nil {
+		if _, err := parseResolved([]byte(`{"remote_pins":`+pins+`}`), config.Grants{}, nil); err == nil {
 			t.Fatalf("bad remote pin accepted: %s", pins)
 		}
 	}
 }
 
 func TestParseKeepsReviewerPassiveUntilResolve(t *testing.T) {
-	settings, err := config.Parse([]byte(`{"schema":"scout.config/v1","review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"test","key_env":"EXPLICIT_KEY"}}`), config.Grants{SourceUpload: true})
+	settings, err := config.Parse([]byte(`{"review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"test","key_env":"EXPLICIT_KEY"}}`), config.Grants{SourceUpload: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +422,7 @@ func parseResolved(data []byte, grants config.Grants, lookup func(string) (strin
 
 func TestVersionedRulepackSettingsArePassive(t *testing.T) {
 	pin := strings.Repeat("a", 64)
-	doc := `{"schema":"scout.config/v1","signatures":{"rulepack_file":"DO_NOT_OPEN.json","rulepack_sha256":"` + pin + `"}}`
+	doc := `{"signatures":{"rulepack_file":"DO_NOT_OPEN.json","rulepack_sha256":"` + pin + `"}}`
 	settings, err := config.Parse([]byte(doc), config.Grants{})
 	if err != nil || settings.RulepackPath != "DO_NOT_OPEN.json" || settings.Scanner.Signatures.RulepackSHA256 != pin || len(settings.Scanner.Signatures.Rulepack) != 0 || settings.ExtraRulesPath != "" {
 		t.Fatalf("rulepack paths/data resolved during passive parse: %+v error=%v", settings, err)

@@ -96,3 +96,12 @@ func (p PreparedDocument) Write(w io.Writer, format Format) error {
 
 	return writePrepared(w, format, *p.document)
 }
+
+// WriteIndentedJSON writes the validated snapshot with two-space indentation.
+func (p PreparedDocument) WriteIndentedJSON(w io.Writer) error {
+	if p.document == nil || w == nil {
+		return errors.New("unprepared report or nil writer")
+	}
+
+	return writeEncodedDocument(w, *p.document)
+}

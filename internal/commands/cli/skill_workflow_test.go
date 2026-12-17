@@ -24,7 +24,7 @@ func TestSkillWorkflowIsPartOfOrdinaryScan(t *testing.T) {
 
 	for _, extra := range [][]string{nil, {"--environment"}} {
 		yamlPath := filepath.Join(t.TempDir(), "report.yaml")
-		args := []string{"scan", "--profile", "custom", "--checks", "none", "--scope", "selected", "--format", "json", "--report", "yaml=" + yamlPath}
+		args := []string{"scan", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json", "--report", "yaml=" + yamlPath}
 		args = append(append(args, extra...), root)
 
 		var out, diagnostics bytes.Buffer

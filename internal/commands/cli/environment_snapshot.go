@@ -223,7 +223,7 @@ func parseSnapshotRequest(mode string, args []string, stderr io.Writer, snapshot
 		return r, "", nil, err
 	}
 
-	if snapshotPath == "" || len(r.targets) != 0 {
+	if len(r.targets) != 0 {
 		return r, "", nil, errors.New("snapshot requires --snapshot and uses named local --root inputs")
 	}
 
@@ -239,16 +239,8 @@ func parseSnapshotRequest(mode string, args []string, stderr io.Writer, snapshot
 		}
 	}
 
-	if len(inputs) > scout.MaxScanTargets || len(inputs) == 0 && mode != "compare" || empty && len(inputs) != 0 {
+	if len(inputs) > scout.MaxScanTargets || len(inputs) == 0 && mode != "compare" {
 		return r, "", nil, fmt.Errorf("select 1..%d named roots for creation; compare can reuse the saved selection", scout.MaxScanTargets)
-	}
-
-	if candidate != "" && (len(inputs) != 0 || empty || save != "") {
-		return r, "", nil, errors.New("--candidate cannot be combined with --root, --empty or --save-candidate")
-	}
-
-	if save != "" && empty {
-		return r, "", nil, errors.New("--save-candidate requires at least one current root")
 	}
 
 	if mode == "compare" {

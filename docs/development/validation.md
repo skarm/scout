@@ -20,6 +20,23 @@ Go tests do not require Python.
 
 Make test targets use `-vet=off`; linting runs separately.
 
+## CLI
+
+Run these checks locally when changing commands, flags, compatibility rules,
+generators or CLI documentation. Standard test targets, CI and release workflows
+do not run them.
+
+- `make check-cli` needs only Go and Make. It checks help, option compatibility,
+  documentation examples, the generated reference, both JSON schemas and all
+  three completion scripts against the registry.
+- `make check-cli-full` runs the fast checks once and also tests both binaries,
+  enumerates check selections and exercises completions in Bash, Zsh and Fish.
+  It requires native dependencies and all three shells.
+
+After editing the registry, run `make generate-cli` and review the diff before
+running the full check. Neither check rewrites published files. The tests parse
+shell examples from the guides without executing them.
+
 ## Binary and recorded evidence
 
 ```sh

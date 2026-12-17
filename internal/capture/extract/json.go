@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/report"
 )
@@ -46,6 +47,10 @@ func jsonCandidate(name, data string) bool {
 // not actual key/value strings, are used in provenance to avoid secret leakage.
 func extractJSON(o *operation, offset int) error {
 	text := o.parent.file.Content()
+	if o.b.repository && artifact.RepositoryJSONC(o.parent.file.Metadata().Path) {
+		text = jsonconfig.MaskComments(text, true)
+	}
+
 	decoder := json.NewDecoder(contextReader{ctx: o.b.ctx, r: strings.NewReader(text[offset:])})
 	decoder.UseNumber()
 

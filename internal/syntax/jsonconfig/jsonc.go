@@ -48,16 +48,21 @@ func parseCommentedJSON(ctx context.Context, text string, trailingCommas bool) (
 		return nil, &Error{Code: codeInvalidUnicode}
 	}
 
+	return Parse(ctx, MaskComments(text, trailingCommas))
+}
+
+// MaskComments preserves the byte coordinates of JSONC tokens for extraction.
+func MaskComments(text string, trailingCommas bool) string {
 	clean := []byte(text)
 	if !maskJSONComments(text, clean) {
-		return nil, &Error{Code: valueSyntaxError}
+		return text
 	}
 
 	if trailingCommas {
 		maskTrailingCommas(clean)
 	}
 
-	return Parse(ctx, string(clean))
+	return string(clean)
 }
 
 func maskJSONComments(text string, clean []byte) bool {

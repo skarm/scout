@@ -12,7 +12,7 @@ import (
 )
 
 func TestIntegrationsCLI(t *testing.T) {
-	for _, args := range [][]string{{"integrations"}, {"integrations", "list"}} {
+	for _, args := range [][]string{{"integrations", "list"}, {"integrations", "list", "-f", "json"}} {
 		var out, err bytes.Buffer
 		if code := cli.Run(context.Background(), args, &out, &err); code != 0 || !json.Valid(out.Bytes()) {
 			t.Fatalf("list=%d %s", code, err.String())

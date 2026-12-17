@@ -74,6 +74,7 @@ var aliases = map[string]string{
 	"json":                   JSON,
 	"jsonl":                  JSON,
 	"ndjson":                 JSON,
+	"code-workspace":         JSON,
 	"jsonc":                  JSON,
 	"json5":                  JSON,
 	"yaml":                   YAML,

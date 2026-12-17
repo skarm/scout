@@ -65,7 +65,7 @@ func TestDeepSeekDiscoveryReadsLocalProfilesAndSkillLayouts(t *testing.T) {
 	}
 
 	// Filtering captures the flat Markdown skill by itself, without a .dsh path in the scan.
-	code, raw = runCheckpoint(t, append(args, "--kind", "skill", "--include-path", project, "--scan", "--", "--scope", "selected", "--profile", "custom", "--checks", "none", "--format", "json"))
+	code, raw = runCheckpoint(t, append(args, "--kind", "skill", "--include-path", project, "--scan", "--", "--coverage", "selected", "--profile", "custom", "--checks", "none", "--format", "json"))
 	var scan report.Document
 	if err := json.Unmarshal(raw, &scan); err != nil || scan.Validate() != nil || code != 2 {
 		t.Fatalf("invalid standalone skill scan, exit %d: %s", code, raw)

@@ -37,6 +37,7 @@ type builder struct {
 
 // Comparable fingerprints pin every option that controls an observation.
 type comparisonContract struct {
+	repository                                    string
 	schema, engine, rulepackDigest, profile, host string
 	legacyRulesVersion                            string
 	limits, extraction, analysisLimits, rules     string
@@ -101,6 +102,7 @@ func BuildWithSurfaces(ctx context.Context, before, after report.Analysis, optio
 	}
 
 	b.files()
+	b.repository()
 	b.oldComponents, b.newComponents = b.components(before, b.old), b.components(after, b.next)
 	b.componentChanges()
 	b.dependencies()
@@ -122,6 +124,7 @@ func sameContract(before, after report.Analysis) bool {
 
 func contract(r report.Analysis) comparisonContract {
 	return comparisonContract{
+		repository:         digest(r.Inspection.Repository),
 		schema:             r.SchemaVersion,
 		engine:             r.EngineVersion,
 		rulepackDigest:     r.RulepackDigest,

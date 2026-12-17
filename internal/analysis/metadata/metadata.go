@@ -27,6 +27,11 @@ const (
 const issueSourceMappingFailed = "source_mapping_failed"
 
 func Collect(ctx context.Context, docs []document.File, host string) report.MetadataReport {
+	return CollectStatic(ctx, docs, host, false)
+}
+
+// CollectStatic uses repository adapters for schema-specific field checks.
+func CollectStatic(ctx context.Context, docs []document.File, host string, repository bool) report.MetadataReport {
 	r := report.MetadataReport{
 		Files:        []report.MetadataFile{},
 		Completeness: report.Complete,
@@ -39,7 +44,7 @@ func Collect(ctx context.Context, docs []document.File, host string) report.Meta
 			break
 		}
 
-		if !collectFile(d, host, &r) {
+		if !collectFile(d, host, &r, repository) {
 			return r
 		}
 	}
@@ -47,7 +52,7 @@ func Collect(ctx context.Context, docs []document.File, host string) report.Meta
 	return r
 }
 
-func collectFile(d document.File, host string, r *report.MetadataReport) bool {
+func collectFile(d document.File, host string, r *report.MetadataReport, repository bool) bool {
 	if handled, proceed := collectMCPSnapshot(d, r); handled {
 		return proceed
 	}
@@ -72,7 +77,8 @@ func collectFile(d document.File, host string, r *report.MetadataReport) bool {
 
 		foundFrontmatter = foundFrontmatter || u.Origin == "frontmatter"
 
-		f := collectUnit(d, u, isSkill, host)
+		f := collectUnit(d, u, isSkill, host, repository)
+
 		if len(f.Issues) > 0 {
 			r.Completeness = report.Partial
 		}
@@ -118,7 +124,7 @@ func metadataUnit(u document.Unit, manifest bool) bool {
 		(u.Language == language.YAML || u.Language == language.TOML || manifest && u.Language == language.JSON)
 }
 
-func collectUnit(d document.File, u document.Unit, isSkill bool, host string) report.MetadataFile {
+func collectUnit(d document.File, u document.Unit, isSkill bool, host string, repository bool) report.MetadataFile {
 	f := report.MetadataFile{
 		Path:          d.Artifact().Metadata().Path,
 		Format:        u.Language,
@@ -136,7 +142,7 @@ func collectUnit(d document.File, u document.Unit, isSkill bool, host string) re
 	}
 
 	f.Status = report.MetadataParsedSubset
-	collectFields(d, u, t.Root, &f)
+	collectFields(d, u, t.Root, &f, repository)
 
 	if isSkill && u.Origin == "frontmatter" {
 		validateSkill(t.Root, host, &f)
@@ -145,11 +151,15 @@ func collectUnit(d document.File, u document.Unit, isSkill bool, host string) re
 	return f
 }
 
-func collectFields(d document.File, u document.Unit, root *jsonconfig.Node, f *report.MetadataFile) {
+func collectFields(d document.File, u document.Unit, root *jsonconfig.Node, f *report.MetadataFile, repository bool) {
 	for _, m := range root.Members {
 		known := slices.Contains([]string{"parameters", "name", "description", "triggers", "permissions", "license", "compatibility", "metadata", "allowed-tools", "disallowed-tools", "disable-model-invocation", "user-invocable", "context", "agent", "model", "hooks", "policy", "interface", "dependencies", "approval_policy", "sandbox_mode", "mcp_servers", "mcpServers"}, m.Key)
 		if m.Key == valueTriggers && !stringArray(m.Value) {
 			f.Issues = append(f.Issues, "trigger_declaration_type_unverified")
+		}
+
+		if repository && !known {
+			known = repositoryField(artifact.RepositoryHost(f.Path), m.Key)
 		}
 
 		if !known {
@@ -178,7 +188,17 @@ func collectFields(d document.File, u document.Unit, root *jsonconfig.Node, f *r
 				SpanSHA256: artifact.Hash([]byte(raw[at.Start:at.End])),
 			},
 		}
-		if slices.Contains([]string{"permissions", "allowed-tools", valueTriggers}, m.Key) {
+		if repository && m.Key == "permissions" && m.Value.Kind == jsonconfig.KindObject && artifact.RepositoryHost(f.Path) == "github-workflow" {
+			collectParameters(m.Value, &field)
+
+			for _, permission := range m.Value.Members {
+				if permission.Value.Kind != jsonconfig.KindString {
+					field.ItemsComplete = false
+
+					f.Issues = append(f.Issues, "permission_type_unverified")
+				}
+			}
+		} else if slices.Contains([]string{"permissions", "allowed-tools", valueTriggers}, m.Key) {
 			collectListItems(m.Value, &field)
 		}
 
@@ -312,4 +332,23 @@ func validateTools(v *jsonconfig.Node, host string, f *report.MetadataFile) {
 	if !valid {
 		f.Issues = append(f.Issues, "tool_declaration_type_unverified")
 	}
+}
+
+// These keys have a separate static adapter. Unknown fields retain the normal
+// metadata gap, including on files recognized by name.
+func repositoryField(host, key string) bool {
+	switch host {
+	case "github-workflow":
+		return slices.Contains([]string{"on", "jobs", "env", "defaults", "concurrency", "run-name"}, key)
+	case "github-action":
+		return slices.Contains([]string{"runs", "inputs", "outputs", "branding", "author"}, key)
+	case report.HostCodex:
+		return key == "notify"
+	case report.HostCopilotCLI:
+		return key == "applyTo"
+	case report.HostCursor, report.HostClaudeCode:
+		return slices.Contains([]string{"globs", "alwaysApply", "applyTo", "paths"}, key)
+	}
+
+	return false
 }

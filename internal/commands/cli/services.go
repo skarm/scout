@@ -4,7 +4,6 @@ import (
 	"errors"
 	"flag"
 	"os"
-	"strings"
 
 	"github.com/skarm/scout"
 	"github.com/skarm/scout/fetch"
@@ -95,7 +94,7 @@ func bindReviewer(fs *flag.FlagSet, p *argvPatch) {
 	r := p.values.settings.Reviewer
 	fs.BoolVar(&p.review, flagReview, p.review, "enable LLM review")
 	fs.BoolVar(&r.Settings.QualityPolicy, flagQualityReview, r.Settings.QualityPolicy, "include quality review")
-	fs.StringVar(&r.Provider.Kind, flagLLMProvider, r.Provider.Kind, "chat-completions, anthropic, anthropic-proxy or bedrock")
+	fs.StringVar(&r.Provider.Kind, flagLLMProvider, r.Provider.Kind, "review provider")
 	fs.StringVar(&r.Provider.Endpoint, flagLLMEndpoint, r.Provider.Endpoint, "explicit review endpoint")
 	fs.StringVar(&r.Provider.Model, flagLLMModel, r.Provider.Model, "explicit model")
 	fs.StringVar(&r.Provider.KeyEnv, flagLLMAPIKeyEnv, r.Provider.KeyEnv, "explicit credential variable")
@@ -116,11 +115,10 @@ func (p argvPatch) resolveServices(s *configfile.Settings) error {
 		return err
 	}
 
-	if err := p.resolveVulnerabilities(s); err != nil {
-		return err
-	}
+	p.resolveVulnerabilities(s)
+	p.resolveReview(s)
 
-	return p.resolveReview(s)
+	return nil
 }
 
 func (p argvPatch) resolveDownload(s *configfile.Settings) error {
@@ -147,15 +145,9 @@ func (p argvPatch) resolveDownload(s *configfile.Settings) error {
 
 		v.Enabled = true
 		s.Scanner.Download = &v
-	} else if p.values.revision != "" || p.values.sha256 != "" || v.AllowLoopback || v.Git || gitAuth || p.present[flagDownloadTimeout] {
-		return errors.New("download options require --allow-download")
 	}
 
 	if p.values.followExternal {
-		if !v.Enabled {
-			return errors.New("--follow-external requires --allow-download")
-		}
-
 		ext := scout.DefaultExternalOptions()
 		ext.MaxDepth = p.values.externalDepth
 		ext.MaxRequests = p.values.externalRequests
@@ -166,22 +158,12 @@ func (p argvPatch) resolveDownload(s *configfile.Settings) error {
 		}
 
 		s.Scanner.External = &ext
-	} else {
-		for name := range p.present {
-			if strings.HasPrefix(name, "external-") {
-				return errors.New("external traversal options require --follow-external")
-			}
-		}
 	}
 
 	return nil
 }
 
 func (r request) gitCredentials() (*fetch.GitCredentials, error) {
-	if r.gitAuthOrigin == "" || r.gitAuthUser == "" || r.gitTokenEnv == "" {
-		return nil, errors.New("authentication requires --git-auth-origin, --git-auth-user and --git-token-env")
-	}
-
 	token, ok := os.LookupEnv(r.gitTokenEnv)
 	if !ok || token == "" {
 		return nil, errors.New("the Git token environment variable is unset or empty")
@@ -190,7 +172,7 @@ func (r request) gitCredentials() (*fetch.GitCredentials, error) {
 	return fetch.NewGitCredentials(r.gitAuthOrigin, r.gitAuthUser, token)
 }
 
-func (p argvPatch) resolveVulnerabilities(s *configfile.Settings) error {
+func (p argvPatch) resolveVulnerabilities(s *configfile.Settings) {
 	enabled := s.Scanner.Vulnerabilities != nil
 	if p.present[flagOSV] {
 		enabled = p.vulnerabilities
@@ -209,31 +191,19 @@ func (p argvPatch) resolveVulnerabilities(s *configfile.Settings) error {
 	applyArgument(p.present, flagOSVCacheMaxAge, &v.MaxCacheAge, patch.MaxCacheAge)
 
 	s.Scanner.Vulnerabilities = nil
-	if s.OSVSnapshotDir != "" && p.values.grants.VulnerabilityNetwork {
-		return errors.New("--osv-snapshot-dir requires offline OSV checks")
-	}
-
 	if enabled || s.OSVCachePath != "" || s.OSVSnapshotDir != "" {
 		v.Enabled, v.AllowNetwork = true, p.values.grants.VulnerabilityNetwork
 		s.Scanner.Vulnerabilities = &v
-	} else if p.values.grants.VulnerabilityNetwork {
-		return errors.New("vulnerability grant requires an enabled service")
 	}
-
-	return nil
 }
 
-func (p argvPatch) resolveReview(s *configfile.Settings) error {
+func (p argvPatch) resolveReview(s *configfile.Settings) {
 	enabled := s.Reviewer != nil
 	if p.present[flagReview] {
 		enabled = p.review
 	}
 
 	if !enabled {
-		if p.reviewerFlagsPresent() {
-			return errors.New("provider options require --review")
-		}
-
 		s.Reviewer, s.Scanner.Review = nil, nil
 	} else {
 		reviewer := configfile.Reviewer{Provider: review.DefaultProviderSpec(), Settings: review.DefaultOptions()}
@@ -246,12 +216,6 @@ func (p argvPatch) resolveReview(s *configfile.Settings) error {
 		reviewer.Provider.Timeout = reviewer.Settings.Timeout
 		s.Reviewer = &reviewer
 	}
-
-	if p.values.grants.SourceUpload && s.Reviewer == nil {
-		return errors.New("source-upload grant requires an explicit reviewer")
-	}
-
-	return nil
 }
 
 func (p argvPatch) applyReviewer(r *configfile.Reviewer) {
@@ -271,14 +235,4 @@ func (p argvPatch) applyReviewer(r *configfile.Reviewer) {
 	applyArgument(p.present, flagLLMMaxRequests, &r.Settings.MaxRequests, v.Settings.MaxRequests)
 	applyArgument(p.present, flagLLMMaxInputBytes, &r.Settings.MaxInputBytes, v.Settings.MaxInputBytes)
 	applyArgument(p.present, flagLLMTimeout, &r.Settings.Timeout, v.Settings.Timeout)
-}
-
-func (p argvPatch) reviewerFlagsPresent() bool {
-	for name := range p.present {
-		if strings.HasPrefix(name, "llm-") || name == flagQualityReview {
-			return true
-		}
-	}
-
-	return false
 }

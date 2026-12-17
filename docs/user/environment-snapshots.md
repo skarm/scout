@@ -200,14 +200,7 @@ paths differ.
 
 ## Larger environments
 
-Comparison shares Scanner aggregate capture counts between both versions. For
-example, a 2500-file environment needs more than the default 4096 captured-file
-slots for a complete pair comparison. Supply a trusted configuration outside
-the inputs via `--config`, such as:
-
-```json
-{"schema":"scout.config/v1","limits":{"max_capture_files":8192,"max_capture_entries":16384}}
-```
+Comparison divides the aggregate Scanner budgets of 12000 files and 24000 entries between the two versions. Each gets 6000 files and 12000 entries by default. Each snapshot still has its own 4096-entry limit.
 
 Byte, operation and other analysis budgets still apply. Explicit coverage gaps
 return code 2; successful creation alone does not promise that a later comparison

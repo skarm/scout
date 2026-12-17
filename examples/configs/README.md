@@ -2,7 +2,7 @@
 
 English · [Русский](README.ru.md)
 
-Choose a file with `--config`. These are ordinary `scout.config/v1` files;
+Choose a file with `--config`. These are ordinary configuration files;
 the inspection profiles remain `standard`, `review` and `custom`.
 Examples below run from the repository root with `scout` in `PATH`.
 
@@ -44,7 +44,7 @@ working directory.
 
 All shipped configurations use the conservative coverage policy. Declared
 language limitations can require review even with zero findings. If your policy
-accepts the selected language-analysis scope, explicitly add `--scope selected`;
+accepts the selected language-analysis scope, explicitly add `--coverage selected`;
 execution failures and coverage gaps still prevent a complete allow.
 
 ## Strict CI policy

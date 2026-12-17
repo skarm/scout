@@ -30,6 +30,7 @@ const (
 var errEmpty = errors.New("input contains no files")
 
 type builder struct {
+	repository      *repositoryIndex
 	limits          report.CaptureLimits
 	files           []artifact.File
 	skipped         []report.File
@@ -200,7 +201,12 @@ func (b *builder) captureOpenFile(ctx context.Context, f *os.File, name string) 
 
 	budget, code, message := b.fileBudget(before.Size())
 	if code != "" {
+		if b.repository != nil {
+			b.repository.integrity(ctx, f, name, before)
+		}
+
 		b.skip(name, "file", code, message, before.Size())
+
 		return
 	}
 
@@ -321,6 +327,27 @@ func (b *builder) visitEntry(ctx context.Context, root *rootfs.Root, dir string,
 		name = dir + "/" + name
 	}
 
+	if b.repository != nil && entry.Name() == ".git" {
+		b.repository.report.GitExcluded++
+		if dir != "." {
+			b.repository.report.Worktrees = append(b.repository.report.Worktrees, dir)
+		}
+
+		return false
+	}
+
+	if idx := b.repository; idx != nil {
+		idx.metadataBytes += len(name)
+		if entry.IsDir() {
+			idx.directories++
+		}
+
+		if idx.metadataBytes > 16<<20 || idx.directories > 32768 {
+			b.issue("repository_metadata_limit", name, "Worktree metadata or directory limit exceeded.")
+			return true
+		}
+	}
+
 	if dir != "." && b.exclusions.Active() && strings.EqualFold(entry.Name(), artifact.SkillManifest) {
 		b.skillScopeError = errSkillManifestScope
 		return true
@@ -342,6 +369,11 @@ func (b *builder) visitEntry(ctx context.Context, root *rootfs.Root, dir string,
 
 	if entry.IsDir() {
 		*queue = append(*queue, name)
+		return false
+	}
+
+	if b.repository != nil {
+		b.repository.names = append(b.repository.names, name)
 		return false
 	}
 

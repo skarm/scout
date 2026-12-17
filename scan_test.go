@@ -154,3 +154,14 @@ func basicOptions() Options {
 	o.Checks = &Checks{}
 	return o
 }
+
+func TestRepositorySignatureCaptureLimit(t *testing.T) {
+	for _, limit := range []int{1, 4096, 4097, 10_000, report.MaxArtifactEntries} {
+		o := DefaultOptions()
+		o.Limits.Capture.MaxFiles = limit
+		s, err := o.signatureOptions(Checks{YARA: true})
+		if err != nil || !s.Enabled || s.MaxFiles != limit {
+			t.Fatalf("capture limit %d: enabled=%t, signature limit=%d, error=%v", limit, s.Enabled, s.MaxFiles, err)
+		}
+	}
+}

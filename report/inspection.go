@@ -12,6 +12,8 @@ const (
 // Outcomes and completeness remain in Coverage/Validation; availability is not
 // evidence that a selected check completed or that its detection is exhaustive.
 type InspectionPlan struct {
+	// Repository identifies the worktree contract when scanning a repository.
+	Repository *RepositoryPlan `json:"repository,omitempty"`
 	// Scope describes the checks and language semantics covered by the plan.
 	Scope string `json:"scope"`
 	// Name is the resolved plan name after explicit profile selection.
@@ -87,6 +89,8 @@ type ParserCapability struct {
 // Capabilities reports the selected plan and compiled parser and signature
 // availability before execution.
 type Capabilities struct {
+	// RepositoryScopes lists the supported worktree selection modes.
+	RepositoryScopes []string `json:"repository_scopes,omitempty"`
 	// Plan describes the work selected before execution.
 	Plan InspectionPlan `json:"plan"`
 	// Parsers lists parser backends compiled into this build and their

@@ -6,6 +6,8 @@
 
 См. [автоматическую проверку передачи JSON](skill-workflows.ru.md) в примерах скиллов.
 
+Для [проверки рабочего дерева](repository.ru.md) используйте `scout scan -R ./project`. Для проверки только точек активации и их локальных зависимостей используйте `scout scan -RA ./project`. [Параметры, размеры и история](../reference/cli.ru.md#unified).
+
 ## Первая проверка
 
 Используйте `scout` из `PATH` или замените его путём к вашему бинарнику. Примеры
@@ -36,7 +38,7 @@ Scout анализирует пакет без выполнения его ко�
 scout scan --format json -- "$target"
 ```
 
-`scan` принимает до 32 входов; `batch` — другое имя той же команды. `--target-workers` задаёт параллелизм
+`scan` принимает до 32 входов. `--target-workers` задаёт параллелизм
 входов, `--workers` — анализаторов, `--timeout` ограничивает всю операцию.
 
 ## Конфигурация
@@ -179,9 +181,9 @@ OSV проверяет точные координаты захваченных 
 Чтобы добавить YARA-правила, используйте доверенный локальный пакет `scout.rulepack/v1`. Он хранит ID, версию, ABI и хеш исходника. Держите пакет вне проверяемых входов.
 
 ```sh
-scout rules pack create --id team/agent --version 1.2.3 \
+scout pack create --id team/agent --version 1.2.3 \
   --yara /ci/agent.yar --output /ci/agent-1.2.3.rulepack.json
-scout rules pack inspect --sha256 "$trusted_sha256" /ci/agent-1.2.3.rulepack.json
+scout pack inspect --type rules --sha256 "$trusted_sha256" /ci/agent-1.2.3.rulepack.json
 scout scan --rulepack /ci/agent-1.2.3.rulepack.json \
   --rulepack-sha256 "$trusted_sha256" --format json ./my-plugin
 ```

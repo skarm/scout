@@ -120,14 +120,14 @@ func TestKimiPluginSnapshotComparesDeclaredAssets(t *testing.T) {
 	checkpoint := filepath.Join(t.TempDir(), "kimi.json")
 	args := []string{
 		"discover", "--agent", report.HostKimiCode, "--home", home, "--no-project", "--system=false",
-		"--kind", "plugin", "--snapshot", checkpoint, "--", "--profile", "custom", "--checks", "none", "--scope", "selected",
+		"--kind", "plugin", "--snapshot", checkpoint, "--", "--profile", "custom", "--checks", "none", "--coverage", "selected",
 	}
 	if code, raw := runCheckpoint(t, args); code != 2 {
 		t.Fatalf("unexpected snapshot exit %d: %s", code, raw)
 	}
 
 	writeNativeFixture(t, home, base+asset, "console.log('after')\n")
-	code, raw := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--scope", "selected", "--source-diff"))
+	code, raw := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--coverage", "selected", "--source-diff"))
 	comparison := comparisonResult(t, raw)
 	if code != 2 || comparison.Before == comparison.After || len(comparison.Roots) != 1 || comparison.Roots[0].Change != "modified" {
 		t.Fatalf("comparison missed a Kimi plugin edit: exit %d: %+v", code, comparison.Roots)

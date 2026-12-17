@@ -20,6 +20,8 @@ help:
 	@printf '%s\n' \
 	  'deps        Download and verify Go modules' \
 	  'native-deps Download and verify the pinned native library if missing' \
+	  'check-cli   Check CLI registry, documentation, schemas and generated files' \
+	  'check-cli-full  Also test both builds, check selections and Bash, Zsh, Fish' \
 	  'build       Build $(BIN_DIR)/scout (prepares native library automatically)' \
 	  'build-core  Build $(BIN_DIR)/scout-core' \
 	  'build-dev   Build $(BIN_DIR)/scout-dev (prepares native library automatically)' \
@@ -99,7 +101,7 @@ lint-core:
 		target_os=$${platform%/*}; target_arch=$${platform#*/}; \
 		printf '\nLint core: %s\n' "$$platform"; \
 		GOOS="$$target_os" GOARCH="$$target_arch" CGO_ENABLED=0 \
-			$(GOLANGCI_LINT) run -v --allow-serial-runners --config .golangci.yml --build-tags=coreonly,acceptance ./... || status=1; \
+			$(GOLANGCI_LINT) run -v --allow-serial-runners --config .golangci.yml --build-tags=coreonly,acceptance,clicheck ./... || status=1; \
 	done; \
 	exit "$$status"
 
@@ -108,3 +110,21 @@ lint-nocgo:
 
 lint-native:
 	$(NATIVE) $(GOLANGCI_LINT) run -v --allow-serial-runners --config .golangci.yml --build-tags=$(NATIVE_TAGS),acceptance ./...
+
+CLI_CHECK := $(GO) test -mod=readonly -tags=coreonly,clicheck -count=1
+
+.PHONY: check-cli check-cli-full
+check-cli:
+	$(CLI_CHECK) -run '^TestCLIContract' ./internal/commands/cli
+
+check-cli-full: build build-core
+	SCOUT_CLI_BIN_DIR="$$(cd "$(BIN_DIR)" && pwd)" $(CLI_CHECK) -run '^TestCLI(Contract|Integration)' ./internal/commands/cli
+
+.PHONY: generate-cli
+generate-cli: ## Regenerate CLI reference, JSON schemas and completion scripts
+	@set -eu; mkdir -p schemas docs/reference completions $(BIN_DIR); \
+	$(GO) build -mod=readonly -tags=coreonly -o $(BIN_DIR)/scout-gen ./cmd/scout; \
+	$(BIN_DIR)/scout-gen generate docs > docs/reference/options.md; \
+	$(BIN_DIR)/scout-gen generate schema > schemas/scout.cli.schema.json; \
+	$(BIN_DIR)/scout-gen generate config-schema > schemas/scout.config.schema.json; \
+	for shell in bash zsh fish; do $(BIN_DIR)/scout-gen completion $$shell > completions/scout.$$shell; done

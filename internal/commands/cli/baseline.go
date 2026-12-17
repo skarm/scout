@@ -51,24 +51,20 @@ func parseBaselineArguments(args []string, stderr io.Writer) (baselineArguments,
 	fs.StringVar(&a.destination, flagOutput, "", "operator baseline destination; optional with --dry-run")
 	fs.StringVar(&a.reason, flagReason, "", "operator justification; renew preserves the reason when omitted")
 	fs.StringVar(&a.expiry, flagExpires, "", "future RFC3339 expiry; renew must extend the selected expiry")
-	fs.Var(&a.fingerprints, flagFingerprint, "select an exact finding fingerprint for approve/renew; repeatable; omitted selects all")
+
+	if a.operation != "create" {
+		fs.Var(&a.fingerprints, flagFingerprint, "select an exact finding fingerprint for approve/renew; repeatable; omitted selects all")
+	}
+
 	fs.BoolVar(&a.dryRun, flagDryRun, false, "print a change preview without writing a baseline")
-	fs.StringVar(&a.format, flagFormat, "json", "dry-run preview format: json or yaml")
+	fs.StringVar(&a.format, flagFormat, "json", "dry-run preview format")
 
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return a, err
 	}
 
-	if fs.NArg() != 0 || a.from == "" || a.destination == "" && !a.dryRun {
-		return a, errors.New("baseline requires --from and either --output or --dry-run")
-	}
-
-	if !structuredFormat(a.format) || !a.dryRun && a.format != "json" {
-		return a, errors.New("baseline --format json|yaml applies to --dry-run previews")
-	}
-
-	if a.operation == "create" && len(a.fingerprints) != 0 {
-		return a, errors.New("--fingerprint requires approve or renew")
+	if fs.NArg() != 0 {
+		return a, errors.New("baseline takes no positional arguments")
 	}
 
 	seen := make(map[string]bool, len(a.fingerprints))

@@ -197,10 +197,18 @@ func canonicalScalar(out []byte, value reflect.Value) ([]byte, error) {
 }
 
 func canonicalStruct(out []byte, value reflect.Value, flush func([]byte) []byte) ([]byte, error) {
-	out = append(out, '{')
+	out, err := canonicalMembers(append(out, '{'), value, fieldsFor(value.Type()), flush)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(out, '}'), nil
+}
+
+func canonicalMembers(out []byte, value reflect.Value, fields []canonicalField, flush func([]byte) []byte) ([]byte, error) {
 	count := 0
 
-	for _, field := range fieldsFor(value.Type()) {
+	for _, field := range fields {
 		child := value.Field(field.index)
 		if field.zero && child.IsZero() || field.empty && emptyJSONValue(child) {
 			continue
@@ -222,7 +230,7 @@ func canonicalStruct(out []byte, value reflect.Value, flush func([]byte) []byte)
 		}
 	}
 
-	return append(out, '}'), nil
+	return out, nil
 }
 
 func emptyJSONValue(value reflect.Value) bool {
@@ -240,7 +248,14 @@ func canonicalSequence(out []byte, value reflect.Value, field string, flush func
 	}
 
 	out = append(out, '[')
+
 	if unorderedCollection(field) {
+		if flush != nil && value.Len() > 1 {
+			if files, ok := value.Interface().([]FileCoverage); ok {
+				return canonicalCoverageFiles(out, files, flush)
+			}
+		}
+
 		return canonicalSet(out, value, flush)
 	}
 
@@ -342,6 +357,68 @@ func canonicalOrdered(out []byte, value reflect.Value, flush func([]byte) []byte
 		out, err = canonicalValue(out, value.Index(i), "", flush)
 		if err != nil {
 			return nil, err
+		}
+	}
+
+	return append(out, ']'), nil
+}
+
+// The first sorted member of FileCoverage is the often identical checks array.
+// Sort on that complete JSON member and the remaining members separately so
+// the digest still covers every byte without a report-sized sorting buffer.
+func canonicalCoverageFiles(out []byte, files []FileCoverage, flush func([]byte) []byte) ([]byte, error) {
+	value := reflect.ValueOf(files)
+	fields := fieldsFor(value.Type().Elem())
+
+	if fields[0].name != "checks" || fields[0].empty || fields[0].zero {
+		return canonicalSet(out, value, flush)
+	}
+
+	type row struct{ prefix, suffix []byte }
+
+	rows := make([]row, len(files))
+
+	var prefix []byte
+
+	for i := range files {
+		item := value.Index(i)
+		if i == 0 || !slices.Equal(files[i-1].Checks, files[i].Checks) {
+			var err error
+
+			prefix, err = canonicalMembers([]byte{'{'}, item, fields[:1], nil)
+			if err != nil {
+				return nil, err
+			}
+
+			prefix = append(prefix, ',')
+		}
+
+		rest, err := canonicalMembers(nil, item, fields[1:], nil)
+		if err != nil {
+			return nil, err
+		}
+
+		rows[i] = row{prefix: prefix, suffix: append(rest, '}')}
+	}
+
+	slices.SortFunc(rows, func(a, b row) int {
+		if cmp := bytes.Compare(a.prefix, b.prefix); cmp != 0 {
+			return cmp
+		}
+
+		return bytes.Compare(a.suffix, b.suffix)
+	})
+
+	for i, r := range rows {
+		if i > 0 {
+			out = append(out, ',')
+		}
+
+		out = append(out, r.prefix...)
+		out = append(out, r.suffix...)
+
+		if len(out) >= canonicalChunkSize {
+			out = flush(out)
 		}
 	}
 

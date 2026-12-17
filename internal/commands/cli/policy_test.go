@@ -35,7 +35,7 @@ func TestPolicyShadowUsesOnlyTheSavedRunAndExplicitPolicies(t *testing.T) {
 		}
 		return code, out.Bytes()
 	}
-	_, raw := runCommand("scan", "--profile", "custom", "--checks", "none", "--scope", "selected", "--format", "json", source)
+	_, raw := runCommand("scan", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json", source)
 	var scanned report.Document
 	if err := json.Unmarshal(raw, &scanned); err != nil {
 		t.Fatal(err)
@@ -73,10 +73,10 @@ func TestPolicyShadowUsesOnlyTheSavedRunAndExplicitPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	write(current, []byte(`{"schema":"scout.config/v1","policy":{"scope":"selected","fail_at":"info"},"signatures":{"rules_file":"missing.yar"}}`))
+	write(current, []byte(`{"policy":{"fail_on":"info"},"signatures":{"rules_file":"missing.yar"},"scan":{"coverage":"selected"}}`))
 	trialConfig, err := json.Marshal(map[string]any{
-		"schema": "scout.config/v1",
-		"policy": map[string]string{"scope": "selected", "fail_at": "info", "baseline": approvedPath},
+		"scan":   map[string]string{"coverage": "selected"},
+		"policy": map[string]string{"fail_on": "info", "baseline": approvedPath},
 	})
 	if err != nil {
 		t.Fatal(err)

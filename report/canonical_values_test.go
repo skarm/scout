@@ -118,3 +118,29 @@ type canonicalOmissionValue struct {
 }
 
 func (customCanonicalInteger) MarshalJSON() ([]byte, error) { return []byte(`"override"`), nil }
+
+func TestRepositoryCanonicalFileCoverage(t *testing.T) {
+	checks := []FileCheck{{AnalyzerID: "z", Status: "completed"}, {AnalyzerID: "a", Status: "not_applicable"}}
+	files := []FileCoverage{
+		{Path: "z", Checks: checks, Gaps: []string{"<gap>"}},
+		{Path: "a", Checks: append([]FileCheck(nil), checks...)},
+		{Path: "b", Checks: []FileCheck{checks[1], checks[0]}},
+		{Path: "c", Checks: []FileCheck{{AnalyzerID: "z", Status: "partial"}}},
+		{Path: "empty", Checks: []FileCheck{}},
+		{Path: "nil"},
+		{Path: strings.Repeat("x", canonicalChunkSize+1), Checks: checks},
+	}
+	value := reflect.ValueOf(files)
+	want, err := canonicalValue(nil, value, "files", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 0, len(want))
+	tail, err := canonicalValue(nil, value, "files", func(chunk []byte) []byte {
+		got = append(got, chunk...)
+		return chunk[:0]
+	})
+	if err != nil || !bytes.Equal(append(got, tail...), want) {
+		t.Fatalf("streamed file coverage differs from sorted canonical JSON: %v", err)
+	}
+}

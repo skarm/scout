@@ -18,21 +18,6 @@ const (
 	flagName          = "name"
 )
 
-func registryCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		return usageError(stderr, "registry requires fetch or compare")
-	}
-
-	switch args[0] {
-	case "fetch":
-		return fetchRegistry(ctx, args[1:], stdout, stderr)
-	case "compare":
-		return compareRegistry(ctx, args[1:], stdout, stderr)
-	}
-
-	return usageError(stderr, "unknown registry operation")
-}
-
 func fetchRegistry(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	o := registry.DefaultOptions()
 	fs := flag.NewFlagSet("registry fetch", flag.ContinueOnError)
@@ -80,12 +65,12 @@ func compareRegistry(ctx context.Context, args []string, stdout, stderr io.Write
 
 	path := fs.String(flagOutput, "", "comparison output file; default stdout")
 
-	format := fs.String(flagFormat, "json", "comparison format: json or yaml")
+	format := fs.String(flagFormat, "json", "comparison format")
 	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if fs.NArg() != 2 || !structuredFormat(*format) {
+	if fs.NArg() != 2 {
 		return usageError(stderr, "registry compare requires previous and current snapshots and accepts --format json|yaml")
 	}
 

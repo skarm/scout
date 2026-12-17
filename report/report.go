@@ -69,6 +69,7 @@ type (
 		Locations           []location    `json:"locations"`
 		PartialFingerprints fingerprints  `json:"partialFingerprints"`
 		Properties          any           `json:"properties"`
+		RelatedLocations    []location    `json:"relatedLocations,omitempty"`
 		CodeFlows           []codeFlow    `json:"codeFlows,omitempty"`
 	}
 
@@ -207,7 +208,12 @@ func terminal(w io.Writer, r Analysis, evaluation Evaluation) error {
 func toSARIF(r Analysis, evaluation Evaluation) sarif {
 	rules := sarifRules(r)
 	files := sarifFiles(r)
+
 	results := sarifFindings(r, evaluation, files)
+	if r.Repository != nil && len(r.Repository.Entries) > 0 {
+		rules = append(rules, rule{ID: "REPOSITORY-DECLARATION", Properties: map[string]any{"version": RepositoryVersion}, ShortDescription: sarifMessage("Static repository declaration"), FullDescription: sarifMessage("Static declarations and their local dependencies. Activation is conditional.")})
+		results = append(results, repositorySARIF(r)...)
+	}
 
 	if len(r.Semantic.Proposals) > 0 {
 		rules = append(rules, rule{

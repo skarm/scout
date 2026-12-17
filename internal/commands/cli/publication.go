@@ -8,6 +8,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/skarm/scout/internal/commands/output"
@@ -29,12 +30,12 @@ func parseStructuredArgs(name string, args []string, stderr io.Writer) (string, 
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	format := fs.String(flagFormat, "json", "output format: json or yaml")
+	format := fs.String(flagFormat, "json", "output format")
 	if err := parseFlags(fs, args); err != nil {
 		return "", err
 	}
 
-	if fs.NArg() != 0 || !structuredFormat(*format) {
+	if fs.NArg() != 0 {
 		return "", errors.New(name + " accepts --format json|yaml and no positional arguments")
 	}
 
@@ -70,10 +71,6 @@ func cliFormat(value string, allowPretty bool) (report.Format, error) {
 		return prettyFormat, nil
 	}
 
-	if value == "terminal" {
-		value = "text"
-	}
-
 	return report.ParseFormat(value)
 }
 
@@ -91,6 +88,25 @@ func (r *request) protectedInputs() []string {
 }
 
 func (r *request) outputs(allowPretty bool) ([]destination, error) {
+	if r.format == "auto" && (r.output == "" || r.output == "-") {
+		r.format = "text"
+	}
+
+	if r.format == "auto" {
+		r.format = extensionFormat(r.output)
+		if r.format == "" && !r.settingsFlags[flagFormat] {
+			r.format = "text"
+		}
+
+		if r.format == "" {
+			return nil, errors.New("--format auto requires a known output extension")
+		}
+	}
+
+	if r.output == "-" && !r.repo.approve {
+		r.output = ""
+	}
+
 	format, err := cliFormat(r.format, allowPretty)
 	if err != nil {
 		return nil, err
@@ -99,7 +115,11 @@ func (r *request) outputs(allowPretty bool) ([]destination, error) {
 	outputs := []destination{{format: format, path: r.output}}
 	for _, entry := range r.reports {
 		kind, path, ok := strings.Cut(entry, "=")
-		if !ok || path == "" {
+		if !ok {
+			kind, path = extensionFormat(entry), entry
+		}
+
+		if kind == "" || path == "" {
 			return nil, errors.New("report must be format=path")
 		}
 
@@ -124,6 +144,10 @@ func (r *request) publish(ctx context.Context, outputs []destination, doc report
 
 		if format == report.Markdown && r.compare.IncludeCapabilities {
 			return doc.WritePRSummary(w, r.pr)
+		}
+
+		if r.prettyJSON && format == report.JSON {
+			return doc.WriteIndentedJSON(w)
 		}
 
 		return doc.Write(w, format)
@@ -194,4 +218,21 @@ func resolveOutputs(outputs []destination, inputs []string) ([]destination, erro
 	}
 
 	return outputs, nil
+}
+
+func extensionFormat(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".json":
+		return "json"
+	case ".yaml", ".yml":
+		return "yaml"
+	case ".sarif":
+		return "sarif"
+	case ".md", ".markdown":
+		return "markdown"
+	case ".txt":
+		return "text"
+	default:
+		return ""
+	}
 }

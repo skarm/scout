@@ -1,0 +1,705 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "download": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_loopback": {
+          "type": "boolean"
+        },
+        "timeout": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "execution": {
+      "additionalProperties": false,
+      "properties": {
+        "parser_timeout": {
+          "type": "string"
+        },
+        "target_workers": {
+          "type": "integer"
+        },
+        "timeout": {
+          "type": "string"
+        },
+        "workers": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "limits": {
+      "additionalProperties": false,
+      "properties": {
+        "analysis": {
+          "additionalProperties": false,
+          "properties": {
+            "findings": {
+              "type": "integer"
+            },
+            "matches_per_rule": {
+              "type": "integer"
+            },
+            "operations": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "archive_size": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^[0-9]+(_[0-9]+)*(B|KB|MB|GB|KiB|MiB|GiB)?$",
+              "type": "string"
+            }
+          ]
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "entries": {
+          "type": "integer"
+        },
+        "extract": {
+          "additionalProperties": false,
+          "properties": {
+            "depth": {
+              "type": "integer"
+            },
+            "entries": {
+              "type": "integer"
+            },
+            "object_size": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^[0-9]+(_[0-9]+)*(B|KB|MB|GB|KiB|MiB|GiB)?$",
+                  "type": "string"
+                }
+              ]
+            },
+            "objects": {
+              "type": "integer"
+            },
+            "size": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^[0-9]+(_[0-9]+)*(B|KB|MB|GB|KiB|MiB|GiB)?$",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "extracted_size": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^[0-9]+(_[0-9]+)*(B|KB|MB|GB|KiB|MiB|GiB)?$",
+              "type": "string"
+            }
+          ]
+        },
+        "file_size": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^[0-9]+(_[0-9]+)*(B|KB|MB|GB|KiB|MiB|GiB)?$",
+              "type": "string"
+            }
+          ]
+        },
+        "files": {
+          "type": "integer"
+        },
+        "path_size": {
+          "type": "integer"
+        },
+        "per_target_entries": {
+          "type": "integer"
+        },
+        "per_target_files": {
+          "type": "integer"
+        },
+        "per_target_size": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^[0-9]+(_[0-9]+)*(B|KB|MB|GB|KiB|MiB|GiB)?$",
+              "type": "string"
+            }
+          ]
+        },
+        "service_requests": {
+          "type": "integer"
+        },
+        "size": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^[0-9]+(_[0-9]+)*(B|KB|MB|GB|KiB|MiB|GiB)?$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "output": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "auto",
+            "text",
+            "json",
+            "yaml",
+            "sarif",
+            "markdown",
+            "pretty"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "policy": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_globs": {
+          "type": "boolean"
+        },
+        "baseline": {
+          "type": "string"
+        },
+        "fail_on": {
+          "enum": [
+            "info",
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ],
+          "type": "string"
+        },
+        "review_below_threshold": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "remote_pins": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "revision": {
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
+              },
+              {
+                "properties": {
+                  "sha256": {
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "sha256"
+                ]
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "type": "object"
+    },
+    "repository": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "enum": [
+            "all",
+            "activation"
+          ],
+          "type": "string"
+        },
+        "files": {
+          "enum": [
+            "all",
+            "activation"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "repository_policies": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "pack": {
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "pack"
+                ]
+              },
+              {
+                "properties": {
+                  "pack_store": {
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "pack_store"
+                ]
+              }
+            ]
+          },
+          {
+            "if": {
+              "properties": {
+                "pack": {
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "pack"
+              ]
+            },
+            "then": {
+              "not": {
+                "properties": {
+                  "pack_store": {
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "pack_store"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "key": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "key"
+            ]
+          },
+          {
+            "properties": {
+              "publisher": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "publisher"
+            ]
+          },
+          {
+            "required": [
+              "version"
+            ]
+          },
+          {
+            "properties": {
+              "sha256": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "sha256"
+            ]
+          }
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "pack": {
+            "type": "string"
+          },
+          "pack_store": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "object"
+    },
+    "review": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "key_env"
+            ]
+          },
+          "then": {
+            "properties": {
+              "key_env": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "key_env"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "access_key_env"
+            ]
+          },
+          "then": {
+            "properties": {
+              "access_key_env": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "access_key_env"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "secret_key_env"
+            ]
+          },
+          "then": {
+            "properties": {
+              "secret_key_env": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "secret_key_env"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "session_token_env"
+            ]
+          },
+          "then": {
+            "properties": {
+              "session_token_env": {
+                "minLength": 1
+              }
+            },
+            "required": [
+              "session_token_env"
+            ]
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "aws_region"
+                ]
+              },
+              {
+                "required": [
+                  "access_key_env"
+                ]
+              },
+              {
+                "required": [
+                  "secret_key_env"
+                ]
+              },
+              {
+                "required": [
+                  "session_token_env"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "provider": {
+                "const": "bedrock"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "bedrock"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "key_env"
+              ]
+            }
+          }
+        }
+      ],
+      "properties": {
+        "access_key_env": {
+          "type": "string"
+        },
+        "allow_loopback": {
+          "type": "boolean"
+        },
+        "aws_region": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "key_env": {
+          "type": "string"
+        },
+        "max_input_bytes": {
+          "type": "integer"
+        },
+        "max_output_tokens": {
+          "type": "integer"
+        },
+        "max_requests": {
+          "type": "integer"
+        },
+        "max_response_bytes": {
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "chat-completions",
+            "anthropic",
+            "anthropic-proxy",
+            "bedrock"
+          ],
+          "type": "string"
+        },
+        "quality": {
+          "type": "boolean"
+        },
+        "secret_key_env": {
+          "type": "string"
+        },
+        "session_token_env": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "scan": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "profile"
+            ]
+          },
+          "then": {
+            "required": [
+              "checks"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "checks"
+            ]
+          },
+          "then": {
+            "properties": {
+              "profile": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "profile"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "checks": {
+          "additionalProperties": false,
+          "properties": {
+            "patterns": {
+              "type": "boolean"
+            },
+            "python": {
+              "type": "boolean"
+            },
+            "toml": {
+              "type": "boolean"
+            },
+            "yaml": {
+              "type": "boolean"
+            },
+            "yara": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "coverage": {
+          "enum": [
+            "conservative",
+            "selected"
+          ],
+          "type": "string"
+        },
+        "harness": {
+          "enum": [
+            "auto",
+            "claude-code",
+            "codex",
+            "gemini-cli",
+            "agent-skills",
+            "cursor",
+            "copilot-cli",
+            "opencode",
+            "openclaw",
+            "grok-cli",
+            "deepseek-harness",
+            "zcode",
+            "qwen-code",
+            "kimi-code"
+          ],
+          "type": "string"
+        },
+        "profile": {
+          "enum": [
+            "standard",
+            "review",
+            "custom"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "signatures": {
+      "additionalProperties": false,
+      "properties": {
+        "rulepack_file": {
+          "type": "string"
+        },
+        "rulepack_sha256": {
+          "type": "string"
+        },
+        "rules_file": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "vulnerabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_loopback": {
+          "type": "boolean"
+        },
+        "cache": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "max_requests": {
+          "type": "integer"
+        },
+        "snapshot_dir": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "object"
+}

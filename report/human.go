@@ -119,6 +119,18 @@ func humanSummary(out *bytes.Buffer, document Document, md bool) {
 
 func decisionReason(code string) string {
 	switch code {
+	case "repository_first_review":
+		return "The selected tree declares actions or permissions that have no operator approval"
+	case "repository_changes_require_review":
+		return "Repository declarations, dependencies or selected files changed"
+	case "repository_indicator_match":
+		return "A file hash or declared domain exactly matches the operator package"
+	case "repository_pack_untrusted_or_expired":
+		return "The operator package is missing, different or expired"
+	case "repository_approval_mismatch":
+		return "This evaluation lacks the matching approved repository state"
+	case "incompatible_package_approval":
+		return "Legacy package approvals do not authorize a worktree"
 	case "policy_allowed":
 		return "The selected work completed and the evaluated policy allows admission within that scope"
 	case "finding_threshold", "severity_threshold":

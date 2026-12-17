@@ -20,20 +20,26 @@ const (
 // Options are operator-owned policy settings. A report's stored policy or
 // suppression records never substitute for these explicitly supplied approvals.
 type Options struct {
+	// Approvals supplies trusted baseline entries; nil applies no approvals.
+	Approvals *baseline.Document `json:"approvals,omitempty"`
+	// RepositoryPack pins the trusted package digest when set.
+	RepositoryPack string `json:"repository_pack,omitempty"`
 	// ID names the trusted policy; New supplies strict-v1 when it is empty.
 	ID string `json:"id"`
 	// FailAt sets the minimum unsuppressed finding severity that blocks admission.
 	FailAt report.Severity `json:"fail_at"`
-	// Approvals supplies trusted baseline entries; nil applies no approvals.
-	Approvals *baseline.Document `json:"approvals,omitempty"`
 	// ApprovedSnapshotSHA256 is a trusted comparison candidate approval.
 	ApprovedSnapshotSHA256 string `json:"approved_snapshot_sha256,omitempty"`
+	// Scope controls declared language limitations; an empty value selects ConservativeScope.
+	Scope ScopePolicy `json:"scope"`
+	// BlockRepositoryMatches blocks applicable matches instead of requesting review.
+	BlockRepositoryMatches bool `json:"block_repository_matches,omitempty"`
+	// ActivationChangesOnly limits change review to activation-related differences.
+	ActivationChangesOnly bool `json:"activation_changes_only,omitempty"`
 	// AllowGlobs permits glob approvals only when explicitly selected by the operator.
 	AllowGlobs bool `json:"allow_globs"`
 	// ReviewBelowThreshold requires review for unsuppressed findings below FailAt.
 	ReviewBelowThreshold bool `json:"review_below_threshold"`
-	// Scope controls declared language limitations; an empty value selects ConservativeScope.
-	Scope ScopePolicy `json:"scope"`
 }
 
 // ScopePolicy separates successful selected checks from exhaustive language
@@ -53,8 +59,9 @@ const gateDigestVersion = "gate-v1"
 
 // Gate is immutable after construction and safe for concurrent evaluations.
 type Gate struct {
-	options Options
-	digest  string
+	repositoryDigest string
+	options          Options
+	digest           string
 }
 
 type gateEvaluation struct {
@@ -133,6 +140,10 @@ func (g *Gate) evaluate(run report.Run, now time.Time, valid bool) report.Evalua
 	result.evaluation.PolicyDigest = g.digest
 	validateEvaluationRun(run, valid, &result)
 
+	if run.Plan.Repository != nil {
+		g.repository(run, &result, now.Unix())
+	}
+
 	if run.Operation == report.CompareOperation {
 		g.evaluateComparison(run, valid, &result)
 	}
@@ -165,7 +176,11 @@ func (g *Gate) evaluateComparison(run report.Run, valid bool, result *gateEvalua
 		return
 	}
 
-	approved := g.evaluatePackageApproval(run, valid, result)
+	approved := run.Plan.Repository == nil && g.evaluatePackageApproval(run, valid, result)
+	if run.Plan.Repository != nil && g.options.ActivationChangesOnly && run.Comparison.Repository != nil && len(run.Comparison.Repository.Changes) == 0 {
+		approved = true
+	}
+
 	if !approved && !run.Comparison.SameSnapshot {
 		result.review("changed_content_requires_review")
 	}
@@ -266,7 +281,7 @@ func (g *Gate) activeFindings(target report.TargetResult, now time.Time, result 
 	analysis := target.Analysis
 
 	active := analysis.Findings
-	if g.options.Approvals != nil {
+	if g.options.Approvals != nil && analysis.Repository == nil {
 		applied, remaining, err := baseline.Apply(analysis, *g.options.Approvals, now, g.options.AllowGlobs)
 		if err != nil {
 			result.review("baseline_application_failed")

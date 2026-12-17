@@ -434,9 +434,10 @@ func checkKnowledgeCase(ctx context.Context, o options, binary, folder, endpoint
 }
 
 func fixtureConfiguration(endpoint string, reducedCore bool) object {
+	scan := object{"profile": fixtureReviewProfile}
+
 	configuration := object{
-		"schema":  "scout.config/v1",
-		"profile": fixtureReviewProfile,
+		"scan": scan,
 		"review": object{
 			"provider":       "chat-completions",
 			"endpoint":       endpoint,
@@ -445,8 +446,8 @@ func fixtureConfiguration(endpoint string, reducedCore bool) object {
 		},
 	}
 	if reducedCore {
-		configuration["profile"] = fixtureCustomProfile
-		configuration["checks"] = object{"patterns": false, pythonCheckID: false, "yaml": false, "toml": false, "yara": false}
+		scan["profile"] = fixtureCustomProfile
+		scan["checks"] = object{"patterns": false, pythonCheckID: false, "yaml": false, "toml": false, "yara": false}
 	}
 
 	return configuration

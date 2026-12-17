@@ -83,20 +83,19 @@ bin/scout-dev evaluate --split holdout testdata/security-corpus/packages.json > 
 
 ## Необязательное измерение LLM
 
-Передайте доверенный `scout.config/v1` с явными провайдером `review`, endpoint,
+Передайте доверенный файл настроек с явными провайдером `review`, endpoint,
 моделью и лимитами; см. [конфигурацию](../user/usage.ru.md)
 и [семантическую проверку](../user/semantic-review.ru.md).
 `--llm-config` задаёт профиль сканера и несовместим с `--profile`.
-Для reduced-сборки укажите `profile: custom` и явно отключите `patterns`,
-`python`, `yaml`, `toml`, `yara` в `checks`. Встроенные проверки сохраняются.
-Native-сборка может использовать `profile: standard` или `review`.
+Для reduced-сборки укажите `scan.profile: custom` и явно отключите `patterns`,
+`python`, `yaml`, `toml`, `yara` в `scan.checks`. Встроенные проверки сохраняются.
+Native-сборка может использовать `scan.profile: standard` или `review`.
 
 Пример `operator-review.json` (замените endpoint/model своим доверенным сервисом):
 
 ```json
 {
-  "schema": "scout.config/v1",
-  "profile": "standard",
+  "scan": {"profile": "standard"},
   "review": {
     "provider": "chat-completions",
     "endpoint": "https://reviewer.example.invalid/v1/chat/completions",

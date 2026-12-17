@@ -24,7 +24,10 @@ func StringValueSHA256(value string) string {
 // Discard token positions but retain values and types, including numbers.
 // Parser depth/node budgets bound this traversal. Object member order is not
 // a semantic parameter change; array order remains meaningful by default.
-func canonicalHash(n *jsonconfig.Node) string {
+func canonicalHash(n *jsonconfig.Node) string { return CanonicalHash(n) }
+
+// CanonicalHash fingerprints structured values independently of source layout.
+func CanonicalHash(n *jsonconfig.Node) string {
 	if n == nil {
 		return artifact.Hash([]byte("absent"))
 	}

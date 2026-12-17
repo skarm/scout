@@ -84,7 +84,7 @@ func TestEvaluateCLIReviewRequiresGrantAndKeepsUsage(t *testing.T) {
 	root := t.TempDir()
 	config := filepath.Join(root, "review.json")
 	data, err := json.Marshal(map[string]any{
-		"schema": "scout.config/v1", "profile": "custom", "checks": map[string]bool{"patterns": false, "python": false, "yaml": false, "toml": false, "yara": false},
+		"scan":   map[string]any{"profile": "custom", "checks": map[string]bool{"patterns": false, "python": false, "yaml": false, "toml": false, "yara": false}},
 		"review": map[string]any{"provider": "chat-completions", "endpoint": server.URL + "/v1/chat/completions", "model": "fixture", "allow_loopback": true},
 	})
 	if err != nil {
@@ -123,7 +123,7 @@ func TestEvaluateCLIReviewRequiresGrantAndKeepsUsage(t *testing.T) {
 func TestEvaluateRejectsUnloadedRulepackBeforeProviderSetup(t *testing.T) {
 	root := t.TempDir()
 	config := filepath.Join(root, "review.json")
-	data := []byte(`{"schema":"scout.config/v1","profile":"custom","checks":{"patterns":false,"python":false,"yaml":false,"toml":false,"yara":false},"signatures":{"rulepack_file":"must-not-be-ignored.json"},"review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"fixture","key_env":"SCOUT_EVALUATION_UNUSED_KEY"}}`)
+	data := []byte(`{"signatures":{"rulepack_file":"must-not-be-ignored.json"},"review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"fixture","key_env":"SCOUT_EVALUATION_UNUSED_KEY"},"scan":{"profile":"custom","checks":{"patterns":false,"python":false,"yaml":false,"toml":false,"yara":false}}}`)
 	if err := os.WriteFile(config, data, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -43,6 +43,7 @@ type outcome struct {
 // RunOptions contains validated per-target configuration and borrowed services
 // for one execution. Zero values do not enable services.
 type RunOptions struct {
+	Repository *RepositoryPreparation
 	// Engine records the Scanner build and selected rulepack identity for this
 	// analysis.
 	Engine report.EngineIdentity

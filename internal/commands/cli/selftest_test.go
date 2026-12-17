@@ -14,7 +14,7 @@ import (
 
 func TestSelftestCLI(t *testing.T) {
 	var out, errout bytes.Buffer
-	code := cli.Run(context.Background(), []string{"selftest", "--format", "json"}, &out, &errout)
+	code := cli.Run(context.Background(), []string{"doctor", "--format", "json"}, &out, &errout)
 	var r nativecontract.Report
 	if e := json.Unmarshal(out.Bytes(), &r); e != nil {
 		t.Fatal(e, out.String(), errout.String())
@@ -26,7 +26,7 @@ func TestSelftestCLI(t *testing.T) {
 }
 
 func TestSelftestRejectsTargetsAndInvalidFlags(t *testing.T) {
-	for _, args := range [][]string{{"selftest", "target.py"}, {"selftest", "--format", "sarif"}, {"selftest", "--timeout", "0"}, {"selftest", "--python-interpreter", "/usr/bin/python"}} {
+	for _, args := range [][]string{{"doctor", "target.py"}, {"doctor", "--format", "sarif"}, {"doctor", "--timeout", "0"}, {"doctor", "--python-interpreter", "/usr/bin/python"}} {
 		var o, e bytes.Buffer
 		if got := cli.Run(context.Background(), args, &o, &e); got != 2 {
 			t.Fatal(args, got)

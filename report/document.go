@@ -123,6 +123,12 @@ func writePrepared(w io.Writer, format Format, document Document) error {
 	}
 
 	if format == JSON {
+		if document.Run.Plan.Repository != nil {
+			// Compact output keeps all per-file evidence and avoids a second
+			// full-sized buffer for indentation.
+			return json.NewEncoder(documentWriter{w}).Encode(document)
+		}
+
 		return writeEncodedDocument(w, document)
 	}
 
@@ -181,6 +187,10 @@ func documentToSARIF(document Document) documentSARIF {
 
 		part := toSARIF(analysis, targetEvaluation(document, target))
 		for _, item := range part.Runs {
+			if analysis.Repository != nil {
+				item.Properties["repository"] = analysis.Repository
+			}
+
 			item.Properties["runState"] = document.Run.State
 			item.Properties["runDigest"] = document.Run.Digest
 			item.Properties["targetID"] = target.ID
@@ -232,6 +242,18 @@ func documentText(out *bytes.Buffer, document Document, md bool) error {
 	}
 
 	humanSummary(out, document, md)
+
+	for _, t := range document.Run.Targets {
+		var delta *RepositoryDelta
+		if document.Run.Comparison != nil {
+			delta = document.Run.Comparison.Repository
+		}
+
+		if t.Role != "before" {
+			writeRepository(out, t.Analysis, delta, md)
+		}
+	}
+
 	writeEnvironment(out, document.Run.Environment, md)
 
 	for _, problem := range document.Run.Problems {
@@ -458,11 +480,19 @@ func problemCode(value string) bool {
 	return true
 }
 
-func writeDocumentBytes(w io.Writer, data []byte) error {
-	n, err := w.Write(data)
+type documentWriter struct{ io.Writer }
+
+func (w documentWriter) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
 	if err == nil && n != len(data) {
-		return io.ErrShortWrite
+		return n, io.ErrShortWrite
 	}
+
+	return n, err
+}
+
+func writeDocumentBytes(w io.Writer, data []byte) error {
+	_, err := (documentWriter{w}).Write(data)
 
 	return err
 }

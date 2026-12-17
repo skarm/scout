@@ -2,6 +2,12 @@
 
 English · [Русский](integrations.ru.md)
 
+## Before opening a worktree
+
+Follow the [repository guide](repository.md) from a trusted directory. Use [the review script](../../examples/scout-repository-review.sh) on every prepared base and PR head pair. Supply `BASE_TREE`, `HEAD_TREE`, an absolute `SCOUT_BIN` and an absolute `SCOUT_CONFIG` from the runner. Set `PR_HEAD` to `owner/project@FULL_SHA` for GitHub or `https://gitlab.example.invalid/group/project@FULL_SHA` with `PR_PLATFORM=gitlab`. Use the actual 40-character lowercase head SHA. The head here is the proposed commit before merging. Record the base commit in the job. A missing base cannot produce a comparison.
+
+For a signed policy, set `SCOUT_PROJECT_ID`, `SCOUT_PACK_STORE`, `SCOUT_PACK_KEY`, `SCOUT_PACK_PUBLISHER` and `SCOUT_PACK_SHA256` outside the candidate. Keep inputs read-only and use minimal permissions. Keep the private store, reports and state out of public artifacts. Configure the [launcher](../../examples/repo-open/main.go) with the matching trusted paths, project, version, publisher, payload digest and policy booleans. Configure `stateFile` and `stateDigest` together to recheck a local approval. A policy mismatch keeps the editor closed. Each folder gets a separate check.
+
 ## Reviewer bundles
 
 ```sh

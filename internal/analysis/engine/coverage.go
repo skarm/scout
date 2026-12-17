@@ -194,7 +194,8 @@ func reduceCoverage(ctx context.Context, r *report.Analysis) {
 		r.Coverage.Completeness = report.Partial
 	}
 
-	if len(r.Coverage.Files) == 0 || ctx.Err() != nil {
+	emptySelection := r.Repository != nil && r.Repository.Scope == "activation" && r.Repository.Enumerated && len(r.Artifact.Files) == 0 && len(r.Repository.Entries) == 0
+	if len(r.Coverage.Files) == 0 && !emptySelection || ctx.Err() != nil {
 		r.Coverage.Completeness = report.Failed
 	}
 }

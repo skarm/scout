@@ -101,7 +101,7 @@ func TestOpenClawExtensionSnapshotTracksEntrypointReplacement(t *testing.T) {
 	checkpoint := filepath.Join(t.TempDir(), "before.json")
 	args := []string{
 		"discover", "--agent", report.HostOpenClaw, "--home", home, "--openclaw-home", state, "--no-project",
-		"--system=false", "--kind", "plugin", "--snapshot", checkpoint, "--", "--profile", "custom", "--checks", "none", "--format", "json", "--scope", "selected",
+		"--system=false", "--kind", "plugin", "--snapshot", checkpoint, "--", "--profile", "custom", "--checks", "none", "--format", "json", "--coverage", "selected",
 	}
 	if code, _ := runCheckpoint(t, args); code != 2 {
 		t.Fatalf("expected a saved snapshot with partial static coverage, exit %d", code)
@@ -113,7 +113,7 @@ func TestOpenClawExtensionSnapshotTracksEntrypointReplacement(t *testing.T) {
 	writeNativeFixture(t, state, plugin+"new.js", "export default {id: 'demo'}\n")
 	writeNativeFixture(t, state, plugin+"package.json", `{"openclaw":{"extensions":["./new.js"]}}`)
 
-	code, raw := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--scope", "selected"))
+	code, raw := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--coverage", "selected"))
 	result := comparisonResult(t, raw)
 	if code != 2 || result.Before == result.After || len(result.Roots) != 1 || result.Roots[0].Change != "modified" {
 		t.Fatalf("entrypoint replacement was not reported, exit %d: %+v", code, result.Roots)

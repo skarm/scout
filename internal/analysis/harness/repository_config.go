@@ -1,0 +1,461 @@
+package harness
+
+import (
+	"net/url"
+	"path"
+	"strings"
+
+	"github.com/skarm/scout/internal/agentconfig"
+	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/report"
+
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
+)
+
+func (f *repoFile) config(root *jsonconfig.Node) {
+	switch f.host {
+	case "vscode":
+		f.workspace(root)
+	case "devcontainer":
+		f.container(root)
+	case "github-workflow", "github-action":
+		f.actions(root)
+		return
+	}
+
+	f.additionalConfig(root)
+
+	if hooks := root.Get("hooks"); hooks != nil && hooks.Kind != jsonconfig.KindString {
+		enabled := hooks.Get("enabled")
+		f.hooksConfig(hooks, root.GetOrEmpty("disableAllHooks").Bool || enabled != nil && !enabled.Bool)
+	}
+
+	for _, key := range []string{"permissions", "approval_policy", "sandbox_mode", "allowedTools", "tools", "permission"} {
+		if n := root.Get(key); n != nil {
+			f.entry(n, "permissions", key, "declared", true)
+		}
+	}
+
+	f.repoServers(root)
+}
+
+func (f *repoFile) repoServers(root *jsonconfig.Node) {
+	for _, key := range []string{"mcpServers", "mcp_servers", "mcp", "servers", "lspServers"} {
+		n := root.Get(key)
+		if key == "mcp" && f.host == report.HostOpenCode && n != nil {
+			n, _ = agentconfig.OpenCodeMCPMap(root)
+		}
+
+		if n == nil {
+			continue
+		}
+
+		if n.Kind == jsonconfig.KindString && artifact.RepositoryManifest(f.name) != "" {
+			continue
+		}
+
+		if n.Kind != jsonconfig.KindObject {
+			f.invalid("unsupported_server_config")
+			continue
+		}
+
+		for _, m := range n.Members {
+			v := m.Value
+
+			f.selector = m.Key
+			i := f.entry(v, "server", key, "configured", true)
+			f.selector = ""
+
+			if i < 0 {
+				return
+			}
+
+			if cmd := v.Get("command"); cmd != nil {
+				f.serverCommand(i, cmd, v)
+			} else if v.Get("url") != nil {
+				f.report.Entries[i].External = true
+
+				u, err := url.Parse(v.Get("url").String)
+				if err != nil || u.Hostname() == "" {
+					f.gap(i, "unknown_server_domain")
+					continue
+				}
+
+				domain := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+				f.report.Entries[i].DomainSHA256 = artifact.Hash([]byte(domain))
+			} else {
+				f.gap(i, "unsupported_server")
+			}
+		}
+	}
+}
+
+func (f *repoFile) hooksConfig(hooks *jsonconfig.Node, disabled bool) {
+	if hooks.Kind != jsonconfig.KindObject {
+		f.invalid("invalid_hooks")
+		return
+	}
+
+	for _, event := range hooks.Members {
+		if agentconfig.HookSetting(event.Key) && (f.host == report.HostGeminiCLI || f.host == report.HostQwenCode) {
+			continue
+		}
+
+		if !repositoryHookEvent(f.host, event.Key) || event.Value.Kind != jsonconfig.KindArray {
+			f.invalid("unknown_hook_event")
+			continue
+		}
+
+		for _, group := range event.Value.Elements {
+			handlers := []*jsonconfig.Node{group}
+			if nested := group.Get("hooks"); nested != nil {
+				if nested.Kind != jsonconfig.KindArray {
+					f.invalid("invalid_hook_group")
+					continue
+				}
+
+				handlers = nested.Elements
+			}
+
+			for _, h := range handlers {
+				f.hookHandler(h, event.Key, disabled)
+			}
+		}
+	}
+}
+
+func (f *repoFile) workspace(root *jsonconfig.Node) {
+	base := f.root
+	if strings.HasSuffix(f.name, ".code-workspace") {
+		folders := root.GetOrEmpty("folders").Elements
+		if len(folders) == 1 {
+			p, ok := repoPath(base, folders[0].GetOrEmpty("path").String)
+			if ok {
+				base = p
+			} else if folders[0].GetOrEmpty("path").String != "." {
+				f.invalid("unknown_workspace_folder")
+				return
+			}
+		} else if root.Get("tasks") != nil {
+			f.folders = map[string]string{}
+			for _, folder := range folders {
+				rel := folder.GetOrEmpty("path").String
+
+				dir, ok := repoPath(base, rel)
+				if rel == "." {
+					dir, ok = base, true
+				}
+
+				label := folder.GetOrEmpty("name").String
+				if label == "" {
+					label = path.Base(rel)
+				}
+
+				if !ok || f.folders[label] != "" {
+					f.invalid("ambiguous_workspace_folders")
+					return
+				}
+
+				f.folders[label] = dir
+			}
+
+			base = ""
+		}
+
+		f.debugTasks(root.Get("launch"), f.name)
+
+		root = root.Get("tasks")
+		if root != nil && root.Kind != jsonconfig.KindObject {
+			f.invalid("invalid_workspace_tasks")
+			return
+		}
+	}
+
+	f.workspaceBase = base
+	f.workspaceTasks(root, base)
+
+	if path.Base(f.name) == "launch.json" {
+		f.debugTasks(root, path.Join(path.Dir(f.name), "tasks.json"))
+	}
+}
+
+func (f *repoFile) workspaceTasks(root *jsonconfig.Node, base string) {
+	tasks := root.Get("tasks")
+	if tasks == nil && path.Base(f.name) == "tasks.json" || tasks != nil && tasks.Kind != jsonconfig.KindArray {
+		f.invalid("invalid_task_list")
+		return
+	}
+
+	for _, t := range root.GetOrEmpty("tasks").Elements {
+		f.task(t, base)
+	}
+}
+
+func (f *repoFile) debugTasks(root *jsonconfig.Node, tasks string) {
+	if root == nil {
+		return
+	}
+
+	if root.Kind != jsonconfig.KindObject || root.Get("configurations") != nil && root.Get("configurations").Kind != jsonconfig.KindArray {
+		f.invalid("invalid_debug_configurations")
+		return
+	}
+
+	for _, c := range root.GetOrEmpty("configurations").Elements {
+		if c.Kind != jsonconfig.KindObject {
+			f.invalid("invalid_debug_configuration")
+			continue
+		}
+
+		for _, key := range []string{"preLaunchTask", "postDebugTask"} {
+			if n := c.Get(key); n != nil {
+				i := f.entry(n, "debug", key, "manual_debug", false)
+				if n.Kind != jsonconfig.KindString || n.String == "" {
+					f.gap(i, "invalid_debug_task")
+					continue
+				}
+
+				f.link(i, tasks+"\x00"+n.String, "depends_on", "task_label")
+			}
+		}
+	}
+}
+
+func (f *repoFile) task(t *jsonconfig.Node, base string) {
+	event, condition := "manual", "user_request"
+
+	runOn := t.Get("runOptions").Get("runOn")
+	if runOn != nil && runOn.String == "folderOpen" {
+		event, condition = "folderOpen", "workspace_trust_and_automatic_tasks"
+	}
+
+	f.selector = t.GetOrEmpty("label").String
+	i := f.entry(t, "task", event, condition, event != "manual")
+	f.selector = ""
+
+	if i < 0 {
+		return
+	}
+
+	if options := t.Get("runOptions"); options != nil && options.Kind != jsonconfig.KindObject {
+		f.gap(i, "invalid_run_options")
+	}
+
+	if runOn != nil && runOn.String != "folderOpen" && runOn.String != "default" {
+		f.gap(i, "unknown_run_condition")
+	}
+
+	if order := t.Get("dependsOrder"); order != nil {
+		if order.String != "sequence" && order.String != "parallel" {
+			f.gap(i, "invalid_dependency_order")
+		} else {
+			f.report.Entries[i].Order = order.String
+		}
+	}
+
+	label := f.name + "\x00" + t.GetOrEmpty("label").String
+	if _, exists := f.labels[label]; exists {
+		f.labels[label] = -1
+		f.gap(i, "ambiguous_label")
+	} else {
+		f.labels[label] = i
+	}
+
+	if dep := t.Get("dependsOn"); dep != nil {
+		for _, v := range repoList(dep) {
+			f.link(i, f.name+"\x00"+v.String, "depends_on", "task_label")
+		}
+	}
+
+	typ := t.GetOrEmpty("type").String
+	if typ != "" && typ != "shell" && typ != "process" {
+		f.gap(i, "unsupported_task_type")
+	}
+
+	if t.Get("command") == nil && len(t.GetOrEmpty("dependsOn").Elements) == 0 && t.GetOrEmpty("dependsOn").String == "" {
+		f.gap(i, "task_command_missing")
+	}
+
+	f.taskCommands(t, base, i)
+}
+
+func (f *repoFile) taskCommands(t *jsonconfig.Node, base string, i int) {
+	for _, platform := range []string{"", "windows", "linux", "osx"} {
+		v := t
+		if platform != "" {
+			v = t.Get(platform)
+			if v == nil {
+				continue
+			}
+		}
+
+		cmd := v.Get("command")
+		if cmd == nil {
+			cmd = t.Get("command")
+		}
+
+		if cmd == nil {
+			continue
+		}
+
+		args := v.Get("args")
+		if args == nil {
+			args = t.Get("args")
+		}
+
+		cwd := v.Get("options").Get("cwd")
+		if cwd == nil {
+			cwd = t.Get("options").Get("cwd")
+		}
+
+		dir := f.cwd(i, base, cwd)
+		if platform != "" {
+			f.signal(i, platform)
+		}
+
+		f.command(i, dir, cmd.String, args)
+	}
+}
+
+func (f *repoFile) cwd(i int, base string, n *jsonconfig.Node) string {
+	f.workspaceBase = base
+	if base == "" {
+		if n != nil {
+			if variable, ok := strings.CutPrefix(n.String, "${workspaceFolder:"); ok {
+				label, rest, found := strings.Cut(variable, "}")
+				if dir := f.folders[label]; found && dir != "" {
+					f.workspaceBase = dir
+					if rest == "" {
+						return dir
+					}
+
+					if tail, hasSlash := strings.CutPrefix(rest, "/"); hasSlash {
+						if p, valid := repoPath(dir, tail); valid {
+							return p
+						}
+					}
+				}
+			}
+		}
+
+		f.gap(i, "ambiguous_workspace_folders")
+
+		return ""
+	}
+
+	if n == nil || n.String == "." || n.String == "${workspaceFolder}" {
+		return base
+	}
+
+	dir, ok := repoPath(base, strings.TrimPrefix(n.String, "${workspaceFolder}/"))
+	if !ok {
+		f.gap(i, "unknown_working_directory")
+		return ""
+	}
+
+	return dir
+}
+
+func repoList(n *jsonconfig.Node) []*jsonconfig.Node {
+	if n.Kind == jsonconfig.KindArray {
+		return n.Elements
+	}
+
+	return []*jsonconfig.Node{n}
+}
+
+func (f *repoFile) container(root *jsonconfig.Node) {
+	for _, key := range []string{"initializeCommand", "onCreateCommand", "updateContentCommand", "postCreateCommand", "postStartCommand", "postAttachCommand"} {
+		n := root.Get(key)
+		if n == nil {
+			continue
+		}
+
+		if n.Kind == jsonconfig.KindObject {
+			for _, m := range n.Members {
+				f.lifecycle(key, m.Value)
+			}
+		} else {
+			f.lifecycle(key, n)
+		}
+	}
+
+	for _, n := range []*jsonconfig.Node{root.Get("dockerFile"), root.Get("build").Get("dockerfile"), root.Get("dockerComposeFile")} {
+		if n == nil {
+			continue
+		}
+
+		for _, v := range repoList(n) {
+			i := f.entry(v, "container_build", "create", "local_configuration_only", true)
+			f.local(i, path.Dir(f.name), v.String, "data", "build_configuration")
+		}
+	}
+}
+
+func repoWords(v *jsonconfig.Node) []string {
+	words := make([]string, 0, len(v.Elements))
+	for _, w := range v.Elements {
+		if w.Kind != jsonconfig.KindString {
+			return nil
+		}
+
+		words = append(words, w.String)
+	}
+
+	return words
+}
+
+func (f *repoFile) lifecycle(key string, v *jsonconfig.Node) {
+	kind := "container"
+	if key == "initializeCommand" {
+		kind = "host"
+	}
+
+	i := f.entry(v, kind, key, "container_lifecycle", true)
+	if v.Kind == jsonconfig.KindArray {
+		f.argv(i, f.root, repoWords(v))
+	} else {
+		f.command(i, f.root, v.String, nil)
+	}
+}
+
+func (f *repoFile) hookHandler(h *jsonconfig.Node, event string, disabled bool) {
+	condition := "event_and_client_trust"
+	if disabled || h.GetOrEmpty("disabled").Bool {
+		condition = "disabled"
+	}
+
+	c := h.Get("command")
+	if f.host == report.HostCopilotCLI && c == nil {
+		c = h.Get("bash")
+	}
+
+	if f.host == report.HostKimiCode {
+		c = agentconfig.KimiHookCommand(h)
+	}
+
+	i := f.entry(c, "hook", event, condition, condition != "disabled")
+	if c == nil || c.Kind != jsonconfig.KindString || h.Get("type") != nil && h.Get("type").String != "command" {
+		f.gap(i, "unsupported_hook")
+		return
+	}
+
+	f.command(i, f.cwd(i, f.root, h.Get("cwd")), c.String, h.Get("args"))
+
+	if f.host == report.HostCopilotCLI && h.Get("powershell") != nil {
+		f.gap(i, "unsupported_powershell_hook")
+	}
+}
+
+func (f *repoFile) serverCommand(i int, cmd, server *jsonconfig.Node) {
+	base := f.cwd(i, f.root, server.Get("cwd"))
+	if base == "" {
+		return
+	}
+
+	if cmd.Kind == jsonconfig.KindArray {
+		f.argv(i, base, repoWords(cmd))
+	} else {
+		f.command(i, base, cmd.String, server.Get("args"))
+	}
+}

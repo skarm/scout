@@ -428,6 +428,8 @@ type budgetRange struct {
 // Analysis contains passive observations for one target. It does not contain
 // an installation decision.
 type Analysis struct {
+	// Repository records worktree evidence when repository scanning is selected.
+	Repository     *Repository     `json:"repository,omitempty"`
 	SkillWorkflows *SkillWorkflows `json:"skill_workflows,omitempty"`
 	// Inspection records the selected plan and backend availability before execution.
 	Inspection InspectionPlan `json:"inspection"`
@@ -556,8 +558,8 @@ func (s Severity) Rank() int {
 }
 
 const (
-	defaultCaptureEntries      = 8192
-	defaultCaptureFiles        = 4096
+	defaultCaptureEntries      = 24_000
+	defaultCaptureFiles        = 12_000
 	defaultCaptureFileBytes    = defaultCaptureTotalBytes
 	defaultCaptureTotalBytes   = MaxCaptureFileBytes
 	defaultCaptureArchiveBytes = 32 << 20

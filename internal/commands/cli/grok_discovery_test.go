@@ -64,7 +64,7 @@ bearer_token_file = "/some/private/token"
 		t.Fatalf("missing Grok declarations %v or enablement: %+v", want, inventory.Enablement)
 	}
 
-	code, raw = runCheckpoint(t, append(args, "--kind", "workflow", "--scan", "--", "--scope", "selected", "--profile", "custom", "--checks", "none", "--format", "json"))
+	code, raw = runCheckpoint(t, append(args, "--kind", "workflow", "--scan", "--", "--coverage", "selected", "--profile", "custom", "--checks", "none", "--format", "json"))
 	var scan report.Document
 	if err := json.Unmarshal(raw, &scan); err != nil || scan.Validate() != nil || code != 2 {
 		t.Fatalf("invalid Grok workflow scan, exit %d: %s", code, raw)

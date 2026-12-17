@@ -245,11 +245,11 @@ func TestArgvParsingIsPassiveAndRetainsExplicitFalse(t *testing.T) {
 }
 
 func TestFinalResolveDisablesConfiguredReviewBeforeCredentialAccess(t *testing.T) {
-	patch, err := parseArgv("scan", []string{"--review=false", "--profile", "basic", "--", "input"}, io.Discard, nil)
+	patch, err := parseArgv("scan", []string{"--review=false", "--profile", "custom", "--checks", "none", "--", "input"}, io.Discard, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings, err := configfile.Parse([]byte(`{"schema":"scout.config/v1","profile":"review","review":{"provider":"chat-completions","endpoint":"https://review.invalid/v1/chat/completions","model":"configured","key_env":"EXPLICIT_REVIEW_KEY"}}`), configfile.Grants{})
+	settings, err := configfile.Parse([]byte(`{"review":{"provider":"chat-completions","endpoint":"https://review.invalid/v1/chat/completions","model":"configured","key_env":"EXPLICIT_REVIEW_KEY"},"scan":{"profile":"review"}}`), configfile.Grants{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestFinalResolveChangesOnlyExplicitServiceFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings, err := configfile.Parse([]byte(`{"schema":"scout.config/v1","profile":"custom","checks":{"patterns":false,"python":false,"yaml":false,"toml":false,"yara":false},"download":{"timeout":"17s","allow_loopback":true},"review":{"provider":"chat-completions","endpoint":"https://review.invalid/v1/chat/completions","model":"configured","key_env":"EXPLICIT_REVIEW_KEY","max_input_bytes":65536}}`), patch.values.grants)
+	settings, err := configfile.Parse([]byte(`{"download":{"timeout":"17s","allow_loopback":true},"review":{"provider":"chat-completions","endpoint":"https://review.invalid/v1/chat/completions","model":"configured","key_env":"EXPLICIT_REVIEW_KEY","max_input_bytes":65536},"scan":{"profile":"custom","checks":{"patterns":false,"python":false,"yaml":false,"toml":false,"yara":false}}}`), patch.values.grants)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestFinalResolveRequiresDownloadGrantForEveryControl(t *testing.T) {
 					t.Fatal("download controls resolved unrelated credentials")
 				}
 				if grant != "true" {
-					if err == nil || !strings.Contains(err.Error(), "download options require --allow-download") {
+					if err == nil || !strings.Contains(err.Error(), "requires --allow-download") {
 						t.Fatalf("control without download consent was admitted: %v", err)
 					}
 					return
@@ -333,13 +333,13 @@ func TestFinalResolveRequiresDownloadGrantForEveryControl(t *testing.T) {
 
 func TestNamedProfilesReplaceConfiguredCustomChecks(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "operator.json")
-	if err := os.WriteFile(config, []byte(`{"schema":"scout.config/v1","profile":"custom","checks":{"patterns":false,"python":false,"yaml":false,"toml":false,"yara":false}}`), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(`{"scan":{"profile":"custom","checks":{"patterns":false,"python":false,"yaml":false,"toml":false,"yara":false}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, profile := range []string{"standard", "extended", "review", "semantic"} {
+	for _, profile := range []string{"standard", "review"} {
 		t.Run(profile, func(t *testing.T) {
 			args := []string{"--config", config, "--profile", profile}
-			if profile == "review" || profile == "semantic" {
+			if profile == "review" {
 				args = append(args, "--review", "--allow-source-upload", "--llm-provider", "chat-completions", "--llm-endpoint", "https://example.invalid/review", "--llm-model", "fixture")
 			}
 			r, err := parseRequest("scan", append(args, "--", "inert.txt"), io.Discard)
@@ -359,7 +359,7 @@ func TestNamedProfilesReplaceConfiguredCustomChecks(t *testing.T) {
 		})
 	}
 	for _, selection := range []string{"none", "python", "patterns,yaml,toml,yara"} {
-		if _, err := parseRequest("scan", []string{"--config", config, "--profile", "standard", "--checks", selection, "--", "inert.txt"}, io.Discard); err == nil || !strings.Contains(err.Error(), "named profiles") {
+		if _, err := parseRequest("scan", []string{"--config", config, "--profile", "standard", "--checks", selection, "--", "inert.txt"}, io.Discard); err == nil || !strings.Contains(err.Error(), "--profile=custom") {
 			t.Fatalf("named profile accepted partial check selection %s: %v", selection, err)
 		}
 	}
@@ -369,14 +369,14 @@ func TestNamedProfilesReplaceConfiguredCustomChecks(t *testing.T) {
 			t.Fatalf("full check selection %s inherited disabled config siblings: %+v %v", selection, r.settings.Scanner, err)
 		}
 	}
-	r, err := parseRequest("scan", []string{"--config", config, "--profile", "basic", "--checks", "python", "--", "inert.txt"}, io.Discard)
+	r, err := parseRequest("scan", []string{"--config", config, "--profile", "custom", "--checks", "python", "--", "inert.txt"}, io.Discard)
 	if err != nil || r.settings.Scanner.Profile != scout.Custom || r.settings.Scanner.Checks == nil || *r.settings.Scanner.Checks != (scout.Checks{Python: true}) {
-		t.Fatalf("legacy basic alias lost its explicit check patch: %+v %v", r.settings.Scanner.Checks, err)
+		t.Fatalf("custom profile lost its explicit check patch: %+v %v", r.settings.Scanner.Checks, err)
 	}
 }
 
-func TestBasicAliasPreservesExplicitChecks(t *testing.T) {
-	r, err := parseRequest("scan", []string{"--profile", "basic", "--checks", "patterns", "target"}, &bytes.Buffer{})
+func TestCustomProfilePreservesExplicitChecks(t *testing.T) {
+	r, err := parseRequest("scan", []string{"--profile", "custom", "--checks", "patterns", "target"}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +386,7 @@ func TestBasicAliasPreservesExplicitChecks(t *testing.T) {
 }
 
 func TestChecksSelectionReplacesConfiguredChecks(t *testing.T) {
-	settings, err := configfile.Parse([]byte(`{"schema":"scout.config/v1","profile":"custom","checks":{"python":false}}`), configfile.Grants{})
+	settings, err := configfile.Parse([]byte(`{"scan":{"profile":"custom","checks":{"python":false}}}`), configfile.Grants{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestVulnFlagSelectsService(t *testing.T) {
 
 func TestConfiguredReviewerLimitsKeepProvider(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "scout.json")
-	if err := os.WriteFile(path, []byte(`{"schema":"scout.config/v1","profile":"custom","checks":{"python":false,"yaml":false,"toml":false,"yara":false},"review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"test"}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"test"},"scan":{"profile":"custom","checks":{"python":false,"yaml":false,"toml":false,"yara":false}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r, err := parseRequest("scan", []string{"--config", path, "--allow-source-upload", "--review", "--llm-max-requests", "1", "target"}, &bytes.Buffer{})
@@ -468,7 +468,7 @@ func TestBedrockCLIUsesExplicitCredentials(t *testing.T) {
 	t.Setenv("SCOUT_TEST_ACCESS", "TESTACCESS123")
 	t.Setenv("SCOUT_TEST_SECRET", "fixture-secret-only")
 	t.Setenv("SCOUT_TEST_SESSION", "fixture-session-only")
-	common := []string{"--profile", "basic", "--review", "--allow-source-upload", "--llm-provider", "bedrock", "--llm-endpoint", "https://bedrock-runtime.us-east-1.amazonaws.com/model/test-model/invoke", "--llm-model", "test-model", "--llm-aws-region", "us-east-1", "--llm-aws-access-key-env", "SCOUT_TEST_ACCESS", "--llm-aws-secret-key-env", "SCOUT_TEST_SECRET"}
+	common := []string{"--profile", "custom", "--checks", "none", "--review", "--allow-source-upload", "--llm-provider", "bedrock", "--llm-endpoint", "https://bedrock-runtime.us-east-1.amazonaws.com/model/test-model/invoke", "--llm-model", "test-model", "--llm-aws-region", "us-east-1", "--llm-aws-access-key-env", "SCOUT_TEST_ACCESS", "--llm-aws-secret-key-env", "SCOUT_TEST_SECRET"}
 	for _, session := range []bool{false, true} {
 		args := append([]string(nil), common...)
 		if session {
@@ -501,7 +501,7 @@ func TestBedrockCLIUsesExplicitCredentials(t *testing.T) {
 
 func TestConfiguredReviewerTokenOverrideRetainsEndpoint(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "scout.json")
-	if err := os.WriteFile(path, []byte(`{"schema":"scout.config/v1","profile":"custom","checks":{"python":false,"yaml":false,"toml":false,"yara":false},"review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"test"}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"test"},"scan":{"profile":"custom","checks":{"python":false,"yaml":false,"toml":false,"yara":false}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r, err := parseRequest("scan", []string{"--config", path, "--allow-source-upload", "--llm-max-output-tokens", "4096", "target"}, &bytes.Buffer{})
@@ -515,11 +515,11 @@ func TestConfiguredReviewerTokenOverrideRetainsEndpoint(t *testing.T) {
 
 func TestConfiguredReviewerCanBeDisabledBeforeConsentAndCredentials(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "scout.json")
-	if err := os.WriteFile(path, []byte(`{"schema":"scout.config/v1","profile":"review","review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"test","key_env":"SCOUT_UNAVAILABLE_TEST_KEY"}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"review":{"provider":"chat-completions","endpoint":"https://example.invalid/v1/chat/completions","model":"test","key_env":"SCOUT_UNAVAILABLE_TEST_KEY"},"scan":{"profile":"review"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SCOUT_UNAVAILABLE_TEST_KEY", "")
-	r, err := parseRequest("scan", []string{"--config", path, "--review=false", "--profile", "basic", "target"}, &bytes.Buffer{})
+	r, err := parseRequest("scan", []string{"--config", path, "--review=false", "--profile", "custom", "--checks", "none", "target"}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}

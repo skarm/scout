@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -353,7 +354,7 @@ func TestSnapshotRelationshipChangesUseStableRootsAndCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkpoint := filepath.Join(base, "saved.json")
-	roots := []string{"--scope", "selected", "--root", "reader=" + old, "--root", "writer=" + action}
+	roots := []string{"--coverage", "selected", "--root", "reader=" + old, "--root", "writer=" + action}
 	if code, _ := runCheckpoint(t, checkpointArgs("create", checkpoint, roots...)); code != 0 {
 		t.Fatal(code)
 	}
@@ -388,7 +389,7 @@ func TestSnapshotRelationshipChangesUseStableRootsAndCoverage(t *testing.T) {
 	if result.Relationships.NotObserved != 1 {
 		t.Fatal("relationship disappearance missing", result.Relationships)
 	}
-	_, out = runCheckpoint(t, checkpointArgs("compare", persistent, append(append([]string{}, roots...), "--max-file-bytes", "1")...))
+	_, out = runCheckpoint(t, checkpointArgs("compare", persistent, append(append([]string{}, roots...), "--max-file-size", "1")...))
 	result = comparisonResult(t, out)
 	if result.Relationships.Completeness != report.Partial {
 		t.Fatal("partial relationship coverage promoted to complete")
@@ -421,7 +422,10 @@ func TestSnapshotSkillDescriptionOverlapChanges(t *testing.T) {
 	before := filepath.Join(base, "before.json")
 	withOverlap := filepath.Join(base, "with-overlap.json")
 	args := func(mode, snapshot string, extra ...string) []string {
-		return append([]string{"snapshot", mode, "--snapshot", snapshot, "--scope", "selected", "--format", "json", "--root", "skills=" + root}, extra...)
+		if !slices.Contains(extra, "--format") {
+			extra = append(extra, "--format", "json")
+		}
+		return append([]string{"snapshot", mode, "--snapshot", snapshot, "--coverage", "selected", "--root", "skills=" + root}, extra...)
 	}
 	if code, _ := runCheckpoint(t, args("create", before)); code != 0 {
 		t.Fatal(code)
@@ -540,7 +544,7 @@ func TestSnapshotSourceDiffIsExplicitBoundedAndEscaped(t *testing.T) {
 		t.Fatal("source diff budget ignored")
 	}
 
-	code, out := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--source-diff", "--format", "markdown", "--max-file-bytes", "1"))
+	code, out := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--source-diff", "--format", "markdown", "--max-file-size", "1"))
 	if code != 2 || !bytes.Contains(out, []byte("Coverage is incomplete")) ||
 		!bytes.Contains(out, []byte("Source excerpt omitted or truncated")) || bytes.Contains(out, []byte("analysis still covers captured content")) {
 		t.Fatal("truncated excerpt misrepresents incomplete analysis coverage", code)
@@ -574,7 +578,7 @@ func TestSnapshotLargeSupportedEnvironmentCanBeReopened(t *testing.T) {
 	// Compare shares capture counts between both versions; explicitly budget
 	// enough files for the pair instead of weakening the scanner's run limit.
 	config := filepath.Join(t.TempDir(), "compare-config.json")
-	if err := os.WriteFile(config, []byte(`{"schema":"scout.config/v1","limits":{"max_capture_files":8192,"max_capture_entries":16384}}`), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(`{"limits":{"files":8192,"entries":16384}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--config", config, "--output", filepath.Join(t.TempDir(), "comparison.json"))); code != 0 {
@@ -688,7 +692,7 @@ func TestSnapshotCandidateDestinationBoundaries(t *testing.T) {
 		t.Fatal("published a candidate for a rejected invocation", err)
 	}
 	// Retain partial evidence without turning it into a successful decision.
-	if code, _ := runCheckpoint(t, checkpointArgs("compare", old, "--save-candidate", candidate, "--max-file-bytes", "1")); code != 2 {
+	if code, _ := runCheckpoint(t, checkpointArgs("compare", old, "--save-candidate", candidate, "--max-file-size", "1")); code != 2 {
 		t.Fatal("partial inspection must keep exit code 2", code)
 	}
 	code, out := runCheckpoint(t, []string{"snapshot", "inspect", "--snapshot", candidate, "--format", "json"})
@@ -807,7 +811,7 @@ func TestSnapshotStandardDependencyManifestLifecycle(t *testing.T) {
 	}
 	checkpoint := filepath.Join(t.TempDir(), "saved.json")
 	args := func(mode string) []string {
-		return []string{"snapshot", mode, "--snapshot", checkpoint, "--profile", "standard", "--scope", "selected", "--format", "json"}
+		return []string{"snapshot", mode, "--snapshot", checkpoint, "--profile", "standard", "--coverage", "selected", "--format", "json"}
 	}
 	if code, data := runCheckpoint(t, append(args("create"), "--root", "dependencies="+root)); code != 0 {
 		var inspection report.Document

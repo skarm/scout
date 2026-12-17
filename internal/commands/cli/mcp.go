@@ -77,10 +77,6 @@ func (c *mcpInvocation) prepareTransport() error {
 		return c.prepareHTTP()
 	}
 
-	if c.transport != mcpTransportStdio || c.tokenEnv != "" || len(c.origins) > 0 {
-		return errors.New("invalid MCP transport/options")
-	}
-
 	return nil
 }
 
@@ -90,10 +86,6 @@ func (c *mcpInvocation) prepareHTTP() error {
 	ip := net.ParseIP(host)
 	if err != nil || ip == nil || !ip.IsLoopback() {
 		return errors.New("HTTP CLI binds numeric loopback only; use a secured reverse proxy for remote access")
-	}
-
-	if c.tokenEnv == "" {
-		return errors.New("HTTP requires --token-env")
 	}
 
 	c.options.HTTPToken = os.Getenv(c.tokenEnv)

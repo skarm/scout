@@ -62,7 +62,7 @@ func TestPortablePluginsDiscoverAndScan(t *testing.T) {
 			for _, target := range []string{root, archive} {
 				out.Reset()
 				diagnostics.Reset()
-				args := []string{"scan", "--profile", "custom", "--checks", "patterns", "--format", "json", "--scope", "selected", target}
+				args := []string{"scan", "--profile", "custom", "--checks", "patterns", "--format", "json", "--coverage", "selected", target}
 				code := cli.Run(context.Background(), args, &out, &diagnostics)
 				var document report.Document
 				if json.Unmarshal(out.Bytes(), &document) != nil || document.Validate() != nil || len(document.Run.Targets) != 1 || code != policy.Code(document) {
@@ -141,7 +141,7 @@ func TestPortableCodexNativeHookSelection(t *testing.T) {
 			if len(discovered) != 1 || discovered[0].Source != filepath.Join(root, tt.source) || discovered[0].Key != tt.key {
 				t.Fatalf("wrong native hook provenance: %+v", discovered)
 			}
-			scanFlags := []string{"--", "--profile", "custom", "--checks", "none", "--scope", "selected", "--format", "json"}
+			scanFlags := []string{"--", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json"}
 			_, raw = runCheckpoint(t, append(append(slices.Clone(args), "--scan"), scanFlags...))
 			var doc report.Document
 			if err := json.Unmarshal(raw, &doc); err != nil || doc.Validate() != nil {
@@ -155,7 +155,7 @@ func TestPortableCodexNativeHookSelection(t *testing.T) {
 				beforeArgs := append(append(slices.Clone(args), "--snapshot", checkpoint), scanFlags...)
 				runCheckpoint(t, append(beforeArgs, "--harness", report.HostAuto))
 				writeNativeFixture(t, root, tt.source, `{"hooks":`+strings.ReplaceAll(hooks, "printf ready", "printf updated")+`}`)
-				code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--scope", "selected", "--save-candidate", candidate))
+				code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--coverage", "selected", "--save-candidate", candidate))
 				comparison := comparisonResult(t, raw)
 				if code != 2 || len(comparison.Roots) != 1 || comparison.Roots[0].Change != "modified" {
 					t.Fatalf("native hook edit missing from snapshot comparison: exit %d, %+v", code, comparison.Roots)
@@ -163,7 +163,7 @@ func TestPortableCodexNativeHookSelection(t *testing.T) {
 				assertNativeGraph(t, comparison.Previous, report.HostCodex, report.ComponentHook)
 				assertNativeGraph(t, comparison.Current, report.HostCodex, report.ComponentHook)
 
-				code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--scope", "selected", "--candidate", candidate))
+				code, raw = runCheckpoint(t, checkpointArgs("compare", checkpoint, "--coverage", "selected", "--candidate", candidate))
 				archived := comparisonResult(t, raw)
 				if code != 2 || archived.Before != comparison.Before || archived.After != comparison.After {
 					t.Fatalf("archived comparison lost the Codex context: exit %d, %+v", code, archived.Roots)

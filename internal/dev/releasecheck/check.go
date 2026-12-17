@@ -314,7 +314,7 @@ func runSelftest(ctx context.Context, bin, dir string, r Report) (Report, error)
 	call, cancel := context.WithTimeout(ctx, selftestTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(call, bin, "selftest", "--format", "json", "--timeout", "90s")
+	cmd := exec.CommandContext(call, bin, "doctor", "--format", "json", "--timeout", "90s")
 	cmd.Dir = dir
 
 	cmd.Env = []string{"PATH=" + filepath.Join(dir, "empty"), "HOME=" + filepath.Join(dir, "home"), "TMPDIR=" + filepath.Join(dir, "tmp"), "LANG=C", "LC_ALL=C"}

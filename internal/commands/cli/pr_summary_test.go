@@ -36,7 +36,7 @@ func TestComparePRSummaryAndExactPackageApproval(t *testing.T) {
 	jsonFile := filepath.Join(t.TempDir(), "candidate.json")
 	compare := func(expected int, extra ...string) string {
 		t.Helper()
-		args := compareCLIArgs("--scope", "selected", "--pr-head", "Example-Org/skills.v1_test@"+commit,
+		args := compareCLIArgs("--coverage", "selected", "--pr-head", "Example-Org/skills.v1_test@"+commit,
 			"--pr-path", "skills/daily reports", "--report", "json="+jsonFile)
 		args = append(args, extra...)
 		args = append(args, before, after)
@@ -132,7 +132,7 @@ func TestCompareGitLabSummaryLinksToSourceCommit(t *testing.T) {
 	commit := strings.Repeat("a", 40)
 	for _, project := range []string{"https://gitlab.com/group/project", "http://gitlab.example.test:8443/gitlab/group/subgroup/project"} {
 		var out, stderr bytes.Buffer
-		args := compareCLIArgs("--scope", "selected", "--pr-provider", "gitlab", "--pr-head", project+"@"+commit,
+		args := compareCLIArgs("--coverage", "selected", "--pr-provider", "gitlab", "--pr-head", project+"@"+commit,
 			"--pr-path", "skills/reports", before, after)
 		if code := cli.Run(t.Context(), args, &out, &stderr); code != 1 ||
 			!strings.Contains(out.String(), project+"/-/blob/"+commit+"/skills/reports/network%20report.sh#L2") {
@@ -151,7 +151,7 @@ func TestComparePRReportsChangedDNSDestination(t *testing.T) {
 	}
 
 	var out, stderr bytes.Buffer
-	args := compareCLIArgs("--scope", "selected", "--pr-head", "example/skills@"+strings.Repeat("a", 40), before, after)
+	args := compareCLIArgs("--coverage", "selected", "--pr-head", "example/skills@"+strings.Repeat("a", 40), before, after)
 	if code := cli.Run(t.Context(), args, &out, &stderr); code != 1 ||
 		!strings.Contains(out.String(), "DNS query to `new.example.test`") || !strings.Contains(out.String(), "/lookup.sh#L2") ||
 		strings.Contains(out.String(), "old.example.test") {

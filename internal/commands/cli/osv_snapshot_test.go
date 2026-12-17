@@ -58,7 +58,7 @@ func TestOSVSnapshotCLIUsesCapturedGoVendorVersion(t *testing.T) {
 	})
 
 	var output, stderr bytes.Buffer
-	code := cli.Run(t.Context(), []string{"scan", "--profile", "basic", "--osv-snapshot-dir", snapshots, "--format", "json", target}, &output, &stderr)
+	code := cli.Run(t.Context(), []string{"scan", "--profile", "custom", "--checks", "none", "--osv-snapshot-dir", snapshots, "--format", "json", target}, &output, &stderr)
 	if code != 0 {
 		t.Fatalf("scan exit=%d: %s", code, stderr.String())
 	}

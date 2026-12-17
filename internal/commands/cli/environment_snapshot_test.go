@@ -15,6 +15,11 @@ import (
 )
 
 func checkpointArgs(mode, path string, tail ...string) []string {
+	for _, arg := range tail {
+		if arg == "--format" {
+			return append([]string{"snapshot", mode, "--snapshot", path, "--profile", "custom", "--checks", "none"}, tail...)
+		}
+	}
 	return append([]string{"snapshot", mode, "--snapshot", path, "--profile", "custom", "--checks", "none", "--format", "json"}, tail...)
 }
 
@@ -225,7 +230,7 @@ func TestEnvironmentCheckpointReportsFindingsAndIncompleteCoverage(t *testing.T)
 		t.Fatal("removed findings blocked candidate", removedCode, removal.Decision)
 	}
 	partial := filepath.Join(base, "partial.json")
-	code, _ = runCheckpoint(t, checkpointArgs("create", partial, "--max-file-bytes", "1", "--root", "notes="+root))
+	code, _ = runCheckpoint(t, checkpointArgs("create", partial, "--max-file-size", "1", "--root", "notes="+root))
 	if code != 2 {
 		t.Fatal("incomplete snapshot must retain code 2")
 	}
@@ -317,7 +322,7 @@ func TestEnvironmentCheckpointSARIF(t *testing.T) {
 	if err != nil || uri.Scheme != "file" || !strings.HasSuffix(uri.Path, "/notes space/") || loc.URI != "notes.txt" {
 		t.Fatal("finding does not resolve to its original file", loc, uri, err)
 	}
-	code, out = runCheckpoint(t, checkpointArgs("compare", saved, "--format", "sarif", "--max-file-bytes", "1"))
+	code, out = runCheckpoint(t, checkpointArgs("compare", saved, "--format", "sarif", "--max-file-size", "1"))
 	log = parse(out)
 	if code != 2 || log.Properties.EnvironmentComparison.ExitCode != 2 || len(log.Runs) != 1 ||
 		len(log.Runs[0].Invocations) != 1 || log.Runs[0].Invocations[0].ExecutionSuccessful {

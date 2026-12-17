@@ -143,6 +143,10 @@ type Component struct {
 // ComponentEdge records a declared or inferred relationship between two
 // components.
 type ComponentEdge struct {
+	// ResolutionBase is the worktree-relative directory used for a local reference.
+	ResolutionBase string `json:"resolution_base,omitempty"`
+	// Confidence qualifies repository evidence independently of activation.
+	Confidence string `json:"confidence,omitempty"`
 	// ID identifies a relationship in the component graph.
 	ID string `json:"id"`
 	// From identifies the source component of the relationship.

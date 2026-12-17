@@ -130,3 +130,16 @@ func TestPublicSignatureResultsPreserveAssignmentsAndJSON(t *testing.T) {
 }
 
 func digest(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
+func TestRepositorySignatureBudget(t *testing.T) {
+	o := signatures.DefaultOptions()
+	o.Enabled = true
+	o.MaxFiles = report.MaxArtifactEntries
+	if err := o.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	o.MaxFiles++
+	if err := o.Validate(); err == nil {
+		t.Fatal("accepted more signature inputs than the maximum inventory size")
+	}
+}

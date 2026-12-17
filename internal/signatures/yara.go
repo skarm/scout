@@ -104,8 +104,8 @@ type signatureScan struct {
 const DefaultTimeout = 3 * time.Second
 
 const (
-	// MaxFiles is the supported upper bound for the number of signature inputs.
-	MaxFiles = 4096
+	// MaxFiles lets every supported capture use its full file budget for signatures.
+	MaxFiles = scanreport.MaxArtifactEntries
 	// MaxFileBytes is the supported upper bound for a single signature input.
 	MaxFileBytes = scanreport.MaxCaptureFileBytes
 	// MaxTimeout is the longest supported deadline for one signature scan.

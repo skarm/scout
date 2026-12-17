@@ -211,7 +211,7 @@ func parseEvaluation(args []string, diag io.Writer) (evaluationInvocation, error
 	fs.BoolVar(&c.requirements.ShellHooks, "gate-shell-hooks", false, "apply numeric thresholds to shell_hooks.metrics instead of overall; requires --shell-hooks")
 	fs.BoolVar(&c.shellHooks, flagShellHooks, false, "report targeted signal metrics for shell_hooks cases labelled for eval and generated-script execution")
 	fs.StringVar(&c.shellHookRootsPath, flagShellHookRoots, "", "explicit host, shell-safe plugin path and case IDs to assume for simple hook launches; requires --shell-hooks")
-	fs.StringVar(&c.llmConfig, flagLLMConfig, "", "explicit scout.config/v1 with review provider and scanner settings")
+	fs.StringVar(&c.llmConfig, flagLLMConfig, "", "explicit configuration with review provider and scanner settings")
 	fs.StringVar(&c.labelReviewPath, flagLabelReview, "", "separate scout.corpus-review/v1 decisions bound to the exact corpus SHA-256")
 	fs.Func(flagTrustedLabelReviewer, fmt.Sprintf("explicitly trusted reviewer ID for --label-review; repeatable, at most %d", evaluation.MaxTrustedLabelReviewers), func(id string) error {
 		if id == "" || len(c.trustedLabelReviewers) >= evaluation.MaxTrustedLabelReviewers {

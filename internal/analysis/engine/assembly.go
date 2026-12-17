@@ -25,7 +25,7 @@ func (run *execution) buildAnalysis() {
 		EngineVersion:  run.options.Engine.Version,
 		RulepackDigest: run.options.Engine.RulepackDigest,
 		Dependencies:   dependencies.Collect(run.ctx, run.documents),
-		Metadata:       metadata.Collect(run.ctx, run.documents, run.options.Harness.Host),
+		Metadata:       metadata.CollectStatic(run.ctx, run.documents, run.options.Harness.Host, run.options.Repository != nil),
 		Components:     run.graph,
 		Profile:        run.options.Profile,
 		Artifact:       run.snapshot.Metadata(),
@@ -78,6 +78,11 @@ func (run *execution) buildAnalysis() {
 			"Source excerpts and credential values are omitted; file paths and content hashes may still be sensitive.",
 			"Capture is immutable after reading but is not an atomic filesystem snapshot; mounts, hard links and hostile same-user writers require external isolation.",
 		},
+	}
+
+	if p := run.options.Repository; p != nil {
+		run.analysis.Repository = p.Report
+		run.analysis.Limitations = append(run.analysis.Limitations, "Static declarations only. Installed clients, trust, runtime and execution are outside scope.")
 	}
 
 	run.analysis.Diagnostics = append(run.analysis.Diagnostics, run.hookSources.Diagnostics...)

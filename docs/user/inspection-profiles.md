@@ -146,11 +146,10 @@ In Go, set `Profile = scout.Custom` and supply a non-nil
 
 Review adds an operator-selected LLM to standard checks. Configure the endpoint, model, credentials and upload consent. OSV and quality review remain separate options. [Enable semantic review](semantic-review.md#enable-review)
 
-The CLI also accepts `basic` for built-ins-only custom, `extended` for standard and `semantic` for review. Configuration and Go use full names.
 
 ## Scope
 
 `complete` means the selected checks finished. Default conservative policy also
-requires review for declared language-analysis limitations. Explicit `--scope selected`
+requires review for declared language-analysis limitations. Explicit `--coverage selected`
 accepts those limitations but does not waive parser failures, unfinished work or
 exhausted budgets. See [language support](../reference/languages.md).

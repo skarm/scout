@@ -51,14 +51,14 @@ func (run *execution) prepare() error {
 	files := run.snapshot.Files()
 	capturedCount := len(files)
 
-	expanded, extractionErr := extract.Expand(run.ctx, files, run.options.Extraction)
+	expanded, extractionErr := extract.ExpandStatic(run.ctx, files, run.options.Extraction, run.options.Repository != nil)
 	if extractionErr != nil && run.ctx.Err() == nil {
 		return extractionErr
 	}
 
 	files = append(files, expanded.Files...)
-	documents := document.PrepareAllForHarness(run.ctx, files, run.engine.registry, run.options.Harness.Host, expanded.Report)
-	graph, documents, hookSources := harness.DiscoverWithHookSources(run.ctx, run.snapshot.Metadata().Files, documents, expanded.Report, run.options.Harness)
+	run.prepareGraph(files, expanded.Report)
+	documents, graph := run.documents, run.graph
 
 	documents, prepared := analyzer.Prepare(run.ctx, run.engine.analyzers, documents, run.options.candidateLimit(), run.options.MaxOperations)
 	documents = harness.ApplyConfigScopes(documents, graph)
@@ -74,7 +74,12 @@ func (run *execution) prepare() error {
 		inputs[i] = f.Metadata()
 	}
 
-	ledger := validation.NewWithSemantic(inputs, run.engine.rules, graph, run.options.Semantic.Enabled)
+	var repository *report.Repository
+	if run.options.Repository != nil {
+		repository = run.options.Repository.Report
+	}
+
+	ledger := validation.NewStatic(inputs, run.engine.rules, graph, validation.MaxTasks, run.options.Semantic.Enabled, repository)
 
 	results := make([]outcome, len(run.engine.analyzers))
 	for i, rule := range run.engine.rules {
@@ -83,7 +88,7 @@ func (run *execution) prepare() error {
 
 	collector := newFindingCollector(run.options.Limits.MaxFindings)
 	run.files, run.documents, run.graph, run.expanded = files, documents, graph, expanded
-	run.hookSources = hookSources
+
 	run.inputs, run.checks, run.ledger = inputs, checks, ledger
 	run.results, run.collector, run.checkOperations, run.capturedCount = results, collector, checkOperations, capturedCount
 

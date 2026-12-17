@@ -30,8 +30,8 @@ func BenchmarkPolicyShadowSavedReport(b *testing.B) {
 	}
 	saved, current, trial := filepath.Join(base, "report.json"), filepath.Join(base, "current.json"), filepath.Join(base, "trial.json")
 	for name, data := range map[string][]byte{
-		saved: raw.Bytes(), current: []byte(`{"schema":"scout.config/v1"}`),
-		trial: []byte(`{"schema":"scout.config/v1","policy":{"fail_at":"critical"}}`),
+		saved: raw.Bytes(), current: []byte(`{}`),
+		trial: []byte(`{"policy":{"fail_on":"critical"}}`),
 	} {
 		if err := os.WriteFile(name, data, 0o600); err != nil {
 			b.Fatal(err)

@@ -354,11 +354,22 @@ func (o Options) signatureOptions(c Checks) (signatures.Options, error) {
 	}
 
 	s.Timeout = o.Signatures.Timeout
-	s.MaxFiles = min(o.Limits.Capture.MaxFiles, signatures.MaxFiles)
+	s.MaxFiles = o.Limits.Capture.MaxFiles
 	s.MaxFileBytes = int(min(o.Limits.Capture.MaxFileBytes, signatures.MaxFileBytes))
 	s.MaxTotalBytes = int(max(int64(s.MaxFileBytes), o.Limits.MaxCaptureBytes))
 
 	return s, nil
+}
+
+// Validate checks the selected profile, budgets and service options without
+// opening backends. New also checks availability in the current build.
+func (o Options) Validate() error {
+	checks, err := o.selection()
+	if err != nil {
+		return err
+	}
+
+	return o.validate(checks)
 }
 
 func (o Options) validate(c Checks) error {

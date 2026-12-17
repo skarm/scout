@@ -26,7 +26,7 @@ func TestDiscoverEnvironmentRequiresOneAgentAndProjectContext(t *testing.T) {
 		}
 	}
 	base := []string{"discover", "--home", home, "--system=false", "--project", project}
-	scan := []string{"--scan", "--", "--environment", "--profile", "custom", "--checks", "none", "--format", "json", "--scope", "selected"}
+	scan := []string{"--scan", "--", "--environment", "--profile", "custom", "--checks", "none", "--format", "json", "--coverage", "selected"}
 	var out, diagnostics bytes.Buffer
 	code := cli.Run(context.Background(), append(append(append([]string{}, base...), "--agent", "claude-code"), scan...), &out, &diagnostics)
 	var document report.Document
@@ -64,7 +64,7 @@ func TestEnvironmentCommandCapabilityRequiresReviewWithoutFlowFinding(t *testing
 		}
 	}
 	var out, diagnostics bytes.Buffer
-	code := cli.Run(t.Context(), []string{"scan", "--environment", "--profile", "custom", "--checks", "none", "--scope", "selected", "--format", "json", a, b}, &out, &diagnostics)
+	code := cli.Run(t.Context(), []string{"scan", "--environment", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json", a, b}, &out, &diagnostics)
 	var doc report.Document
 	if json.Unmarshal(out.Bytes(), &doc) != nil || doc.Validate() != nil || doc.Run.Environment == nil || code != 1 || doc.Evaluation.Decision != report.Review {
 		t.Fatalf("capability CLI review failed: code=%d diagnostics=%s output=%s", code, &diagnostics, &out)

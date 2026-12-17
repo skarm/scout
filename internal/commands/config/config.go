@@ -1,18 +1,18 @@
-// Package config translates an explicitly supplied, versioned document into
+// Package config translates an explicitly supplied, configuration document into
 // caller-owned scanner and policy options. Parsing never reads files or targets.
 package config
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"reflect"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/skarm/scout"
 	"github.com/skarm/scout/fetch"
+	"github.com/skarm/scout/internal/commands/compat"
 	sigcheck "github.com/skarm/scout/internal/signatures"
 	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
@@ -22,12 +22,25 @@ import (
 	"github.com/skarm/scout/review"
 )
 
-const schema = "scout.config/v1"
-
 // Grants come from the current invocation, never from the config document.
 type Grants struct{ Download, VulnerabilityNetwork, SourceUpload bool }
 
+// RepositoryPolicy pins a signed package outside the worktree.
+type RepositoryPolicy struct {
+	File      string `json:"pack"`
+	Store     string `json:"pack_store"`
+	Key       string `json:"key"`
+	Publisher string `json:"publisher"`
+	Version   int    `json:"version"`
+	SHA256    string `json:"sha256"`
+}
+
 type Settings struct {
+	Files, Changes, Format                                   string
+	RepositoryPolicies                                       map[string]RepositoryPolicy
+	limitsSet                                                *limits
+	configured                                               map[string]bool
+	captureFilesSet, runFilesSet                             bool
 	Scanner                                                  scout.Options
 	Policy                                                   policy.Options
 	BaselinePath, OSVCachePath, ExtraRulesPath, RulepackPath string
@@ -46,12 +59,16 @@ type Reviewer struct {
 // Pointer patches distinguish an absent value from an explicit zero or false.
 // Numeric budgets remain exact; the scanner constructor owns budget validation.
 type document struct {
-	Schema          string               `json:"schema"`
-	Profile         *scout.Profile       `json:"profile"`
-	Checks          *checks              `json:"checks"`
-	Concurrency     *concurrency         `json:"concurrency"`
-	Timeout         *string              `json:"timeout"`
-	Harness         *string              `json:"harness"`
+	RepositoryPolicies map[string]RepositoryPolicy `json:"repository_policies"`
+	Scan               scanOptions                 `json:"scan"`
+	Repository         struct {
+		Files   *string `json:"files"`
+		Changes *string `json:"changes"`
+	} `json:"repository"`
+	Output struct {
+		Format *string `json:"format"`
+	} `json:"output"`
+	Execution       concurrency          `json:"execution"`
 	Policy          *policyPatch         `json:"policy"`
 	Limits          *limits              `json:"limits"`
 	Signatures      *signatures          `json:"signatures"`
@@ -61,6 +78,12 @@ type document struct {
 	Vulnerabilities *vulnerabilities     `json:"vulnerabilities"`
 }
 
+type scanOptions struct {
+	Profile  *scout.Profile      `json:"profile"`
+	Checks   *checks             `json:"checks"`
+	Harness  *string             `json:"harness"`
+	Coverage *policy.ScopePolicy `json:"coverage"`
+}
 type checks struct {
 	Patterns *bool `json:"patterns"`
 	Python   *bool `json:"python"`
@@ -69,50 +92,44 @@ type checks struct {
 	YARA     *bool `json:"yara"`
 }
 type concurrency struct {
-	Targets *int `json:"targets"`
-	Workers *int `json:"workers"`
+	Timeout       *string `json:"timeout"`
+	ParserTimeout *string `json:"parser_timeout"`
+	Targets       *int    `json:"target_workers"`
+	Workers       *int    `json:"workers"`
 }
 type policyPatch struct {
-	Scope                *policy.ScopePolicy `json:"scope"`
-	FailAt               *report.Severity    `json:"fail_at"`
-	ReviewBelowThreshold *bool               `json:"review_below_threshold"`
-	Baseline             *string             `json:"baseline"`
-	AllowGlobs           *bool               `json:"allow_globs"`
+	FailAt               *report.Severity `json:"fail_on"`
+	ReviewBelowThreshold *bool            `json:"review_below_threshold"`
+	Baseline             *string          `json:"baseline"`
+	AllowGlobs           *bool            `json:"allow_globs"`
 }
 type limits struct {
-	Capture            *captureLimits    `json:"capture"`
-	Extraction         *extractionLimits `json:"extraction"`
+	MaxCaptureFiles    *int              `json:"files"`
+	MaxCaptureEntries  *int              `json:"entries"`
+	MaxCaptureBytes    *int64            `json:"size"`
+	MaxExtractedBytes  *int64            `json:"extracted_size"`
+	MaxServiceRequests *int              `json:"service_requests"`
+	MaxEntries         *int              `json:"per_target_entries"`
+	MaxFiles           *int              `json:"per_target_files"`
+	MaxFileBytes       *int64            `json:"file_size"`
+	MaxTotalBytes      *int64            `json:"per_target_size"`
+	MaxArchiveBytes    *int64            `json:"archive_size"`
+	MaxPathBytes       *int              `json:"path_size"`
+	MaxDepth           *int              `json:"depth"`
+	Extraction         *extractionLimits `json:"extract"`
 	Analysis           *analysisLimits   `json:"analysis"`
-	Retention          *retentionLimits  `json:"retention"`
-	MaxCaptureBytes    *int64            `json:"max_capture_bytes"`
-	MaxExtractedBytes  *int64            `json:"max_extracted_bytes"`
-	MaxCaptureFiles    *int              `json:"max_capture_files"`
-	MaxCaptureEntries  *int              `json:"max_capture_entries"`
-	MaxServiceRequests *int              `json:"max_service_requests"`
-}
-type captureLimits struct {
-	MaxEntries      *int   `json:"max_entries"`
-	MaxFiles        *int   `json:"max_files"`
-	MaxFileBytes    *int64 `json:"max_file_bytes"`
-	MaxTotalBytes   *int64 `json:"max_total_bytes"`
-	MaxArchiveBytes *int64 `json:"max_archive_bytes"`
-	MaxPathBytes    *int   `json:"max_path_bytes"`
-	MaxDepth        *int   `json:"max_depth"`
 }
 type extractionLimits struct {
-	MaxDepth       *int   `json:"max_depth"`
-	MaxObjects     *int   `json:"max_objects"`
-	MaxEntries     *int   `json:"max_entries"`
-	MaxObjectBytes *int64 `json:"max_object_bytes"`
-	MaxTotalBytes  *int64 `json:"max_total_bytes"`
+	MaxDepth       *int   `json:"depth"`
+	MaxObjects     *int   `json:"objects"`
+	MaxEntries     *int   `json:"entries"`
+	MaxObjectBytes *int64 `json:"object_size"`
+	MaxTotalBytes  *int64 `json:"size"`
 }
 type analysisLimits struct {
-	MaxOperations     *uint64 `json:"max_operations"`
-	MaxMatchesPerRule *int    `json:"max_matches_per_rule"`
-	ParserTimeout     *string `json:"parser_timeout"`
-}
-type retentionLimits struct {
-	MaxFindings *int `json:"max_findings"`
+	MaxOperations     *uint64 `json:"operations"`
+	MaxMatchesPerRule *int    `json:"matches_per_rule"`
+	MaxFindings       *int    `json:"findings"`
 }
 type signatures struct {
 	RulesFile      *string `json:"rules_file"`
@@ -158,16 +175,13 @@ func DefaultSettings() Settings {
 }
 
 func (s *Settings) Resolve(lookupEnv func(string) (string, bool)) error {
-	if s.Reviewer == nil {
-		if s.Scanner.Profile == scout.Review {
-			return errors.New("review profile requires provider config")
-		}
-
-		return nil
+	values := map[string]string{"profile": string(s.Scanner.Profile), "review": strconv.FormatBool(s.Reviewer != nil), "allow-source-upload": strconv.FormatBool(s.Reviewer != nil && s.Reviewer.Settings.AllowSourceUpload)}
+	if err := compat.ReviewRules().Validate(values, "--"); err != nil {
+		return err
 	}
 
-	if !s.Reviewer.Settings.AllowSourceUpload {
-		return errors.New("review config requires the source-upload grant")
+	if s.Reviewer == nil {
+		return nil
 	}
 
 	if err := s.Reviewer.Settings.Validate(); err != nil {
@@ -224,51 +238,22 @@ func decode(data []byte) (document, error) {
 		return doc, errors.New("config exceeds byte limit")
 	}
 
-	root, err := jsonconfig.Parse(context.Background(), string(data))
-	if err != nil || !knownShape(root, reflect.TypeFor[document]()) {
-		return doc, errors.New("invalid config JSON or unknown field")
+	root, err := parseDocument(data)
+	if err != nil {
+		return doc, errors.New("invalid JSON or YAML configuration")
 	}
 
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
+	v, err := documentValue(root, reflect.TypeFor[document]())
+	if err != nil {
+		return doc, err
+	}
 
-	if d.Decode(&doc) != nil {
+	data, err = json.Marshal(v)
+	if err != nil || json.Unmarshal(data, &doc) != nil {
 		return document{}, errors.New("invalid config value type")
 	}
 
-	var trailing any
-	if !errors.Is(d.Decode(&trailing), io.EOF) || doc.Schema != schema {
-		return document{}, errors.New("unsupported or missing config schema")
-	}
-
 	return doc, nil
-}
-
-// encoding/json also accepts case-insensitive struct names. Walk the bounded
-// tree against exact JSON tags so aliases cannot silently select an option.
-func knownShape(n *jsonconfig.Node, typ reflect.Type) bool {
-	if n == nil || n.Kind == jsonconfig.KindNull {
-		return false
-	}
-
-	for typ.Kind() == reflect.Pointer {
-		typ = typ.Elem()
-	}
-
-	switch typ.Kind() {
-	case reflect.Struct:
-		if n.Kind != jsonconfig.KindObject {
-			return false
-		}
-
-		return knownStruct(n, typ)
-
-	case reflect.Map:
-		return knownMap(n, typ)
-	default:
-		// Scalar values are checked by the subsequent JSON decoder.
-		return true
-	}
 }
 
 func assign[T any](dst *T, patch *T) {
@@ -293,28 +278,61 @@ func duration(dst *time.Duration, patch *string, maximum time.Duration) error {
 }
 
 func (d document) apply(s *Settings) error {
-	assign(&s.Scanner.Profile, d.Profile)
+	s.RepositoryPolicies = d.RepositoryPolicies
+	for _, mode := range []*string{d.Repository.Files, d.Repository.Changes} {
+		if mode != nil && !slices.Contains(Choices("files"), *mode) {
+			return errors.New("invalid repository selection")
+		}
+	}
+
+	assign(&s.Files, d.Repository.Files)
+	assign(&s.Changes, d.Repository.Changes)
+
+	if d.Output.Format != nil {
+		if !slices.Contains(Choices("format"), *d.Output.Format) {
+			return errors.New("invalid output format")
+		}
+
+		s.Format = *d.Output.Format
+	}
+
+	if err := duration(&s.Scanner.Limits.Analysis.ParserTimeout, d.Execution.ParserTimeout, frontend.MaxTimeout); err != nil {
+		return err
+	}
+
+	s.limitsSet = d.Limits
+	s.configured = map[string]bool{
+		"profile": d.Scan.Profile != nil, "checks": d.Scan.Checks != nil, "timeout": d.Execution.Timeout != nil,
+		"workers":        d.Execution.Workers != nil,
+		"target-workers": d.Execution.Targets != nil,
+		"coverage":       d.Scan.Coverage != nil,
+		"fail-on":        d.Policy != nil && d.Policy.FailAt != nil,
+	}
+	assign(&s.Scanner.Profile, d.Scan.Profile)
 
 	if err := d.applyChecks(&s.Scanner); err != nil {
 		return err
 	}
 
-	if d.Concurrency != nil {
-		assign(&s.Scanner.Concurrency.Targets, d.Concurrency.Targets)
-		assign(&s.Scanner.Concurrency.Workers, d.Concurrency.Workers)
+	{
+		assign(&s.Scanner.Concurrency.Targets, d.Execution.Targets)
+		assign(&s.Scanner.Concurrency.Workers, d.Execution.Workers)
 	}
 
-	assign(&s.Scanner.Harness.Host, d.Harness)
+	assign(&s.Scanner.Harness.Host, d.Scan.Harness)
 
 	if err := s.Scanner.Harness.Validate(); err != nil {
 		return err
 	}
 
-	if err := duration(&s.Scanner.Limits.Timeout, d.Timeout, scout.MaxScanTimeout); err != nil {
+	if err := duration(&s.Scanner.Limits.Timeout, d.Execution.Timeout, scout.MaxScanTimeout); err != nil {
 		return err
 	}
 
 	if d.Limits != nil {
+		s.captureFilesSet = d.Limits.MaxFiles != nil
+		s.runFilesSet = d.Limits.MaxCaptureFiles != nil
+
 		if err := d.Limits.apply(&s.Scanner.Limits); err != nil {
 			return err
 		}
@@ -342,8 +360,9 @@ func (d document) applyPolicyAndSignatures(s *Settings) error {
 }
 
 func (d document) applyPolicy(s *Settings) error {
+	assign(&s.Policy.Scope, d.Scan.Coverage)
+
 	if d.Policy != nil {
-		assign(&s.Policy.Scope, d.Policy.Scope)
 		assign(&s.Policy.FailAt, d.Policy.FailAt)
 		assign(&s.Policy.ReviewBelowThreshold, d.Policy.ReviewBelowThreshold)
 		assign(&s.Policy.AllowGlobs, d.Policy.AllowGlobs)
@@ -360,20 +379,13 @@ func (d document) applyPolicy(s *Settings) error {
 func (d document) applyChecks(o *scout.Options) error {
 	switch o.Profile {
 	case scout.Standard, scout.Review:
-		if d.Checks != nil {
-			return errors.New("checks require the custom profile")
-		}
 	case scout.Custom:
-		if d.Checks == nil {
-			return errors.New("custom profile requires checks")
-		}
-
 		c := &scout.Checks{Patterns: true, Python: true, YAML: true, TOML: true, YARA: true}
-		assign(&c.Patterns, d.Checks.Patterns)
-		assign(&c.Python, d.Checks.Python)
-		assign(&c.YAML, d.Checks.YAML)
-		assign(&c.TOML, d.Checks.TOML)
-		assign(&c.YARA, d.Checks.YARA)
+		assign(&c.Patterns, d.Scan.Checks.Patterns)
+		assign(&c.Python, d.Scan.Checks.Python)
+		assign(&c.YAML, d.Scan.Checks.YAML)
+		assign(&c.TOML, d.Scan.Checks.TOML)
+		assign(&c.YARA, d.Scan.Checks.YARA)
 		o.Checks = c
 	default:
 		return errors.New("unknown config profile")
@@ -396,7 +408,7 @@ func (d document) applyPins(s *Settings) error {
 		v := fetch.DefaultOptions()
 
 		v.Enabled, v.Revision, v.ExpectedSHA256 = true, pin.Revision, pin.SHA256
-		if err := v.Validate(); err != nil || pin.Revision == "" && pin.SHA256 == "" {
+		if err := v.Validate(); err != nil {
 			return errors.New("remote pin requires a full revision or SHA-256")
 		}
 
@@ -445,8 +457,22 @@ func (d document) services(s *Settings, grants Grants) error {
 	return nil
 }
 
+// BoundImplicitFiles fits only default file counts to the final entry limits.
+// Explicitly conflicting counts are left for scanner validation.
+func (s *Settings) BoundImplicitFiles(targetFlag, runFlag bool) {
+	l := &s.Scanner.Limits
+	if !targetFlag && !s.captureFilesSet {
+		l.Capture.MaxFiles = min(l.Capture.MaxFiles, l.Capture.MaxEntries)
+	}
+
+	if !runFlag && !s.runFilesSet {
+		l.MaxCaptureFiles = min(l.MaxCaptureFiles, l.MaxCaptureEntries)
+	}
+}
+
 func (p *limits) apply(l *scout.Limits) error {
-	if c := p.Capture; c != nil {
+	{
+		c := p
 		assign(&l.Capture.MaxEntries, c.MaxEntries)
 		assign(&l.Capture.MaxFiles, c.MaxFiles)
 		assign(&l.Capture.MaxFileBytes, c.MaxFileBytes)
@@ -468,13 +494,7 @@ func (p *limits) apply(l *scout.Limits) error {
 		assign(&l.Analysis.MaxOperations, a.MaxOperations)
 		assign(&l.Analysis.MaxMatchesPerRule, a.MaxMatchesPerRule)
 
-		if err := duration(&l.Analysis.ParserTimeout, a.ParserTimeout, frontend.MaxTimeout); err != nil {
-			return err
-		}
-	}
-
-	if p.Retention != nil {
-		assign(&l.Retention.MaxFindings, p.Retention.MaxFindings)
+		assign(&l.Retention.MaxFindings, a.MaxFindings)
 	}
 
 	assign(&l.MaxCaptureBytes, p.MaxCaptureBytes)
@@ -509,10 +529,6 @@ func (p *vulnerabilities) apply(s *Settings, grants Grants) error {
 }
 
 func (p *reviewPatch) options() (*Reviewer, error) {
-	if err := p.credentialFields(); err != nil {
-		return nil, err
-	}
-
 	o := review.DefaultOptions()
 	o.Enabled, o.AllowSourceUpload = true, true
 	assign(&o.QualityPolicy, p.Quality)
@@ -541,58 +557,138 @@ func (p *reviewPatch) options() (*Reviewer, error) {
 	return &Reviewer{Provider: spec, Settings: o}, nil
 }
 
-func (p *reviewPatch) credentialFields() error {
-	if err := p.credentialProvider(); err != nil {
-		return err
+// ExpandBudgets fills only implicit limits. Explicit operator limits remain
+// authoritative even when their value equals the built-in default.
+func (s *Settings) ExpandBudgets(files, entries int, size int64, flags map[string]bool) {
+	var l limits
+	if s.limitsSet != nil {
+		l = *s.limitsSet
 	}
 
-	for _, value := range []*string{p.KeyEnv, p.AccessKeyEnv, p.SecretKeyEnv, p.SessionEnv} {
-		if value != nil && *value == "" {
-			return errors.New("explicit credential variable must not be empty")
+	b := &s.Scanner.Limits
+
+	files = sharedBudget(files, l.MaxCaptureFiles)
+	entries = sharedBudget(entries, l.MaxCaptureEntries)
+
+	size = sharedBudget(size, l.MaxCaptureBytes)
+	if files > 0 {
+		if !flags["per-target-files"] && l.MaxFiles == nil {
+			b.Capture.MaxFiles = files
+		}
+
+		if l.MaxCaptureFiles == nil {
+			b.MaxCaptureFiles = files
+		}
+
+		if entries == 0 {
+			s.expandInventory(files, flags, l)
 		}
 	}
 
-	return nil
+	s.fillRemaining(entries, size, flags, l)
+	// A smaller explicit shared budget must also constrain configured limits.
+	if flags["max-files"] {
+		b.MaxCaptureFiles = min(files, b.MaxCaptureFiles)
+	}
+
+	if flags["max-entries"] {
+		b.MaxCaptureEntries = min(entries, b.MaxCaptureEntries)
+	}
+
+	if flags["max-size"] {
+		b.MaxCaptureBytes = min(size, b.MaxCaptureBytes)
+	}
 }
 
-func (p *reviewPatch) credentialProvider() error {
-	if p.Provider != review.ProviderBedrock && (p.AWSRegion != nil || p.AccessKeyEnv != nil || p.SecretKeyEnv != nil || p.SessionEnv != nil) {
-		return errors.New("AWS fields require Bedrock")
+func (s *Settings) expandInventory(files int, flags map[string]bool, l limits) {
+	b := &s.Scanner.Limits
+
+	n := 2 * min(report.MaxArtifactEntries/2, files)
+	if !flags["per-target-entries"] && l.MaxEntries == nil {
+		b.Capture.MaxEntries = max(b.Capture.MaxEntries, n)
 	}
 
-	if p.Provider == review.ProviderBedrock && p.KeyEnv != nil {
-		return errors.New("explicit AWS credential variables are required for Bedrock")
+	if !flags["max-entries"] && l.MaxCaptureEntries == nil {
+		b.MaxCaptureEntries = max(b.MaxCaptureEntries, n)
 	}
-
-	return nil
 }
 
-func knownStruct(n *jsonconfig.Node, typ reflect.Type) bool {
-	fields := make(map[string]reflect.Type, typ.NumField())
-	for field := range typ.Fields() {
-		fields[field.Tag.Get("json")] = field.Type
-	}
+func (s *Settings) fillRemaining(entries int, size int64, flags map[string]bool, l limits) {
+	b := &s.Scanner.Limits
 
-	for _, m := range n.Members {
-		field, exists := fields[m.Key]
-		if !exists || !knownShape(m.Value, field) {
-			return false
+	if entries > 0 {
+		if !flags["per-target-entries"] && l.MaxEntries == nil {
+			b.Capture.MaxEntries = entries
+		}
+
+		if l.MaxCaptureEntries == nil {
+			b.MaxCaptureEntries = entries
 		}
 	}
 
-	return true
-}
+	if size > 0 {
+		if !flags["per-target-size"] && l.MaxTotalBytes == nil {
+			b.Capture.MaxTotalBytes = size
+		}
 
-func knownMap(n *jsonconfig.Node, typ reflect.Type) bool {
-	if n.Kind != jsonconfig.KindObject {
-		return false
-	}
+		if l.MaxCaptureBytes == nil {
+			b.MaxCaptureBytes = size
+		}
 
-	for _, m := range n.Members {
-		if !knownShape(m.Value, typ.Elem()) {
-			return false
+		if !flags["max-file-size"] && l.MaxFileBytes == nil {
+			b.Capture.MaxFileBytes = min(size, b.Capture.MaxFileBytes)
 		}
 	}
+}
 
-	return true
+// OptionSources describes the origin of the main inspection settings without
+// exposing configuration paths, remote providers, credentials or flag values.
+func (s Settings) OptionSources(flags map[string]bool) map[string]string {
+	var l limits
+	if s.limitsSet != nil {
+		l = *s.limitsSet
+	}
+
+	sources := make(map[string]string)
+
+	add := func(field, name string, configured, derived bool) {
+		switch {
+		case configured && (name == "max-files" || name == "max-entries" || name == "max-size"):
+			sources[field] = "config"
+		case flags[name]:
+			sources[field] = "cli"
+		case configured:
+			sources[field] = "config"
+		case derived:
+			sources[field] = "derived"
+		default:
+			sources[field] = "default"
+		}
+	}
+	for field, name := range map[string]string{"profile": "profile", "coverage": "coverage", "fail_on": "fail-on", "timeout": "timeout", "workers": "workers", "target_workers": "target-workers", "checks": "checks"} {
+		add(field, name, s.configured[name], false)
+	}
+
+	defaults := scout.DefaultOptions().Limits
+	b := s.Scanner.Limits
+	add("per_target_files", "per-target-files", l.MaxFiles != nil, b.Capture.MaxFiles != defaults.Capture.MaxFiles)
+	add("per_target_entries", "per-target-entries", l.MaxEntries != nil, b.Capture.MaxEntries != defaults.Capture.MaxEntries)
+	add("per_target_size", "per-target-size", l.MaxTotalBytes != nil, b.Capture.MaxTotalBytes != defaults.Capture.MaxTotalBytes)
+	add("max_size", "max-size", l.MaxCaptureBytes != nil && *l.MaxCaptureBytes == b.MaxCaptureBytes, b.MaxCaptureBytes != defaults.MaxCaptureBytes)
+	add("max_files", "max-files", l.MaxCaptureFiles != nil && *l.MaxCaptureFiles == b.MaxCaptureFiles, b.MaxCaptureFiles != defaults.MaxCaptureFiles)
+	add("max_entries", "max-entries", l.MaxCaptureEntries != nil && *l.MaxCaptureEntries == b.MaxCaptureEntries, b.MaxCaptureEntries != defaults.MaxCaptureEntries)
+
+	return sources
+}
+
+func sharedBudget[T int | int64](value T, configured *T) T {
+	if configured == nil {
+		return value
+	}
+
+	if value == 0 {
+		return *configured
+	}
+
+	return min(value, *configured)
 }

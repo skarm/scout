@@ -9,6 +9,7 @@ import (
 
 	"github.com/skarm/scout"
 	"github.com/skarm/scout/fetch"
+	"github.com/skarm/scout/internal/commands/compat"
 	configfile "github.com/skarm/scout/internal/commands/config"
 	"github.com/skarm/scout/osv"
 	"github.com/skarm/scout/policy"
@@ -28,23 +29,24 @@ const (
 	flagChecks             = "checks"
 	flagExtractDepth       = "extract-depth"
 	flagExtractEntries     = "extract-entries"
-	flagExtractObjectBytes = "extract-object-bytes"
+	flagExtractObjectBytes = "extract-object-size"
 	flagExtractObjects     = "extract-objects"
-	flagExtractBytes       = "extract-bytes"
+	flagExtractBytes       = "extract-size"
 	flagFailOn             = "fail-on"
 	flagHarness            = "harness"
-	flagMaxArchiveBytes    = "max-archive-bytes"
+	flagMaxArchiveBytes    = "max-archive-size"
 	flagMaxEntries         = "max-entries"
-	flagMaxFileBytes       = "max-file-bytes"
-	flagMaxFiles           = "max-files"
+	flagTargetEntries      = "per-target-entries"
+	flagMaxFileBytes       = "max-file-size"
+	flagTargetFiles        = "per-target-files"
 	flagMaxFindings        = "max-findings"
 	flagMaxMatchesPerRule  = "max-matches-per-rule"
 	flagMaxOperations      = "max-operations"
-	flagMaxRunBytes        = "max-run-bytes"
-	flagMaxTargetBytes     = "max-target-bytes"
+	flagMaxSize            = "max-size"
+	flagMaxTargetBytes     = "per-target-size"
 	flagParserTimeout      = "parser-timeout"
 	flagProfile            = "profile"
-	flagScope              = "scope"
+	flagScope              = "coverage"
 	flagTargetWorkers      = "target-workers"
 	flagTimeout            = "timeout"
 	flagWorkers            = "workers"
@@ -60,6 +62,12 @@ const (
 )
 
 type request struct {
+	showConfig, prettyJSON          bool
+	budgetFiles, budgetEntries      int
+	maxSize                         int64
+	policyName                      string
+	settingsFlags                   map[string]bool
+	repo                            repositoryRequest
 	settings                        configfile.Settings
 	format, output                  string
 	reports                         repeated
@@ -91,6 +99,8 @@ type request struct {
 // destinations, not a scanner configuration. Only resolve produces settings.
 // Presence distinguishes an omitted flag from an explicit false or zero.
 type argvPatch struct {
+	rules                   compat.Rules
+	explicit                map[string]string
 	values                  request
 	present                 map[string]bool
 	checks                  checkSelection
@@ -109,22 +119,31 @@ func resolveRequest(command string, args []string, stderr io.Writer, extra func(
 		return patch.values, err
 	}
 
-	settings, err := readExplicitSettings(patch.values.configPath, patch.values.grants)
-	if err != nil {
-		return patch.values, err
+	if isRepositoryCommand(command) {
+		return patch.resolveRepository()
 	}
 
-	return patch.resolve(settings, os.LookupEnv)
+	return patch.resolveOrdinary()
+}
+
+func (p argvPatch) resolveOrdinary() (request, error) {
+	settings, err := readExplicitSettings(p.values.configPath, p.values.grants)
+	if err != nil {
+		return p.values, err
+	}
+
+	return p.resolve(settings, os.LookupEnv)
 }
 
 func parseArgv(command string, args []string, stderr io.Writer, extra func(*flag.FlagSet)) (argvPatch, error) {
 	patch, fs := requestFlagSet(command, stderr, extra)
-	if err := parseFlags(fs, args); err != nil {
+
+	options := registryFor(fs)
+	if err := parseOptions(fs, options, args); err != nil {
 		return *patch, err
 	}
 
-	patch.values.targets = fs.Args()
-	fs.Visit(func(f *flag.Flag) { patch.present[canonicalFlagName(f.Name)] = true })
+	patch.record(fs, options)
 
 	return *patch, nil
 }
@@ -143,21 +162,42 @@ func requestFlagSet(command string, stderr io.Writer, extra func(*flag.FlagSet))
 	}
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+
 	bindCommon(fs, &patch.values)
-	fs.Var(&patch.checks, flagChecks, "optional `LIST`: python,yaml,toml,yara,patterns or none; subsets require custom")
+
+	repo := isRepositoryCommand(command)
+	if repo {
+		bindRepository(fs, &patch.values)
+	} else {
+		bindOrdinary(fs, &patch.values)
+	}
+
+	fs.Var(&patch.checks, flagChecks, "optional `LIST`: "+compat.StaticChecks+" or none")
 	bindBudgets(fs, &patch.values.settings.Scanner)
-	bindServices(fs, patch)
+
+	bindUnified(fs, &patch.values, repo)
+
+	if !repo {
+		bindServices(fs, patch)
+	}
 
 	switch command {
 	case "scan":
 		bindScanInputs(fs, &patch.values)
 		bindDownloads(fs, &patch.values)
-	case "mcp", "config validate":
+	case "mcp", "config validate", "config show":
 		bindDownloads(fs, &patch.values)
 	}
 
-	if command == "config validate" {
-		fs.StringVar(&patch.values.format, flagFormat, "json", "inspection plan format: json or yaml")
+	if command == "config show" {
+		fs.Bool("defaults", false, "show built-in values without overrides")
+	}
+
+	if command == "config validate" || command == "config show" {
+		fs.StringVar(&patch.values.format, flagFormat, "json", "inspection plan format")
+	} else if command == "state approve" {
+		patch.values.format = "json"
+		fs.StringVar(&patch.values.output, flagOutput, "", "approved state file outside the project")
 	} else if command != "mcp" {
 		bindReports(fs, &patch.values)
 	}
@@ -166,16 +206,19 @@ func requestFlagSet(command string, stderr io.Writer, extra func(*flag.FlagSet))
 		extra(fs)
 	}
 
-	if command == "compare" || command == "snapshot compare" {
+	if command == "compare" || command == "compare --repo" || command == "snapshot compare" {
 		patch.values.compare = scout.DefaultCompareOptions()
 		fs.IntVar(&patch.values.compare.MaxChanges, flagMaxChanges, patch.values.compare.MaxChanges, "maximum retained comparison deltas")
 	}
 
-	if command == "compare" {
+	if command == "compare" || command == "compare --repo" {
 		fs.StringVar(&patch.values.prHead, flagPRHead, "", "candidate revision `OWNER/REPO@SHA` or GitLab project URL followed by @SHA")
-		fs.StringVar(&patch.values.prProvider, flagPRProvider, "github", "source link provider: github or gitlab; requires --pr-head")
-		fs.StringVar(&patch.values.prPath, flagPRPath, "", "repository-relative directory containing the candidate input; requires --pr-head")
-		fs.StringVar(&patch.values.approvedSHA256, flagApprovedSHA256, "", "trusted SHA-256 of the approved comparison candidate snapshot")
+		fs.StringVar(&patch.values.prProvider, flagPRProvider, "github", "source link provider")
+		fs.StringVar(&patch.values.prPath, flagPRPath, "", "repository-relative directory containing the candidate input")
+
+		if !repo {
+			fs.StringVar(&patch.values.approvedSHA256, flagApprovedSHA256, "", "trusted SHA-256 of the approved comparison candidate snapshot")
+		}
 	}
 
 	return patch, fs
@@ -186,7 +229,7 @@ const (
 )
 
 func readExplicitSettings(path string, grants configfile.Grants) (configfile.Settings, error) {
-	data := []byte(`{"schema":"scout.config/v1"}`)
+	data := []byte(`{}`)
 
 	if path != "" {
 		var err error
@@ -201,29 +244,51 @@ func readExplicitSettings(path string, grants configfile.Grants) (configfile.Set
 }
 
 func (p argvPatch) resolve(settings configfile.Settings, lookupEnv func(string) (string, bool)) (request, error) {
+	if err := p.validateOptions(settings); err != nil {
+		return p.values, err
+	}
+
+	if err := p.selectPolicy(settings); err != nil {
+		return p.values, err
+	}
+
 	r := p.values
 
+	if !p.present[flagFormat] && r.format == "auto" && settings.Format != "" {
+		r.format = settings.Format
+	}
+
+	if r.repo.scope != "" {
+		if !p.present["files"] && settings.Files != "" {
+			r.repo.scope = settings.Files
+		}
+
+		if !p.present["changes"] && settings.Changes != "" && r.compare.MaxChanges > 0 {
+			r.repo.activationOnly = settings.Changes == "activation"
+		}
+	}
+
 	r.settings = settings
+	r.settingsFlags = p.present
 	p.applySettings(&r.settings)
+
+	if err := p.mergeBudgets(&r.settings); err != nil {
+		return r, err
+	}
+
 	r.harnessExplicit = p.present[flagHarness]
 
-	if p.present[flagPRHead] || p.present[flagPRPath] || p.present[flagPRProvider] {
+	if p.present[flagPRHead] {
 		if err := r.configurePR(p.present[flagFormat]); err != nil {
 			return r, err
 		}
 	}
 
 	if p.present[flagApprovedSHA256] {
-		if r.approvedSHA256 == "" {
-			return r, errors.New("--approved-sha256 requires a nonempty digest")
-		}
-
 		r.settings.Policy.ApprovedSnapshotSHA256 = r.approvedSHA256
 	}
 
-	if err := p.resolveInspection(&r.settings.Scanner); err != nil {
-		return r, err
-	}
+	p.resolveInspection(&r.settings.Scanner)
 
 	r.settings.Policy.FailAt = report.Severity(strings.ToLower(string(r.settings.Policy.FailAt)))
 	if err := p.resolveServices(&r.settings); err != nil {
@@ -238,10 +303,6 @@ func (p argvPatch) resolve(settings configfile.Settings, lookupEnv func(string) 
 }
 
 func (r *request) configurePR(explicitFormat bool) error {
-	if r.prHead == "" {
-		return errors.New("PR summary options require --pr-head")
-	}
-
 	var err error
 
 	switch r.prProvider {
@@ -287,12 +348,11 @@ func (p argvPatch) applySettings(s *configfile.Settings) {
 
 func (p argvPatch) applyBudgets(l *scout.Limits) {
 	v := p.values.settings.Scanner.Limits
-	applyArgument(p.present, flagMaxFiles, &l.Capture.MaxFiles, v.Capture.MaxFiles)
-	applyArgument(p.present, flagMaxEntries, &l.Capture.MaxEntries, v.Capture.MaxEntries)
+	applyArgument(p.present, flagTargetFiles, &l.Capture.MaxFiles, v.Capture.MaxFiles)
+	applyArgument(p.present, flagTargetEntries, &l.Capture.MaxEntries, v.Capture.MaxEntries)
 	applyArgument(p.present, flagMaxFileBytes, &l.Capture.MaxFileBytes, v.Capture.MaxFileBytes)
 	applyArgument(p.present, flagMaxTargetBytes, &l.Capture.MaxTotalBytes, v.Capture.MaxTotalBytes)
 	applyArgument(p.present, flagMaxArchiveBytes, &l.Capture.MaxArchiveBytes, v.Capture.MaxArchiveBytes)
-	applyArgument(p.present, flagMaxRunBytes, &l.MaxCaptureBytes, v.MaxCaptureBytes)
 	applyArgument(p.present, flagMaxOperations, &l.Analysis.MaxOperations, v.Analysis.MaxOperations)
 	applyArgument(p.present, flagMaxMatchesPerRule, &l.Analysis.MaxMatchesPerRule, v.Analysis.MaxMatchesPerRule)
 	applyArgument(p.present, flagParserTimeout, &l.Analysis.ParserTimeout, v.Analysis.ParserTimeout)
@@ -304,21 +364,11 @@ func (p argvPatch) applyBudgets(l *scout.Limits) {
 	applyArgument(p.present, flagExtractBytes, &l.Extraction.MaxTotalBytes, v.Extraction.MaxTotalBytes)
 }
 
-func (p argvPatch) resolveInspection(o *scout.Options) error {
+func (p argvPatch) resolveInspection(o *scout.Options) {
 	checks := allStaticChecks()
 
-	switch o.Profile {
-	case "extended":
-		o.Profile = scout.Standard
-	case "semantic":
-		o.Profile = scout.Review
-	case "basic":
-		o.Profile = scout.Custom
-		checks = scout.Checks{}
-	case scout.Custom:
-		if o.Checks != nil {
-			checks = *o.Checks
-		}
+	if o.Profile == scout.Custom && o.Checks != nil {
+		checks = *o.Checks
 	}
 
 	applyArgument(p.present, flagChecks, &checks, p.checks.value)
@@ -326,11 +376,7 @@ func (p argvPatch) resolveInspection(o *scout.Options) error {
 	o.Checks = nil
 	if o.Profile == scout.Custom {
 		o.Checks = &checks
-	} else if checks != allStaticChecks() {
-		return errors.New("named profiles require every check; choose custom for explicit selection")
 	}
-
-	return nil
 }
 
 func applyArgument[T any](present map[string]bool, name string, destination *T, value T) {
@@ -340,49 +386,29 @@ func applyArgument[T any](present map[string]bool, name string, destination *T, 
 }
 
 func bindCommon(fs *flag.FlagSet, r *request) {
-	configSpecified := false
-
-	fs.Func(flagConfig, "explicit operator config `FILE`", func(value string) error {
-		if configSpecified || value == "" {
-			return errors.New("config requires one explicit path")
-		}
-
-		configSpecified, r.configPath = true, value
-
-		return nil
-	})
-	fs.Var(stringSetting[scout.Profile]{value: &r.settings.Scanner.Profile}, flagProfile, "inspection `PROFILE`: standard, review or custom")
-	fs.StringVar(&r.settings.BaselinePath, flagBaseline, r.settings.BaselinePath, "operator approvals `FILE` outside inputs")
-	fs.BoolVar(&r.settings.Policy.AllowGlobs, flagAllowBaselineGlobs, r.settings.Policy.AllowGlobs, "permit broad approvals")
-	fs.Var(stringSetting[report.Severity]{value: &r.settings.Policy.FailAt}, flagFailOn, "minimum blocking `SEVERITY`: info, low, medium, high or critical")
-	fs.Var(stringSetting[policy.ScopePolicy]{value: &r.settings.Policy.Scope}, flagScope, "coverage `POLICY`: conservative (default) or selected")
-	fs.StringVar(&r.settings.Scanner.Harness.Host, flagHarness, r.settings.Scanner.Harness.Host, "`HOST` interpretation: auto, claude-code, codex, cursor, copilot-cli, opencode, gemini-cli, openclaw, grok-cli, deepseek-harness, zcode, qwen-code, kimi-code or agent-skills")
+	fs.StringVar(&r.configPath, flagConfig, "", "explicit operator config `FILE`")
+	fs.Var(stringSetting[scout.Profile]{value: &r.settings.Scanner.Profile}, flagProfile, "inspection profile")
+	fs.Var(stringSetting[report.Severity]{value: &r.settings.Policy.FailAt}, flagFailOn, "minimum blocking severity")
+	fs.Var(stringSetting[policy.ScopePolicy]{value: &r.settings.Policy.Scope}, flagScope, "language coverage policy")
 	fs.IntVar(&r.settings.Scanner.Concurrency.Workers, flagWorkers, r.settings.Scanner.Concurrency.Workers, "analyzer workers shared across targets (1..32)")
 	fs.IntVar(&r.settings.Scanner.Concurrency.Targets, flagTargetWorkers, r.settings.Scanner.Concurrency.Targets, "concurrent targets (1..32)")
 	fs.DurationVar(&r.settings.Scanner.Limits.Timeout, flagTimeout, r.settings.Scanner.Limits.Timeout, "whole operation timeout")
 }
 
-func bindReports(fs *flag.FlagSet, r *request) {
-	formats := "text, json, yaml, sarif or markdown"
-	if fs.Name() == "scan" || fs.Name() == "compare" {
-		formats = "text, pretty, json, yaml, sarif or markdown"
-	}
+func bindOrdinary(fs *flag.FlagSet, r *request) {
+	fs.StringVar(&r.settings.BaselinePath, flagBaseline, r.settings.BaselinePath, "operator approvals `FILE` outside inputs")
+	fs.BoolVar(&r.settings.Policy.AllowGlobs, flagAllowBaselineGlobs, r.settings.Policy.AllowGlobs, "permit broad approvals")
+	fs.StringVar(&r.settings.Scanner.Harness.Host, flagHarness, r.settings.Scanner.Harness.Host, "host for interpreting agent declarations")
+}
 
-	fs.StringVar(&r.format, flagFormat, "text", "report `FORMAT`: "+formats)
+func bindReports(fs *flag.FlagSet, r *request) {
+	fs.StringVar(&r.format, flagFormat, "auto", "primary report format (auto uses the output extension)")
 	fs.StringVar(&r.output, flagOutput, "", "report `FILE` (atomic replacement; default stdout)")
-	fs.Var(&r.reports, flagReport, "additional `FORMAT=PATH`; repeatable")
+	fs.Var(&r.reports, flagReport, "additional `[FORMAT=]PATH`, repeatable")
 }
 
 func bindScanInputs(fs *flag.FlagSet, r *request) {
-	fs.Func(flagStdin, "read stdin as relative filename `NAME` for format detection and source coordinates", func(name string) error {
-		if name == "" {
-			return errors.New("stdin requires a relative filename")
-		}
-
-		r.stdinName = name
-
-		return nil
-	})
+	fs.StringVar(&r.stdinName, flagStdin, "", "read stdin as relative filename `NAME` for format detection and source coordinates")
 	fs.BoolVar(&r.environment, flagEnvironment, false, "treat selected local roots as one agent/project environment")
 	fs.Var(&r.skillExcludes, flagExclude, "omit matching files within one local skill root; POSIX-path `GLOB`; repeatable")
 	fs.StringVar(&r.revision, flagRevision, "", "full Git commit `SHA` (40 hexadecimal characters)")
@@ -403,12 +429,11 @@ func bindBudgets(fs *flag.FlagSet, o *scout.Options) {
 	e := &o.Limits.Extraction
 	a := &o.Limits.Analysis
 
-	fs.IntVar(&c.MaxFiles, flagMaxFiles, c.MaxFiles, "captured files per target")
-	fs.IntVar(&c.MaxEntries, flagMaxEntries, c.MaxEntries, "entries per target")
+	fs.IntVar(&c.MaxFiles, flagTargetFiles, c.MaxFiles, "captured files per target")
+	fs.IntVar(&c.MaxEntries, flagTargetEntries, c.MaxEntries, "entries per target")
 	fs.Int64Var(&c.MaxFileBytes, flagMaxFileBytes, c.MaxFileBytes, "bytes per file")
 	fs.Int64Var(&c.MaxTotalBytes, flagMaxTargetBytes, c.MaxTotalBytes, "captured bytes per target")
 	fs.Int64Var(&c.MaxArchiveBytes, flagMaxArchiveBytes, c.MaxArchiveBytes, "compressed bytes per target")
-	fs.Int64Var(&o.Limits.MaxCaptureBytes, flagMaxRunBytes, o.Limits.MaxCaptureBytes, "captured bytes across all targets")
 	fs.Uint64Var(&a.MaxOperations, flagMaxOperations, a.MaxOperations, "bounded analysis operations across targets")
 	fs.IntVar(&a.MaxMatchesPerRule, flagMaxMatchesPerRule, a.MaxMatchesPerRule, "candidate occurrences per rule")
 	fs.DurationVar(&a.ParserTimeout, flagParserTimeout, a.ParserTimeout, "parser timeout")
@@ -418,4 +443,11 @@ func bindBudgets(fs *flag.FlagSet, o *scout.Options) {
 	fs.IntVar(&e.MaxEntries, flagExtractEntries, e.MaxEntries, "extraction entries per target")
 	fs.Int64Var(&e.MaxObjectBytes, flagExtractObjectBytes, e.MaxObjectBytes, "bytes per derived object")
 	fs.Int64Var(&e.MaxTotalBytes, flagExtractBytes, e.MaxTotalBytes, "extracted bytes per target")
+}
+
+func (p *argvPatch) record(fs *flag.FlagSet, options flagRegistry) {
+	p.values.targets = fs.Args()
+	p.rules = options.rules(fs.Name())
+	p.explicit = explicitValues(fs)
+	fs.Visit(func(f *flag.Flag) { p.present[f.Name] = true })
 }

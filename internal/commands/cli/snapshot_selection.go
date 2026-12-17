@@ -256,10 +256,6 @@ func discoveredRoots(paths []string) (map[string]string, error) {
 }
 
 func snapshotDiscovered(ctx context.Context, a discoveryArguments, inventory discovery.Snapshot, bindings []discovery.RootBinding, stdout, stderr io.Writer) int {
-	if a.options.Agent == discovery.AllAgents || len(a.options.Projects) > 1 {
-		return usageError(stderr, "environment snapshot requires one --agent and at most one --project")
-	}
-
 	inputs, err := discoveredRoots(inventory.Targets)
 	if err != nil {
 		return usageError(stderr, err.Error())

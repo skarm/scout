@@ -15,27 +15,8 @@ const (
 	flagSHA256 = "sha256"
 )
 
-func rulepackCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if err := ctx.Err(); err != nil {
-		return requestError(err, stderr)
-	}
-
-	if len(args) == 0 {
-		return usageError(stderr, "rules pack requires create or inspect")
-	}
-
-	switch args[0] {
-	case "create":
-		return createRulepack(ctx, args[1:], stdout, stderr)
-	case "inspect":
-		return inspectRulepack(ctx, args[1:], stdout, stderr)
-	default:
-		return usageError(stderr, "unknown rules pack operation")
-	}
-}
-
 func createRulepack(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("rules pack create", flag.ContinueOnError)
+	fs := flag.NewFlagSet("pack create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	id := fs.String(flagID, "", "required package identifier")
 	version := fs.String(flagVersion, "", "required package release label")
@@ -46,8 +27,8 @@ func createRulepack(ctx context.Context, args []string, stdout, stderr io.Writer
 		return requestError(err, stderr)
 	}
 
-	if fs.NArg() != 0 || *id == "" || *version == "" || *yara == "" {
-		return usageError(stderr, "rules pack create requires --id, --version and --yara")
+	if fs.NArg() != 0 {
+		return usageError(stderr, "unexpected positional argument")
 	}
 
 	rules, err := readTrusted(*yara, nil, rulepack.MaxRulesBytes)
@@ -85,18 +66,18 @@ func createRulepack(ctx context.Context, args []string, stdout, stderr io.Writer
 }
 
 func inspectRulepack(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("rules pack inspect", flag.ContinueOnError)
+	fs := flag.NewFlagSet("pack inspect --type rules", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
 	pin := fs.String(flagSHA256, "", "expected lowercase SHA-256 of the entire artifact")
 
-	format := fs.String(flagFormat, "json", "identity format: json or yaml")
+	format := fs.String(flagFormat, "json", "identity format")
 	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if fs.NArg() != 1 || !structuredFormat(*format) {
-		return usageError(stderr, "rules pack inspect requires one artifact path and accepts --format json|yaml")
+	if fs.NArg() != 1 {
+		return usageError(stderr, "pack inspect requires one artifact path and accepts --format json|yaml")
 	}
 
 	data, err := readTrusted(fs.Arg(0), nil, rulepack.MaxBytes)

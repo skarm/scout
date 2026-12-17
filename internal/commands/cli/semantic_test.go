@@ -29,7 +29,7 @@ func TestSemanticCLIRequiresConsentAndExplicitProvider(t *testing.T) {
 		{"--review", "--allow-source-upload", "--llm-max-requests", "0"},
 	} {
 		var out, stderr bytes.Buffer
-		call := append([]string{"scan", "--profile", "basic", "--format", "json"}, args...)
+		call := append([]string{"scan", "--profile", "custom", "--checks", "none", "--format", "json"}, args...)
 		call = append(call, t.TempDir())
 		if code := cli.Run(context.Background(), call, &out, &stderr); code != 2 || out.Len() != 0 || stderr.Len() == 0 {
 			t.Fatalf("args=%v code=%d err=%s", args, code, stderr.String())
@@ -111,9 +111,9 @@ func TestSemanticCLIWithLocalProtocolFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("SCOUT_TEST_KEY08", "ONLY_EXPLICIT_TEST_KEY")
-	for _, format := range []string{"json", "sarif", "terminal"} {
+	for _, format := range []string{"json", "sarif", "text"} {
 		var out, stderr bytes.Buffer
-		code := cli.Run(context.Background(), []string{"scan", "--profile", "basic", "--format", format, "--review", "--allow-source-upload", "--llm-allow-loopback", "--llm-endpoint", s.URL + "/v1/chat/completions", "--llm-model", "fixture", "--llm-api-key-env", "SCOUT_TEST_KEY08", root}, &out, &stderr)
+		code := cli.Run(context.Background(), []string{"scan", "--profile", "custom", "--checks", "none", "--format", format, "--review", "--allow-source-upload", "--llm-allow-loopback", "--llm-endpoint", s.URL + "/v1/chat/completions", "--llm-model", "fixture", "--llm-api-key-env", "SCOUT_TEST_KEY08", root}, &out, &stderr)
 		if code != 1 || stderr.Len() != 0 {
 			t.Fatalf("format=%s code=%d stderr=%s", format, code, stderr.String())
 		}
@@ -144,7 +144,7 @@ func TestSemanticHTTPFailureStillPublishesStaticEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
-	code := cli.Run(context.Background(), []string{"scan", "--profile", "basic", "--format", "json", "--review", "--allow-source-upload", "--llm-allow-loopback", "--llm-endpoint", s.URL + "/api", "--llm-model", "fixture", root}, &out, &stderr)
+	code := cli.Run(context.Background(), []string{"scan", "--profile", "custom", "--checks", "none", "--format", "json", "--review", "--allow-source-upload", "--llm-allow-loopback", "--llm-endpoint", s.URL + "/api", "--llm-model", "fixture", root}, &out, &stderr)
 	if code != 2 || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), `"decision": "block"`) || strings.Contains(out.String(), "SECRET_ERROR_RESPONSE") {
 		t.Fatalf("code=%d stderr=%s", code, stderr.String())
 	}

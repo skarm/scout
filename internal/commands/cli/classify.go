@@ -30,8 +30,8 @@ func classifyCommand(ctx context.Context, args []string, out, diag io.Writer) in
 		return requestError(err, diag)
 	}
 
-	if fs.NArg() != 1 || !*grant || *limit < 1 {
-		return usageError(diag, "classify requires one SKILL.md, explicit --allow-source-upload and a positive request budget")
+	if fs.NArg() != 1 || *limit < 1 {
+		return usageError(diag, "classify requires one SKILL.md and a positive request budget")
 	}
 
 	if *env != "" {

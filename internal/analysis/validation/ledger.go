@@ -50,6 +50,11 @@ func NewWithLimit(files []report.File, rules []report.Rule, g report.ComponentGr
 }
 
 func newLedger(files []report.File, rules []report.Rule, g report.ComponentGraph, limit int, semanticEnabled bool) *Ledger {
+	return NewStatic(files, rules, g, limit, semanticEnabled, nil)
+}
+
+// NewStatic plans static declarations instead of installed loader checks for repositories.
+func NewStatic(files []report.File, rules []report.Rule, g report.ComponentGraph, limit int, semanticEnabled bool, r *report.Repository) *Ledger {
 	if limit < 1 {
 		limit = 1
 	}
@@ -72,7 +77,12 @@ func newLedger(files []report.File, rules []report.Rule, g report.ComponentGraph
 	}
 	// Discovery-dependent obligations are explicit; unsupported is not success.
 	// Phase order is part of the bounded plan and its stable hash.
-	l.planLoaders(g.Plugins)
+	if r == nil {
+		l.planLoaders(g.Plugins)
+	} else {
+		l.planRepository(r, g)
+	}
+
 	l.planReferences(g.References)
 	l.planDiscoveryGaps(g.Issues)
 	l.planSemantic(semanticEnabled)

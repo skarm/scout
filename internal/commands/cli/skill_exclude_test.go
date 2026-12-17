@@ -33,7 +33,7 @@ func TestScanSkillFileExclusionsPreservePartialCoverage(t *testing.T) {
 	run := func(args ...string) (int, []byte, string) {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		all := append([]string{"scan", "--profile", "custom", "--checks", "none", "--scope", "selected"}, args...)
+		all := append([]string{"scan", "--profile", "custom", "--checks", "none", "--coverage", "selected"}, args...)
 		code := cli.Run(t.Context(), all, &out, &stderr)
 		return code, out.Bytes(), stderr.String()
 	}

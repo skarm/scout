@@ -16,9 +16,9 @@ Update review (local inputs only):
 "$SCOUT_BIN" compare --checks python,yaml,toml,yara,patterns --format json -- "$PREVIOUS" "$CANDIDATE"
 ```
 
-The same flags apply to `batch` for explicitly selected inputs. `capabilities`, `selftest`,
-`rules --all` and `knowledge --mode discovery` expose actual capabilities/materials. A
-failed selftest cannot be treated as successful native validation. Default scanning is
+`capabilities`, `doctor`,
+`rules list --all` and `knowledge --mode discovery` expose actual capabilities/materials. A
+failed doctor check cannot be treated as successful native validation. Default scanning is
 offline; no `--review`, download or OSV permission follows from "static review".
 
 `--output` creates a NEW report outside all input trees. Do not overwrite, write into the

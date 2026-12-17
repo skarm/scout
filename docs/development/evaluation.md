@@ -80,20 +80,19 @@ its `holdout` partition is **not an independent holdout**.
 
 ## Optional LLM measurement
 
-Use an operator-owned `scout.config/v1` with an explicit `review` provider,
+Use an operator-owned configuration with an explicit `review` provider,
 endpoint, model and budgets; see [configuration](../user/usage.md)
 and [semantic review](../user/semantic-review.md).
 `--llm-config` supplies the scanner profile and is mutually exclusive with
-`--profile`. For reduced builds, use `profile: custom` and explicitly disable
-`patterns`, `python`, `yaml`, `toml`, `yara` in `checks`. This retains built-in
-checks. Native builds may use `profile: standard` or `review`.
+`--profile`. For reduced builds, use `scan.profile: custom` and explicitly disable
+`patterns`, `python`, `yaml`, `toml`, `yara` in `scan.checks`. This retains built-in
+checks. Native builds may use `scan.profile: standard` or `review`.
 
 Example `operator-review.json` (replace the endpoint/model with your trusted service):
 
 ```json
 {
-  "schema": "scout.config/v1",
-  "profile": "standard",
+  "scan": {"profile": "standard"},
   "review": {
     "provider": "chat-completions",
     "endpoint": "https://reviewer.example.invalid/v1/chat/completions",

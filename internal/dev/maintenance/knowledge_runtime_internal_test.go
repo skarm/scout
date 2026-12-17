@@ -90,16 +90,16 @@ func TestKnowledgeRuntimeRequiresExplicitReducedMode(t *testing.T) {
 			t.Fatal("fixture transport changed")
 		}
 		if !reduced {
-			if cfg["profile"] != "review" || cfg["checks"] != nil {
+			if at(cfg, "scan", "profile") != "review" || at(cfg, "scan", "checks") != nil {
 				t.Fatal("default review was reduced")
 			}
 			continue
 		}
-		if cfg["profile"] != "custom" {
+		if at(cfg, "scan", "profile") != "custom" {
 			t.Fatal("reduced fixture requires custom profile")
 		}
 		for _, name := range []string{"patterns", "python", "yaml", "toml", "yara"} {
-			if at(cfg, "checks", name) != false {
+			if at(cfg, "scan", "checks", name) != false {
 				t.Fatalf("optional check %s was not explicitly disabled", name)
 			}
 		}

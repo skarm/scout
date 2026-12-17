@@ -26,24 +26,20 @@ const (
 const maxShadowReportBytes = 64 << 20
 
 func policyCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "shadow" {
-		return usageError(stderr, "policy requires shadow")
-	}
-
 	fs := flag.NewFlagSet("policy shadow", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	source := fs.String(flagReport, "", "required saved scout.report/v1 JSON")
-	currentPath := fs.String(flagCurrent, "", "required current scout.config/v1 JSON")
-	trialPath := fs.String(flagTrial, "", "required trial scout.config/v1 JSON")
-	format := fs.String(flagFormat, "text", "output format: text, json or yaml")
+	currentPath := fs.String(flagCurrent, "", "required current JSON or YAML configuration")
+	trialPath := fs.String(flagTrial, "", "required trial JSON or YAML configuration")
+	format := fs.String(flagFormat, "text", "output format")
 	at := fs.String(flagAt, "", "approval evaluation time as RFC3339 (default: now)")
 
-	if err := parseFlags(fs, args[1:]); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, stderr)
 	}
 
-	if fs.NArg() != 0 || *source == "" || *currentPath == "" || *trialPath == "" || *format != "text" && !structuredFormat(*format) {
-		return usageError(stderr, "policy shadow requires --report FILE --current FILE --trial FILE and --format text|json|yaml")
+	if fs.NArg() != 0 {
+		return usageError(stderr, "unexpected positional argument")
 	}
 
 	now := time.Now().UTC()
@@ -61,7 +57,7 @@ func policyCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 		return usageError(stderr, err.Error())
 	}
 
-	document, err := readPolicyReport(*source)
+	document, err := readPolicyReport(*source, maxShadowReportBytes, jsonconfig.ValidateSavedJSON)
 	if err != nil {
 		return usageError(stderr, err.Error())
 	}
@@ -93,13 +89,13 @@ func policyCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 	return 0
 }
 
-func readPolicyReport(path string) (report.Document, error) {
-	raw, err := readTrusted(path, nil, maxShadowReportBytes)
+func readPolicyReport(path string, limit int, validate func([]byte) error) (report.Document, error) {
+	raw, err := readTrusted(path, nil, limit)
 	if err != nil {
 		return report.Document{}, errors.New("cannot read saved policy report input")
 	}
 
-	if err := jsonconfig.ValidateSavedJSON(raw); err != nil {
+	if err := validate(raw); err != nil {
 		return report.Document{}, fmt.Errorf("invalid saved policy report input: %w", err)
 	}
 

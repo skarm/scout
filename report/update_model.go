@@ -179,6 +179,8 @@ type UpdateCounts struct {
 // UpdateDelta compares two fresh scans while retaining each side's full
 // findings separately.
 type UpdateDelta struct {
+	// Repository compares declarations and their dependencies between worktrees.
+	Repository *RepositoryDelta `json:"repository,omitempty"`
 	// Capabilities is present when the comparison requested static capability observations.
 	Capabilities *CapabilityDelta `json:"capabilities,omitempty"`
 	// MCPChanges records source-bound MCP server and tool declaration changes.
