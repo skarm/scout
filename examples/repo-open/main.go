@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -78,7 +79,11 @@ func main() {
 
 // The operator can tune this allocation budget in a trusted build. It
 // applies to retained JSON, independently of pretty printing on stdout.
-const reportBudget = 256 << 20
+const (
+	reportBudget     = 256 << 20
+	scanTimeout      = 125 * time.Second
+	processWaitDelay = 2 * time.Second
+)
 
 type reportStream struct {
 	data                   bytes.Buffer
@@ -132,7 +137,7 @@ func openFolder(ctx context.Context, folder string, w io.Writer) int {
 		return 2
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 125*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, scanTimeout)
 	defer cancel()
 
 	var out reportStream
@@ -140,7 +145,7 @@ func openFolder(ctx context.Context, folder string, w io.Writer) int {
 	cmd := exec.CommandContext(ctx, scanner, "scan", "-R", "--files", "all", "--coverage", "conservative", "--format", "json")
 
 	if packDigest != "" || packFile != "" || packKey != "" || packPublisher != "" {
-		if !filepath.IsAbs(packFile) || !filepath.IsAbs(packKey) || len(packDigest) != 64 || packPublisher == "" {
+		if !filepath.IsAbs(packFile) || !filepath.IsAbs(packKey) || len(packDigest) != sha256.Size*2 || packPublisher == "" {
 			return 2
 		}
 
@@ -162,7 +167,7 @@ func openFolder(ctx context.Context, folder string, w io.Writer) int {
 	cmd.Args = append(cmd.Args, "--", root)
 	cmd.Dir = filepath.Dir(scanner)
 	cmd.Stdout = &out
-	cmd.WaitDelay = 2 * time.Second
+	cmd.WaitDelay = processWaitDelay
 
 	err = cmd.Run()
 
@@ -217,7 +222,7 @@ func checkResult(data []byte, exit int, root string, w io.Writer) int {
 	t := d.Run.Targets[0]
 
 	p := d.Run.Plan
-	if t.Label != root || p.Repository == nil || p.Repository.Scope != "full" || p.Name != "standard" || p.Egress.Enabled() || t.Analysis.Repository == nil || t.Analysis.Repository.Previous != stateDigest {
+	if t.Label != root || p.Repository == nil || p.Repository.Scope != report.RepositoryScopeFull || p.Name != "standard" || p.Egress.Enabled() || t.Analysis.Repository == nil || t.Analysis.Repository.Previous != stateDigest {
 		return 2
 	}
 

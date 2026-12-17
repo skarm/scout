@@ -44,7 +44,7 @@ func (t *tree) kimiProjectInstructions(file string) {
 func (t *tree) kimiInstructions(base string) {
 	upper := path.Join(base, "AGENTS.md")
 	if data := t.read(upper, false); len(strings.TrimSpace(string(data))) != 0 {
-		t.component(kindRule, path.Base(upper), upper, upper, "", "unknown")
+		t.component(kindRule, path.Base(upper), upper, upper, "", stateUnknown)
 	} else {
 		t.geminiContext(path.Join(base, "agents.md"))
 	}
@@ -81,7 +81,7 @@ func (t *tree) kimiSkills(root string) {
 
 			file := path.Join(root, e.Name())
 			if !bundles[name] && t.read(file, true) != nil {
-				t.component("skill", name, file, file, "", "unknown")
+				t.component(kindSkill, name, file, file, "", stateUnknown)
 			}
 		}
 	}
@@ -118,7 +118,7 @@ func (t *tree) kimiHooks(hooks *jsonconfig.Node, file string) {
 		}
 
 		event, _ := item.Get("event").Text()
-		t.component(kindHook, event, file, file, "/hooks/"+strconv.Itoa(i), "unknown")
+		t.component(kindHook, event, file, file, "/hooks/"+strconv.Itoa(i), stateUnknown)
 	}
 }
 
@@ -130,7 +130,7 @@ func (t *tree) kimiInstalled(base string) {
 		return
 	}
 
-	plugins := n.Get("plugins")
+	plugins := n.Get(fieldPlugins)
 	if plugins == nil || plugins.Kind != jsonconfig.KindArray {
 		t.b.issue(codeInvalidPluginManifest, t.absolute(file))
 		return
@@ -152,7 +152,7 @@ func (t *tree) kimiInstalledPlugin(base, file string, record *jsonconfig.Node, k
 		return
 	}
 
-	t.setting("plugin", id, declaredState(enabled), file, key+"/enabled")
+	t.setting(kindPlugin, id, declaredState(enabled), file, key+"/enabled")
 	t.kimiMCPSettings(record.Get("capabilities").Get(mcpServersField), file, key+"/capabilities/"+mcpServersField)
 
 	dir := path.Join(base, artifact.KimiManagedPlugins, id)
@@ -160,7 +160,7 @@ func (t *tree) kimiInstalledPlugin(base, file string, record *jsonconfig.Node, k
 		return
 	}
 
-	t.component("plugin", id, file, file, key, declaredState(enabled))
+	t.component(kindPlugin, id, file, file, key, declaredState(enabled))
 	t.b.issue(codeUnsupportedPluginReference, t.absolute(file))
 }
 
@@ -198,8 +198,8 @@ func (t *tree) kimiPlugin(dir, id string, enabled bool) bool {
 		}
 
 		plugin := *t
-		plugin.scope, plugin.plugin = "plugin", id
-		plugin.component("plugin", id, dir, file, "", declaredState(enabled))
+		plugin.scope, plugin.plugin = scopePlugin, id
+		plugin.component(kindPlugin, id, dir, file, "", declaredState(enabled))
 		plugin.b.target(t.absolute(dir))
 		plugin.kimiPluginAssets(dir, file, n)
 
@@ -212,7 +212,7 @@ func (t *tree) kimiPlugin(dir, id string, enabled bool) bool {
 func (t *tree) kimiPluginAssets(dir, file string, n *jsonconfig.Node) {
 	t.servers(n.Get(mcpServersField), file, mcpServersPointer)
 	t.kimiHooks(n.Get("hooks"), file)
-	t.kimiPluginPaths(dir, file, n.Get("commands"), "command")
+	t.kimiPluginPaths(dir, file, n.Get("commands"), kindCommand)
 
 	if agents := n.Get("agents"); agents == nil {
 		t.instructions(path.Join(dir, "agents"), kindAgent)
@@ -223,11 +223,11 @@ func (t *tree) kimiPluginAssets(dir, file string, n *jsonconfig.Node) {
 	if skills := n.Get(fieldSkills); skills == nil {
 		t.skill(dir, path.Base(dir))
 	} else {
-		t.kimiPluginPaths(dir, file, skills, "skill")
+		t.kimiPluginPaths(dir, file, skills, kindSkill)
 	}
 
 	for _, instruction := range agentconfig.KimiPluginInstructions(n) {
-		t.component(kindRule, instruction.Name, file, file, instruction.Key, "unknown")
+		t.component(kindRule, instruction.Name, file, file, instruction.Key, stateUnknown)
 	}
 
 	if item := n.Get("systemPromptPath"); item != nil {
@@ -258,12 +258,12 @@ func (t *tree) kimiPluginPaths(dir, file string, n *jsonconfig.Node, kind string
 		}
 
 		switch {
-		case kind == "command" && strings.EqualFold(path.Ext(name), ".md"):
+		case kind == kindCommand && strings.EqualFold(path.Ext(name), ".md"):
 			if t.read(name, true) != nil {
-				t.component(kind, strings.TrimSuffix(path.Base(name), path.Ext(name)), name, name, "", "unknown")
+				t.component(kind, strings.TrimSuffix(path.Base(name), path.Ext(name)), name, name, "", stateUnknown)
 			}
 		case t.requireDirectory(name):
-			if kind == "skill" {
+			if kind == kindSkill {
 				t.kimiSkills(name)
 			} else {
 				t.instructions(name, kind)

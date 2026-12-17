@@ -10,19 +10,19 @@ func writeTextError(w io.Writer, s string) int { _, _ = fmt.Fprintln(w, s); retu
 
 func helpMatch(topic, key string) bool {
 	switch topic {
-	case "help-all":
+	case flagHelpAll:
 		return true
 	case "output":
-		return key == flagOutput || key == flagReport || key == flagFormat || key == "pretty"
+		return key == flagOutput || key == flagReport || key == flagFormat || key == flagPretty
 	case "limits":
 		return strings.HasPrefix(key, "max-") || strings.HasPrefix(key, "per-target-") || key == flagTimeout || key == flagParserTimeout
 	case "security":
 		return strings.HasPrefix(key, "allow-") || key == flagFailOn || key == flagScope
 	case "extraction":
 		return strings.HasPrefix(key, "extract-")
-	case "help":
+	case flagHelp:
 		switch key {
-		case "repo", "files", "changes", flagConfig, flagProfile, flagFormat, flagReport, flagOutput, flagTimeout, flagWorkers, flagChecks, flagFailOn, flagStdin, "state", "save-candidate", "show-config", flagPRHead:
+		case flagRepo, flagFiles, flagChanges, flagConfig, flagProfile, flagFormat, flagReport, flagOutput, flagTimeout, flagWorkers, flagChecks, flagFailOn, flagStdin, flagState, flagSaveCandidate, flagShowConfig, flagPRHead:
 			return true
 		}
 	}

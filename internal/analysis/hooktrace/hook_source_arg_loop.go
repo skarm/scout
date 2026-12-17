@@ -79,7 +79,7 @@ func (w *hookSourceWalk) applyArgumentLoop(e *File, view source.View, cmd *shell
 
 		callback := hookFileCallbackBody(body, cmd.ForArguments, *state)
 
-		return callback != nil && w.traceLoopInvariant(e, view, cmd, callback, []string{cmd.ForArguments}, state, chain, "[", "continue")
+		return callback != nil && w.traceLoopInvariant(e, view, cmd, callback, []string{cmd.ForArguments}, state, chain, builtinBracketTest, "continue")
 	}
 
 	w.traceSubstitutions(e, view, cmd, *state, chain)
@@ -94,7 +94,7 @@ func (w *hookSourceWalk) applyArgumentLoop(e *File, view source.View, cmd *shell
 }
 
 func hookAppendsFileArgument(body *shellsyntax.File, name string, state hookSourceState) bool {
-	if len(body.Statements) != 2 || state.hasFunction("set") {
+	if len(body.Statements) != 2 || state.hasFunction(builtinSet) {
 		return false
 	}
 
@@ -110,7 +110,7 @@ func hookAppendsFileArgument(body *shellsyntax.File, name string, state hookSour
 
 	op, _ := test[0].Literal()
 
-	set := hookNamedCommand(appendArg, "set")
+	set := hookNamedCommand(appendArg, builtinSet)
 	if (op != "-r" && op != "-f") || set == nil || len(set.Redirects) != 0 || len(set.Words) != 4 {
 		return false
 	}
@@ -550,14 +550,14 @@ func hookOptionErrorExit(arm *shellsyntax.File, state hookSourceState) bool {
 	}
 
 	echo := msg.Commands[0]
-	if len(echo.Words) != 2 || len(echo.Assignments) != 0 || len(echo.Redirects) != 1 || !hookTestOperand(echo.Words[1]) || state.hasFunction("echo") {
+	if len(echo.Words) != 2 || len(echo.Assignments) != 0 || len(echo.Redirects) != 1 || !hookTestOperand(echo.Words[1]) || state.hasFunction(builtinEcho) {
 		return false
 	}
 
 	verb, _ := echo.Words[0].Literal()
 	red := echo.Redirects[0]
 
-	return verb == "echo" && red.Op == shellsyntax.RedirectDuplicateOutput && red.FD != shellsyntax.StderrFD && hookDiscardedOutput(red)
+	return verb == builtinEcho && red.Op == shellsyntax.RedirectDuplicateOutput && red.FD != shellsyntax.StderrFD && hookDiscardedOutput(red)
 }
 
 func hookShiftLoopPrefix(arm *shellsyntax.File, state hookSourceState) *shellsyntax.File {
@@ -714,7 +714,7 @@ func (w *hookSourceWalk) plainOptionArm(arm *shellsyntax.File, state hookSourceS
 			return false
 		}
 
-		if hookKnownStatus(stmt, state, ":") {
+		if hookKnownStatus(stmt, state, builtinNoop) {
 			continue
 		}
 

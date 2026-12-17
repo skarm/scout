@@ -459,14 +459,14 @@ func (w *hookSourceWalk) routeOperand(e *File, view source.View, stmt *shellsynt
 		return
 	}
 
-	if !hookKnownStatus(stmt, state, "false") {
+	if !hookKnownStatus(stmt, state, builtinFalse) {
 		success := next.clone()
 		w.refineDecimalGuard(stmt, &success, true)
 		out.success = mergeHookPath(out.success, success)
 	}
 
 	switch {
-	case hookKnownStatus(stmt, state, "true"), hookKnownStatus(stmt, state, ":"):
+	case hookKnownStatus(stmt, state, builtinTrue), hookKnownStatus(stmt, state, builtinNoop):
 	default:
 		w.refineDecimalGuard(stmt, &next, false)
 		out.failure = mergeHookPath(out.failure, next)
@@ -541,7 +541,7 @@ func (w *hookSourceWalk) stringComparison(stmt *shellsyntax.Statement, state hoo
 }
 
 func hookBracketExpression(cmd *shellsyntax.Command, state hookSourceState) ([]*shellsyntax.Word, bool) {
-	if state.lookupUnknown || len(cmd.Words) < 2 || len(cmd.Assignments) != 0 || state.hasFunction("[") ||
+	if state.lookupUnknown || len(cmd.Words) < 2 || len(cmd.Assignments) != 0 || state.hasFunction(builtinBracketTest) ||
 		slices.ContainsFunc(cmd.Redirects, func(r *shellsyntax.Redirect) bool { return !hookDiscardedOutput(r) }) {
 		return nil, false
 	}
@@ -550,7 +550,7 @@ func hookBracketExpression(cmd *shellsyntax.Command, state hookSourceState) ([]*
 	head, tail := cmd.Words[0], cmd.Words[len(cmd.Words)-1]
 	end, _ := tail.Literal()
 
-	if len(head.Parts) != 1 || head.Parts[0].Kind != shellsyntax.PartLiteral || head.Parts[0].Text != "[" || end != "]" {
+	if len(head.Parts) != 1 || head.Parts[0].Kind != shellsyntax.PartLiteral || head.Parts[0].Text != builtinBracketTest || end != "]" {
 		return nil, false
 	}
 
@@ -746,7 +746,7 @@ func hookPipelineStage(cmd *shellsyntax.Command, state hookSourceState) bool {
 	}
 
 	switch name {
-	case "cat", "cut", "echo", "grep", "head", "ls", "tail", "tr", "wc":
+	case "cat", "cut", builtinEcho, "grep", "head", "ls", "tail", "tr", "wc":
 	case "cmp":
 		if len(cmd.Words) != 4 {
 			return false
@@ -762,7 +762,7 @@ func hookPipelineStage(cmd *shellsyntax.Command, state hookSourceState) bool {
 		}
 	case "git":
 		return hookGitProbe(cmd, state) || hookGitNameOnlyDiff(cmd)
-	case "printf":
+	case builtinPrintf:
 		if len(cmd.Words) < 2 {
 			return false
 		}

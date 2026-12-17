@@ -147,8 +147,8 @@ func literalInlineHook(tree *shellsyntax.File) bool {
 
 	name, _ := cmd.Words[0].Literal()
 	switch name {
-	case ":", "true", "false", "echo":
-	case "printf":
+	case builtinNoop, builtinTrue, builtinFalse, builtinEcho:
+	case builtinPrintf:
 		if hookPrintfMayWrite(cmd.Words[1:]) {
 			return false
 		}

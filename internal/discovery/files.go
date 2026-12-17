@@ -64,7 +64,7 @@ func (b *builder) open(base, agent, scope string, required bool, visit func(*tre
 	resolved = b.sourcePaths.canonical(resolved)
 	// Project ancestor walks can revisit a root. User home and explicit
 	// agent home visits each load their own configuration locations.
-	if scope == "project" {
+	if scope == scopeProject {
 		key := agent + ":" + resolved
 		if b.projectVisits[key] {
 			return
@@ -274,7 +274,7 @@ func (t *tree) skill(dir, name string) bool {
 		return false
 	}
 
-	t.component("skill", name, dir, manifest, "", "unknown")
+	t.component(kindSkill, name, dir, manifest, "", stateUnknown)
 
 	if t.plugin == "" {
 		t.pluginAt(dir)

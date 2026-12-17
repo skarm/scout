@@ -632,7 +632,7 @@ func (s *Settings) fillRemaining(entries int, size int64, flags map[string]bool,
 		}
 
 		if !flags["max-file-size"] && l.MaxFileBytes == nil {
-			b.Capture.MaxFileBytes = min(size, b.Capture.MaxFileBytes)
+			b.Capture.MaxFileBytes = min(size, b.Capture.MaxTotalBytes, b.Capture.MaxFileBytes)
 		}
 	}
 }

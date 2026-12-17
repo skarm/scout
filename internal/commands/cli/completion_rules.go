@@ -329,11 +329,11 @@ func (c catalog) commandFilters(cmd string) (map[string][]string, []string) {
 			if other, shared := repo[k]; shared {
 				for _, v := range r[k].choices {
 					if !slices.Contains(other.choices, v) {
-						filters[k+"="+v] = append(filters[k+"="+v], "--repo", shortFlagName("repo"))
+						filters[k+"="+v] = append(filters[k+"="+v], "--repo", shortFlagName(flagRepo))
 					}
 				}
 			} else {
-				filters["@"+k] = append(filters["@"+k], "--repo", shortFlagName("repo"))
+				filters["@"+k] = append(filters["@"+k], "--repo", shortFlagName(flagRepo))
 			}
 		}
 	}

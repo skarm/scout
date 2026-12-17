@@ -44,6 +44,15 @@ func (p argvPatch) resolveRepository() (request, error) {
 	return p.resolve(settings, os.LookupEnv)
 }
 
+const (
+	flagPack          = "pack"
+	flagPackKey       = "pack-key"
+	flagPackStore     = "pack-store"
+	flagPackVersion   = "pack-version"
+	flagPackSHA256    = "pack-sha256"
+	flagPackPublisher = "pack-publisher"
+)
+
 type packSelection struct {
 	file, key, store, keyHash string
 	pin                       repopack.Pin
@@ -51,18 +60,18 @@ type packSelection struct {
 }
 
 func (p *packSelection) bind(fs *flag.FlagSet) {
-	fs.StringVar(&p.store, "pack-store", "", "private operator package store")
+	fs.StringVar(&p.store, flagPackStore, "", "private operator package store")
 
 	switch fs.Name() {
 	case "pack inspect", "pack audit", "pack rollback", "pack update":
 	default:
-		fs.StringVar(&p.file, "pack", "", "offline signed repository policy package")
+		fs.StringVar(&p.file, flagPack, "", "offline signed repository policy package")
 	}
 
-	fs.StringVar(&p.key, "pack-key", "", "trusted publisher PEM key")
-	fs.StringVar(&p.pin.Publisher, "pack-publisher", "", "expected publisher")
-	fs.IntVar(&p.pin.Version, "pack-version", 0, "expected positive version")
-	fs.StringVar(&p.pin.SHA256, "pack-sha256", "", "expected payload SHA-256")
+	fs.StringVar(&p.key, flagPackKey, "", "trusted publisher PEM key")
+	fs.StringVar(&p.pin.Publisher, flagPackPublisher, "", "expected publisher")
+	fs.IntVar(&p.pin.Version, flagPackVersion, 0, "expected positive version")
+	fs.StringVar(&p.pin.SHA256, flagPackSHA256, "", "expected payload SHA-256")
 }
 
 type loadedPack struct {
@@ -115,7 +124,7 @@ func (r *request) configurePack(ctx context.Context) error {
 	v := p.verified
 
 	settings := &r.settings
-	if v.RequireFull && r.repo.scope != "full" || v.RequireStandard && settings.Scanner.Profile != scout.Standard || v.RequireConservative && (settings.Policy.Scope == policy.SelectedScope || r.repo.activationOnly) || v.MaxCaptureBytes > 0 && settings.Scanner.Limits.MaxCaptureBytes > v.MaxCaptureBytes {
+	if v.RequireFull && r.repo.scope != report.RepositoryScopeFull || v.RequireStandard && settings.Scanner.Profile != scout.Standard || v.RequireConservative && (settings.Policy.Scope == policy.SelectedScope || r.repo.activationOnly) || v.MaxCaptureBytes > 0 && settings.Scanner.Limits.MaxCaptureBytes > v.MaxCaptureBytes {
 		return errors.New("request conflicts with signed repository policy")
 	}
 
@@ -171,7 +180,7 @@ func repositoryPackCommand(ctx context.Context, args []string, stdout, stderr io
 
 	var dest string
 	if args[0] == "import" {
-		fs.StringVar(&dest, "output", "", "new versioned package file")
+		fs.StringVar(&dest, flagOutput, "", "new versioned package file")
 	}
 
 	if err := parseFlags(fs, args[1:]); err != nil {
@@ -237,7 +246,7 @@ func trialPack(ctx context.Context, args []string, w, stderr io.Writer) int {
 
 	var p packSelection
 	p.bind(fs)
-	saved := fs.String("report", "", "complete repository JSON report without previous approval")
+	saved := fs.String(flagReport, "", "complete repository JSON report without previous approval")
 	scope := fs.String(flagScope, string(policy.ConservativeScope), "trial coverage policy")
 
 	var activationOnly bool
@@ -269,7 +278,7 @@ func trialPack(ctx context.Context, args []string, w, stderr io.Writer) int {
 	var explicit bool
 
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "changes" {
+		if f.Name == flagChanges {
 			explicit = true
 		}
 	})

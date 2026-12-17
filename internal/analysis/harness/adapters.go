@@ -65,7 +65,6 @@ const (
 
 const (
 	maxManifestNameBytes = 128
-	defaultHooksPath     = "hooks/hooks.json"
 	componentLSPConfig   = "lsp_config"
 )
 
@@ -94,7 +93,7 @@ func (p *plugin) discover() {
 		return
 	}
 
-	if p.host == "unknown" {
+	if p.host == hostUnknown {
 		p.issue(issuePluginLayoutUnverified, p.manifest.Meta.Path, report.OutcomePartial)
 		return
 	}
@@ -162,7 +161,7 @@ func (p *plugin) discover() {
 
 	p.rootSkill(root)
 
-	p.configs(fieldHooks, defaultHooksPath, report.ComponentHookConfig, root)
+	p.configs(fieldHooks, artifact.DefaultHooksPath, report.ComponentHookConfig, root)
 	p.configs(fieldMCPServers, artifact.MCPConfig, report.ComponentMCPConfig, root)
 
 	if p.host == report.HostClaudeCode {
@@ -432,7 +431,7 @@ func (p *plugin) selectedFile(key, name, kind, activation, basis string, s *repo
 		p.host == report.HostOpenClaw && kind == report.ComponentSkill
 	if !supportsNested && nestedComponent(kind, key, name) {
 		if effective != activationInactiveForProfile {
-			effective = "unknown"
+			effective = activationUnknown
 		}
 
 		p.issue(issueNestedComponentDiscoveryUnverified, e.Meta.Path, report.OutcomePartial)
@@ -447,7 +446,7 @@ func (p *plugin) selectedFile(key, name, kind, activation, basis string, s *repo
 		p.issue(issuePluginInputUnavailable, e.Meta.Path, report.OutcomePartial)
 	}
 
-	if kind == report.ComponentSkill || kind == "agent" {
+	if kind == report.ComponentSkill || kind == componentAgent {
 		p.issue(issueComponentFrontmatterUnverified, e.Meta.Path, report.OutcomePartial)
 	}
 }

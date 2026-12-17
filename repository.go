@@ -23,10 +23,10 @@ func RepositoryPath(path string, opts RepositoryOptions) (Target, error) {
 	}
 
 	if opts.Scope == "" {
-		opts.Scope = "full"
+		opts.Scope = report.RepositoryScopeFull
 	}
 
-	if opts.Scope != "full" && opts.Scope != "activation" || strings.Contains(path, "://") || len(opts.ProjectID) > 128 || strings.ContainsAny(opts.ProjectID, "/\\:\r\n\x00") {
+	if opts.Scope != report.RepositoryScopeFull && opts.Scope != report.RepositoryScopeActivation || strings.Contains(path, "://") || len(opts.ProjectID) > report.MaxRepositoryProjectBytes || strings.ContainsAny(opts.ProjectID, "/\\:\r\n\x00") {
 		return Target{}, ErrInvalidInput
 	}
 

@@ -255,12 +255,12 @@ func (p argvPatch) resolve(settings configfile.Settings, lookupEnv func(string) 
 	}
 
 	if r.repo.scope != "" {
-		if !p.present["files"] && settings.Files != "" {
+		if !p.present[flagFiles] && settings.Files != "" {
 			r.repo.scope = settings.Files
 		}
 
-		if !p.present["changes"] && settings.Changes != "" && r.compare.MaxChanges > 0 {
-			r.repo.activationOnly = settings.Changes == "activation"
+		if !p.present[flagChanges] && settings.Changes != "" && r.compare.MaxChanges > 0 {
+			r.repo.activationOnly = settings.Changes == configfile.SelectionActivation
 		}
 	}
 

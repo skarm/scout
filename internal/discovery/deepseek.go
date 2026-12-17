@@ -41,7 +41,7 @@ func (t *tree) deepSeekHome(base string) {
 func (t *tree) deepSeekSkills(root string) {
 	for _, entry := range t.entries(root) {
 		file := path.Join(root, entry.Name())
-		if entry.Name() == ".system" && t.scope == "user" {
+		if entry.Name() == ".system" && t.scope == scopeUser {
 			continue
 		}
 
@@ -53,7 +53,7 @@ func (t *tree) deepSeekSkills(root string) {
 				t.b.target(t.absolute(file))
 			}
 		case entry.Type().IsRegular() && path.Ext(file) == ".md" && t.read(file, false) != nil:
-			t.component("skill", strings.TrimSuffix(entry.Name(), ".md"), file, file, "", "unknown")
+			t.component(kindSkill, strings.TrimSuffix(entry.Name(), ".md"), file, file, "", stateUnknown)
 		}
 	}
 }
@@ -124,7 +124,7 @@ func (t *tree) deepSeekProfileBundles(file string, bundles *jsonconfig.Node) {
 		}
 
 		if name, ok := node.Text(); ok && strings.TrimSpace(name) != "" {
-			t.component(agentconfig.DeepSeekPlugin, name, file, file, "/dsh/profile/bundles/"+strconv.Itoa(i), "unknown")
+			t.component(agentconfig.DeepSeekPlugin, name, file, file, "/dsh/profile/bundles/"+strconv.Itoa(i), stateUnknown)
 		} else {
 			t.b.issue(codeInvalidPluginManifest, t.absolute(file))
 		}
@@ -138,7 +138,7 @@ func (t *tree) deepSeekBundle(file string, root *jsonconfig.Node) {
 	}
 
 	if name, ok := root.Get(fieldName).Text(); ok && strings.TrimSpace(name) != "" {
-		t.component(agentconfig.DeepSeekPlugin, name, file, file, "/dsh/bundle", "unknown")
+		t.component(agentconfig.DeepSeekPlugin, name, file, file, "/dsh/bundle", stateUnknown)
 	}
 
 	patches := []*jsonconfig.Node{patch}

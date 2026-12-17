@@ -6,7 +6,7 @@ const maxHookLocals = 128
 
 func (w *hookSourceWalk) bindDefaultAssignment(cmd *shellsyntax.Command, state *hookSourceState) bool {
 	if len(cmd.Words) != 2 || len(cmd.Words[1].Parts) != 1 || len(cmd.Redirects) != 0 ||
-		len(cmd.Assignments) != 0 || state.lookupUnknown || state.hasFunction(":") {
+		len(cmd.Assignments) != 0 || state.lookupUnknown || state.hasFunction(builtinNoop) {
 		return false
 	}
 
@@ -43,11 +43,11 @@ type hookSourceLocal struct {
 
 func (w *hookSourceWalk) bindShellDeclaration(cmd *shellsyntax.Command, state *hookSourceState) bool {
 	switch cmd.Declaration {
-	case "declare":
+	case builtinDeclare:
 		return w.bindIndexedDeclaration(cmd, state)
-	case "local":
+	case builtinLocal:
 		return w.bindLocals(cmd, state)
-	case "readonly":
+	case builtinReadonly:
 		return w.bindReadonly(cmd, state)
 	default:
 		return false
@@ -57,7 +57,7 @@ func (w *hookSourceWalk) bindShellDeclaration(cmd *shellsyntax.Command, state *h
 // A top-level Bash declaration with just -a and a literal initializer
 // has the same binding as a standalone indexed array assignment.
 func (w *hookSourceWalk) bindIndexedDeclaration(cmd *shellsyntax.Command, state *hookSourceState) bool {
-	if !state.explicitBash || state.locals != nil || state.lookupUnknown || state.hasFunction("declare") ||
+	if !state.explicitBash || state.locals != nil || state.lookupUnknown || state.hasFunction(builtinDeclare) ||
 		len(cmd.DeclarationArgs) != 1 || len(cmd.Assignments) != 1 || len(cmd.Invalidates) != 0 {
 		return false
 	}
@@ -79,7 +79,7 @@ func (w *hookSourceWalk) bindIndexedDeclaration(cmd *shellsyntax.Command, state 
 // Only bare scalar initializers are modeled. Later writes to a possibly
 // locked name must not be used as facts, even if execution continues.
 func (w *hookSourceWalk) bindReadonly(cmd *shellsyntax.Command, state *hookSourceState) bool {
-	if state.lookupUnknown || state.hasFunction("readonly") || len(cmd.DeclarationArgs) != 0 ||
+	if state.lookupUnknown || state.hasFunction(builtinReadonly) || len(cmd.DeclarationArgs) != 0 ||
 		len(state.readonly)+len(cmd.Assignments) > maxHookLocals {
 		return false
 	}
@@ -137,7 +137,7 @@ func (w *hookSourceWalk) bindLocals(cmd *shellsyntax.Command, state *hookSourceS
 }
 
 func (w *hookSourceWalk) canBindLocals(cmd *shellsyntax.Command, state hookSourceState) bool {
-	if state.locals == nil || state.lookupUnknown || state.hasFunction("local") ||
+	if state.locals == nil || state.lookupUnknown || state.hasFunction(builtinLocal) ||
 		len(state.locals)+len(cmd.Assignments) > maxHookLocals {
 		return false
 	}

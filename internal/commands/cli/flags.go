@@ -6,6 +6,7 @@ const (
 	flagDryRun      = "dry-run"
 	flagEnvironment = "environment"
 	flagFormat      = "format"
+	flagHelpAll     = "help-all"
 	flagHelp        = "help"
 	flagKind        = "kind"
 	flagMaxBytes    = "max-bytes"
@@ -26,9 +27,9 @@ func shortFlagName(name string) string {
 		return "-E"
 	case flagGit:
 		return "-G"
-	case "repo":
+	case flagRepo:
 		return "-R"
-	case "files":
+	case flagFiles:
 		return "-A"
 	case flagBaseline:
 		return "-b"

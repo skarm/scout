@@ -2,6 +2,7 @@ package repostate_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/skarm/scout/internal/repostate"
@@ -30,6 +31,27 @@ func TestRepositoryAdapterIdentityR12(t *testing.T) {
 		}
 		if _, err := repostate.Parse(data); (err == nil) != (adapter == report.RepositoryAdapter) {
 			t.Errorf("adapter %q: %v", adapter, err)
+		}
+	}
+}
+
+func TestRepositoryRecordRejectsMalformedDeclarationDigest(t *testing.T) {
+	var d report.Document
+	d.Run.Plan.Repository = &report.RepositoryPlan{Adapter: report.RepositoryAdapter, Scope: "full", Project: "fixture"}
+	d.Run.Targets = []report.TargetResult{{}}
+	a := &d.Run.Targets[0].Analysis
+	a.Artifact.Files = []report.File{{Path: "tasks.json"}}
+	a.Components.Components = []report.Component{{ID: "task", Path: "tasks.json"}}
+	valid := strings.Repeat("a", 64)
+	a.Repository = &report.Repository{Entries: []report.RepositoryEntry{{ID: "task", Key: valid}}}
+	for _, fingerprint := range []string{valid, strings.ToUpper(valid), strings.Repeat("z", 64)} {
+		a.Repository.Entries[0].Fingerprint = fingerprint
+		data, err := json.Marshal(repostate.Candidate(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repostate.Parse(data); (err == nil) != (fingerprint == valid) {
+			t.Errorf("fingerprint %q: %v", fingerprint, err)
 		}
 	}
 }

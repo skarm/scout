@@ -57,6 +57,22 @@ const (
 	builtinTrap        = "trap"
 )
 
+const (
+	builtinAlias    = "alias"
+	builtinHash     = "hash"
+	builtinExec     = "exec"
+	builtinCommand  = "command"
+	builtinInvoker  = "builtin"
+	builtinEnable   = "enable"
+	builtinShopt    = "shopt"
+	builtinSet      = "set"
+	builtinUnset    = "unset"
+	builtinDeclare  = "declare"
+	builtinLocal    = "local"
+	builtinTypeset  = "typeset"
+	builtinReadonly = "readonly"
+)
+
 type hookSourceWalk struct {
 	trace             *Tracer
 	scope             Scope
@@ -648,7 +664,7 @@ func hookRedirectedIO(cmd *shellsyntax.Command, state hookSourceState) bool {
 		return hookCatHereDocument(cmd.Redirects)
 	}
 
-	if name != "echo" && (name != "printf" || hookPrintfMayWrite(cmd.Words[1:])) {
+	if name != builtinEcho && (name != builtinPrintf || hookPrintfMayWrite(cmd.Words[1:])) {
 		return false
 	}
 
@@ -713,14 +729,14 @@ func hookOrdinaryVariable(name, root string) bool {
 }
 
 func hookLiteralNoop(cmd *shellsyntax.Command, state hookSourceState) bool {
-	if len(cmd.Words) != 1 || len(cmd.Assignments) != 0 || len(cmd.Redirects) != 1 || state.lookupUnknown || state.hasFunction(":") {
+	if len(cmd.Words) != 1 || len(cmd.Assignments) != 0 || len(cmd.Redirects) != 1 || state.lookupUnknown || state.hasFunction(builtinNoop) {
 		return false
 	}
 
 	name, _ := cmd.Words[0].Literal()
 	redirect := cmd.Redirects[0]
 
-	return name == ":" && redirect.Op == shellsyntax.RedirectHereDoc && (redirect.FD == "" || redirect.FD == shellsyntax.StdinFD) && redirect.QuotedDelimiter && redirect.BodyVerified
+	return name == builtinNoop && redirect.Op == shellsyntax.RedirectHereDoc && (redirect.FD == "" || redirect.FD == shellsyntax.StdinFD) && redirect.QuotedDelimiter && redirect.BodyVerified
 }
 
 func (w *hookSourceWalk) hookReadOnlyPredicate(stmt *shellsyntax.Statement, state *hookSourceState) bool {
@@ -742,7 +758,7 @@ func (w *hookSourceWalk) hookReadOnlyPredicate(stmt *shellsyntax.Statement, stat
 }
 
 func hookCommandLookupProbe(cmd *shellsyntax.Command, state hookSourceState) bool {
-	if state.lookupUnknown || state.hasFunction("command") {
+	if state.lookupUnknown || state.hasFunction(builtinCommand) {
 		return false
 	}
 
@@ -760,7 +776,7 @@ func hookCommandLookupProbe(cmd *shellsyntax.Command, state hookSourceState) boo
 	option, _ := cmd.Words[1].Literal()
 	operand := hookTestOperand(cmd.Words[2])
 
-	return name == "command" && (option == "-v" || option == "-V") && operand
+	return name == builtinCommand && (option == "-v" || option == "-V") && operand
 }
 
 func hookNullInput(redirect *shellsyntax.Redirect) bool {
@@ -797,7 +813,7 @@ func (w *hookSourceWalk) simpleStatement(e *File, view source.View, cmd *shellsy
 		return continued
 	}
 
-	if name == "exec" {
+	if name == builtinExec {
 		if w.execShell(e, view, cmd, *state, chain) {
 			state.exited = true
 			return false
@@ -838,17 +854,17 @@ func (w *hookSourceWalk) simpleStatement(e *File, view source.View, cmd *shellsy
 	case "shift":
 		state.shift(cmd)
 		return true
-	case "set":
+	case builtinSet:
 		if w.replaceArguments(cmd.Words[1:], state) || state.applyShellOptions(cmd.Words[1:]) {
 			return true
 		}
-	case "shopt":
+	case builtinShopt:
 		if hookKnownGlobOptions(cmd.Words[1:], *state) {
 			return true
 		}
 	case builtinTrap:
 		return w.registerTrap(e, view, cmd, state)
-	case "unset":
+	case builtinUnset:
 		if state.unsetScalars(cmd.Words[1:], pluginRootParameters[w.scope.Host]) {
 			return true
 		}
@@ -982,7 +998,7 @@ func hookPreviousStatus(args []*shellsyntax.Word) (status, maySplit bool) {
 
 func (w *hookSourceWalk) hasOpaqueEffects(name string, args []*shellsyntax.Word, state hookSourceState) bool {
 	switch name {
-	case "eval":
+	case builtinEval:
 		return !w.isLiteralPrint(args, state)
 	default:
 		return hookSourceOpaqueCommand(name)
@@ -1355,7 +1371,7 @@ func (w *hookSourceWalk) rootChanged(cmd *shellsyntax.Command) bool {
 	switch verb {
 	case "export", "read", "mapfile", "readarray", "getopts", "let":
 		return true
-	case "printf":
+	case builtinPrintf:
 		return hookPrintfMayWrite(cmd.Words[1:])
 	}
 
@@ -1372,7 +1388,8 @@ func (w *hookSourceWalk) commandGap(e *File, view source.View, s source.Span, co
 
 func hookSourceOpaqueCommand(name string) bool {
 	switch name {
-	case "alias", "hash", "eval", "trap", "exec", "command", "builtin", "enable", "shopt", "set", "unset", "declare", "local", "typeset", "readonly":
+	case builtinAlias, builtinHash, builtinEval, builtinTrap, builtinExec, builtinCommand, builtinInvoker, builtinEnable,
+		builtinShopt, builtinSet, builtinUnset, builtinDeclare, builtinLocal, builtinTypeset, builtinReadonly:
 		return true
 	default:
 		return false
@@ -1392,7 +1409,7 @@ func hookIgnoresPipe(args []*shellsyntax.Word) bool {
 }
 
 func (w *hookSourceWalk) isLiteralPrint(args []*shellsyntax.Word, state hookSourceState) bool {
-	if len(args) != 1 || state.lookupUnknown || state.hasFunction("printf") {
+	if len(args) != 1 || state.lookupUnknown || state.hasFunction(builtinPrintf) {
 		return false
 	}
 
@@ -1411,7 +1428,7 @@ func (w *hookSourceWalk) isLiteralPrint(args []*shellsyntax.Word, state hookSour
 	name, literal := cmd.Words[0].Literal()
 
 	format, constant := cmd.Words[1].Literal()
-	if !literal || name != "printf" || !constant || format != "%s" && format != `%s\n` {
+	if !literal || name != builtinPrintf || !constant || format != "%s" && format != `%s\n` {
 		return false
 	}
 

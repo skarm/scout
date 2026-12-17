@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
+	"github.com/skarm/scout/internal/jsonwire"
 	"github.com/skarm/scout/internal/netpolicy"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 )
@@ -264,13 +266,32 @@ func encodeResponse(r *response) []byte {
 	return append(data, '\n')
 }
 
+//nolint:gochecknoglobals // Only cleared, exclusively borrowed JSON scratch space is pooled.
+var responseBuffers sync.Pool
+
+func releaseResponseBuffer(buf *bytes.Buffer) {
+	const maxPooledBytes = 1 << 20
+
+	if buf.Cap() <= maxPooledBytes {
+		clear(buf.Bytes()[:buf.Cap()])
+		buf.Reset()
+		responseBuffers.Put(buf)
+	}
+}
+
 func marshalResponse(r *response) ([]byte, error) {
 	result, ok := r.Result.(toolResult)
 	if !ok || result.StructuredContent == nil {
 		return json.Marshal(r)
 	}
 
-	document, err := json.Marshal(result.StructuredContent)
+	buf, _ := responseBuffers.Get().(*bytes.Buffer)
+	if buf == nil {
+		buf = new(bytes.Buffer)
+	}
+	defer releaseResponseBuffer(buf)
+
+	document, err := jsonwire.Marshal(buf, result.StructuredContent)
 	if err != nil {
 		return nil, err
 	}

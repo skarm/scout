@@ -52,7 +52,7 @@ func Create(ctx context.Context, source string, capture []byte) (json.RawMessage
 		return nil, err
 	}
 
-	if source == "" || len(source) > maxSourceBytes || !utf8.ValidString(source) || !onlyFields(root, "initialize", "tools") {
+	if source == "" || len(source) > maxSourceBytes || !utf8.ValidString(source) || !onlyFields(root, fieldInitialize, fieldTools) {
 		return nil, errors.New("invalid MCP capture or source identity")
 	}
 
@@ -89,7 +89,7 @@ func Create(ctx context.Context, source string, capture []byte) (json.RawMessage
 // This is not JSON Schema validation, authentication or a runtime completeness proof.
 func Inspect(root *jsonconfig.Node) (Document, error) {
 	d := Document{Root: root, Source: root.Get(fieldSource), Initialize: root.Get(fieldInitialize), List: root.Get(fieldTools)}
-	if !onlyFields(root, "schema", "source", "initialize", "tools") ||
+	if !onlyFields(root, fieldSchema, fieldSource, fieldInitialize, fieldTools) ||
 		!stringValue(root.Get(fieldSchema), Schema) || !nonemptyString(d.Source) || len(d.Source.String) > maxSourceBytes {
 		return d, errors.New("invalid MCP snapshot envelope")
 	}

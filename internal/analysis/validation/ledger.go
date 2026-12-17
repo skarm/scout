@@ -3,11 +3,13 @@
 package validation
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"sort"
 	"strconv"
 
 	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/internal/jsonwire"
 	"github.com/skarm/scout/report"
 )
 
@@ -299,9 +301,7 @@ func (l *Ledger) planAnalyzers(files []report.File, rules []report.Rule) {
 	}
 	// The same sorted inventory binds every analyzer. Store it once rather than
 	// retaining a task and outcome for every file/rule pair.
-	encoded, _ := json.Marshal(l.files)
-
-	inputDigest := artifact.Hash(encoded)
+	inputDigest := planDigest(l.files)
 	for _, i := range order {
 		l.add(report.AnalysisTask{
 			Kind: taskAnalyzer, AnalyzerID: rules[i].ID, Version: rules[i].Version,
@@ -310,13 +310,24 @@ func (l *Ledger) planAnalyzers(files []report.File, rules []report.Rule) {
 	}
 }
 
+// Hash the same compact bytes as json.Marshal without retaining a second
+// copy of the complete inventory or task list.
+func planDigest(value any) string {
+	sum, err := jsonwire.SHA256(value)
+	if err != nil {
+		// Preserve the digest of a failed marshal, never a partial document.
+		return artifact.Hash(nil)
+	}
+
+	return hex.EncodeToString(sum[:])
+}
+
 func (l *Ledger) bindPlan(host string) {
-	raw, _ := json.Marshal(struct {
+	l.digest = planDigest(struct {
 		Version string
 		Host    string
 		Tasks   []report.AnalysisTask
 	}{Version: "validation-plan-v3", Host: host, Tasks: l.tasks})
-	l.digest = artifact.Hash(raw)
 }
 
 func (l *Ledger) add(t report.AnalysisTask) string {

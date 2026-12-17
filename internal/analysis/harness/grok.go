@@ -37,7 +37,7 @@ func grokLocalPackageRoot(name string) (string, bool) {
 
 func grokPackageFile(name string) bool {
 	switch name {
-	case artifact.MCPConfig, ".lsp.json", defaultHooksPath:
+	case artifact.MCPConfig, ".lsp.json", artifact.DefaultHooksPath:
 		return true
 	}
 
@@ -59,7 +59,7 @@ func grokStandalonePackage(ns *namespace) bool {
 		}
 	}
 
-	for _, name := range []string{artifact.MCPConfig, ".lsp.json", defaultHooksPath} {
+	for _, name := range []string{artifact.MCPConfig, ".lsp.json", artifact.DefaultHooksPath} {
 		if ns.entries[name] != nil {
 			return true
 		}
@@ -80,7 +80,7 @@ func grokPluginProfile(ns *namespace, root, native, requested string) bool {
 	switch native {
 	case report.HostGrokCLI:
 		return true
-	case "unknown", report.HostClaudeCode:
+	case hostUnknown, report.HostClaudeCode:
 		if requested == report.HostGrokCLI || ns.entries[path.Join(root, artifact.GrokPluginManifest)] != nil {
 			return true
 		}
@@ -125,7 +125,7 @@ func (p *plugin) discoverGrokPackage() {
 	p.directory(fieldCommands, "commands", n, componentCommand, true)
 	p.configs(fieldMCPServers, artifact.MCPConfig, report.ComponentMCPConfig, n)
 	p.configs(fieldLSPServers, ".lsp.json", componentLSPConfig, n)
-	p.configs(fieldHooks, defaultHooksPath, report.ComponentHookConfig, n)
+	p.configs(fieldHooks, artifact.DefaultHooksPath, report.ComponentHookConfig, n)
 }
 
 func (p *plugin) grokWorkspace() {

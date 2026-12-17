@@ -10,13 +10,13 @@ import (
 
 func TestOperationLimitPreservesEarlierFileFailure(t *testing.T) {
 	out := outcome{
-		check:      report.Check{AnalyzerID: "example", Status: report.OutcomeFailed},
-		fileChecks: []report.FileCheck{{Status: report.OutcomeFailed}, {Status: report.OutcomeNotRun}},
+		check:        report.Check{AnalyzerID: "example", Status: report.OutcomeFailed},
+		fileStatuses: []string{report.OutcomeFailed, report.OutcomeNotRun},
 	}
 	out.operationLimit(1, "second.txt")
 
-	if out.check.Status != report.OutcomeFailed || out.fileChecks[0].Status != report.OutcomeFailed ||
-		out.fileChecks[1].Status != report.OutcomePartial {
+	if out.check.Status != report.OutcomeFailed || out.fileStatuses[0] != report.OutcomeFailed ||
+		out.fileStatuses[1] != report.OutcomePartial {
 		t.Fatalf("later quota stop changed an earlier failure: %+v", out)
 	}
 }

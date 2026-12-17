@@ -145,7 +145,7 @@ func (f *repoFile) instruction(d document.File, root *jsonconfig.Node) {
 	}
 
 	if permissions := root.Get("allowed-tools"); permissions != nil {
-		f.entry(permissions, "permissions", "allowed_tools", condition, true)
+		f.entry(permissions, componentPermissions, "allowed_tools", condition, true)
 	}
 
 	f.instructionLines(d, start, condition)
@@ -173,7 +173,7 @@ func (f *repoFile) instructionLines(d document.File, start int, condition string
 
 		body = strings.TrimSpace(strings.TrimPrefix(body, "- "))
 		if strings.HasPrefix(body, "@") && !strings.ContainsAny(body, " \t") && (f.host == report.HostClaudeCode || f.host == report.HostGeminiCLI) {
-			i := f.span(at, start, "instruction", "import", condition, false, "")
+			i := f.span(at, start, componentInstruction, "import", condition, false, "")
 			f.local(i, path.Dir(f.name), body[1:], "import", "explicit_import")
 
 			continue
@@ -192,15 +192,15 @@ func (f *repoFile) instructionLines(d document.File, start int, condition string
 				cmd, _, _ = strings.Cut(inner, "`")
 			}
 
-			i := f.span(at, start, "instruction", "model_request", condition, true, "")
+			i := f.span(at, start, componentInstruction, "model_request", condition, true, "")
 			f.command(i, f.root, cmd, nil)
 
 			break
 		}
 	}
 
-	if n := len(f.report.Entries); n == 0 || f.graph.Components[n-1].Path != f.name || f.graph.Components[n-1].Kind != "instruction" {
-		f.entry(nil, "instruction", "context", condition, false)
+	if n := len(f.report.Entries); n == 0 || f.graph.Components[n-1].Path != f.name || f.graph.Components[n-1].Kind != componentInstruction {
+		f.entry(nil, componentInstruction, "context", condition, false)
 	}
 }
 

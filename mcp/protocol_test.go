@@ -217,3 +217,30 @@ func TestHTTPAcceptCanSpanMultipleFieldLines(t *testing.T) {
 		t.Fatalf("split Accept rejected: status=%d body=%s", response.Code, response.Body)
 	}
 }
+
+func TestConcurrentReportResponsesOwnTheirBytes(t *testing.T) {
+	t.Parallel()
+
+	for _, sample := range []string{"alpha", "beta", "gamma", "delta"} {
+		t.Run(sample, func(t *testing.T) {
+			t.Parallel()
+			payload := strings.Repeat(sample, 4096)
+			responseFor := func(content string) []byte {
+				return encodeResponse(&response{
+					JSONRPC: "2.0", ID: json.RawMessage("1"),
+					Result: toolResult{Content: [1]toolText{{Type: "text"}}, StructuredContent: []string{content}},
+				})
+			}
+			first := responseFor(payload)
+			saved := bytes.Clone(first)
+			for range 16 {
+				if !bytes.Contains(responseFor(sample), []byte(sample)) {
+					t.Fatal("wrong response payload")
+				}
+			}
+			if !bytes.Contains(saved, []byte(payload)) || !bytes.Equal(first, saved) {
+				t.Fatal("response changed after subsequent calls")
+			}
+		})
+	}
+}

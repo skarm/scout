@@ -77,7 +77,7 @@ func validCacheSourceShape(source *jsonconfig.Node) bool {
 		return false
 	}
 
-	for _, key := range []string{"name", "url", "revision"} {
+	for _, key := range []string{fieldName, fieldURL, fieldRevision} {
 		value, ok := source.Get(key).Text()
 		if !ok || value == "" {
 			return false

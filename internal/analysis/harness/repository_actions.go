@@ -28,7 +28,7 @@ func (f *repoFile) actions(root *jsonconfig.Node) {
 
 		for _, key := range []string{"main", "pre", "post", "image"} {
 			if n := runs.Get(key); n != nil {
-				i := f.entry(n, "action_implementation", key, "requires_caller", false)
+				i := f.entry(n, componentActionImplementation, key, "requires_caller", false)
 				if i < 0 {
 					return
 				}
@@ -79,7 +79,7 @@ func (f *repoFile) actions(root *jsonconfig.Node) {
 
 	f.selector = ""
 	if n := root.Get("permissions"); n != nil {
-		f.entry(n, "permissions", "workflow", "declared", true)
+		f.entry(n, componentPermissions, "workflow", "declared", true)
 	}
 }
 
@@ -106,7 +106,7 @@ func (f *repoFile) steps(n *jsonconfig.Node, condition string, cwd *jsonconfig.N
 		}
 
 		if r := s.Get("run"); r != nil {
-			i := f.entry(r, "step", "run", condition, f.host != "github-action")
+			i := f.entry(r, componentStep, "run", condition, f.host != "github-action")
 
 			dir := s.Get("working-directory")
 			if dir == nil {
@@ -126,7 +126,7 @@ func (f *repoFile) steps(n *jsonconfig.Node, condition string, cwd *jsonconfig.N
 func (f *repoFile) uses(n *jsonconfig.Node, condition string) {
 	name := n.String
 	if strings.HasPrefix(name, "./") {
-		i := f.entry(n, "step", "uses_local", condition, f.host != "github-action")
+		i := f.entry(n, componentStep, "uses_local", condition, f.host != "github-action")
 		if condition != "reusable_workflow" {
 			name = path.Join(name, "action.yml")
 		}
@@ -152,7 +152,7 @@ func (f *repoFile) uses(n *jsonconfig.Node, condition string) {
 		}
 	}
 
-	i := f.entry(n, "step", event, condition, f.host != "github-action")
+	i := f.entry(n, componentStep, event, condition, f.host != "github-action")
 	if name == "" || strings.Contains(name, "${{") {
 		f.gap(i, "invalid_action")
 	}
@@ -163,7 +163,7 @@ func (f *repoFile) uses(n *jsonconfig.Node, condition string) {
 }
 
 func (f *repoFile) workflowEvents(n *jsonconfig.Node) {
-	i := f.entry(n, "workflow", "events", "workflow_filters", true)
+	i := f.entry(n, componentWorkflow, "events", "workflow_filters", true)
 	if i < 0 || n == nil {
 		return
 	}
@@ -217,7 +217,7 @@ func (f *repoFile) signal(i int, value string) {
 }
 
 func (f *repoFile) job(v *jsonconfig.Node) {
-	i := f.entry(v, "job", "job", "workflow_conditions", false)
+	i := f.entry(v, componentJob, "job", "workflow_conditions", false)
 	if i < 0 {
 		return
 	}
@@ -229,7 +229,7 @@ func (f *repoFile) job(v *jsonconfig.Node) {
 	}
 
 	if n := v.Get("permissions"); n != nil {
-		f.entry(n, "permissions", "job", "declared", true)
+		f.entry(n, componentPermissions, "job", "declared", true)
 	}
 
 	f.actionFacts(i, v)
@@ -334,7 +334,7 @@ func hasSecretReference(n *jsonconfig.Node) bool {
 func (f *repoFile) workflowGlobals(root *jsonconfig.Node) {
 	for _, key := range []string{"env", "defaults", "concurrency", "run-name"} {
 		if n := root.Get(key); n != nil {
-			i := f.entry(n, "workflow", key, "declared", true)
+			i := f.entry(n, componentWorkflow, key, "declared", true)
 			if hasSecretReference(n) {
 				f.signal(i, "secret_reference")
 			}

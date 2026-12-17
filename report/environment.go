@@ -1,6 +1,7 @@
 package report
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -193,7 +194,7 @@ func validEnvironmentSource(ref SourceRef, file File) bool {
 
 func environmentSpanHash(hash string) bool {
 	_, err := hex.DecodeString(hash)
-	return len(hash) == 64 && strings.ToLower(hash) == hash && err == nil
+	return len(hash) == sha256.Size*2 && strings.ToLower(hash) == hash && err == nil
 }
 
 func environmentRoles(kind string) (string, string) {

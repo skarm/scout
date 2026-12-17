@@ -15,7 +15,9 @@ import (
 )
 
 const (
-	maxLabelReviews = 4096
+	maxRationaleBytes   = 2048
+	maxEvidenceURLBytes = 2048
+	maxLabelReviews     = 4096
 	// MaxTrustedLabelReviewers bounds the list of trusted reviewer IDs.
 	MaxTrustedLabelReviewers = 32
 	maxLabelEvidenceRefs     = 8
@@ -66,7 +68,7 @@ func LabelReviewTemplate(data []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	if corpus.SchemaVersion != 2 {
+	if corpus.SchemaVersion != packageSchema {
 		return nil, errors.New("label reviews require corpus schema 2 with source provenance")
 	}
 
@@ -93,7 +95,7 @@ func ValidateLabelReview(corpusData, reviewData []byte, trusted []string, now ti
 		return nil, err
 	}
 
-	if corpus.SchemaVersion != 2 {
+	if corpus.SchemaVersion != packageSchema {
 		return nil, errors.New("label reviews require corpus schema 2 with source provenance")
 	}
 
@@ -206,7 +208,7 @@ func reviewLabels(corpus Corpus, reviews []CaseLabelReview, trusted map[string]b
 }
 
 func (r CaseLabelReview) validate(now time.Time) error {
-	if !slices.Contains([]string{"signal", "benign", "ambiguous"}, r.Label) || !boundedText(r.Rationale, 2048) {
+	if !slices.Contains([]string{labelSignal, labelBenign, labelAmbiguous}, r.Label) || !boundedText(r.Rationale, maxRationaleBytes) {
 		return errors.New("label review requires a completed label and a bounded rationale")
 	}
 
@@ -220,7 +222,7 @@ func (r CaseLabelReview) validate(now time.Time) error {
 	}
 
 	for _, address := range r.Evidence {
-		if !boundedText(address, 2048) {
+		if !boundedText(address, maxEvidenceURLBytes) {
 			return errors.New("label review evidence requires bounded HTTPS URLs")
 		}
 

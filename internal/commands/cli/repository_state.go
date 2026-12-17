@@ -62,13 +62,13 @@ func (r *request) prepareRecord(outputs []destination) error {
 	}
 
 	if p.history != "" {
-		id := make([]byte, 16)
+		id := make([]byte, receiptIDBytes)
 		if _, err := rand.Read(id); err != nil {
 			return err
 		}
 
 		p.runID = hex.EncodeToString(id)
-		p.receipt = filepath.Join(p.history, p.runID+".receipt.json")
+		p.receipt = filepath.Join(p.history, p.runID+receiptSuffix)
 		paths = append(paths, p.receipt)
 	}
 
@@ -153,7 +153,9 @@ func (r *request) trustedApproval(ctx context.Context) (repostate.Record, error)
 		return zero, err
 	}
 
-	envelope, err := readTrusted(p.stateEnvelope, r.targets, 1<<20)
+	const maxApprovalEnvelopeBytes = 1 << 20
+
+	envelope, err := readTrusted(p.stateEnvelope, r.targets, maxApprovalEnvelopeBytes)
 	if err != nil {
 		return zero, err
 	}
@@ -233,7 +235,13 @@ type repositoryReceipt struct {
 	when     time.Time
 }
 
-const receiptSchema = "scout.repository-receipt/v1"
+const (
+	receiptSchema     = "scout.repository-receipt/v1"
+	receiptSuffix     = ".receipt.json"
+	receiptIDBytes    = 16
+	maxReceiptBytes   = 8 << 10
+	maxHistoryEntries = 1024
+)
 
 func (r *request) saveRecords(ctx context.Context, d report.Document) error {
 	if r.repo.save == "" && r.repo.receipt == "" {
@@ -262,8 +270,8 @@ func (r *request) saveRecords(ctx context.Context, d report.Document) error {
 func readReceipt(path string) (repositoryReceipt, error) {
 	var v repositoryReceipt
 
-	err := readTrustedJSON(path, nil, 8192, &v)
-	if err != nil || v.Schema != receiptSchema || v.Adapter != report.RepositoryAdapter || v.Project == "" || len(v.ID) != 32 || v.ID+".receipt.json" != filepath.Base(path) {
+	err := readTrustedJSON(path, nil, maxReceiptBytes, &v)
+	if err != nil || v.Schema != receiptSchema || v.Adapter != report.RepositoryAdapter || v.Project == "" || len(v.ID) != receiptIDBytes*2 || v.ID+receiptSuffix != filepath.Base(path) {
 		return v, errors.New("invalid receipt identity")
 	}
 
@@ -283,9 +291,9 @@ func readReceipt(path string) (repositoryReceipt, error) {
 func repositoryHistory(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("state history", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dir := fs.String("history-dir", "", "existing receipt directory")
+	dir := fs.String(flagHistoryDir, "", "existing receipt directory")
 
-	project := fs.String("project-id", "", "operator project identifier")
+	project := fs.String(flagProjectID, "", "operator project identifier")
 	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, stderr)
 	}
@@ -301,9 +309,9 @@ func repositoryHistory(ctx context.Context, args []string, stdout, stderr io.Wri
 
 	defer func() { _ = file.Close() }()
 
-	names, err := file.ReadDir(1025)
-	if err != nil && !errors.Is(err, io.EOF) || len(names) > 1024 {
-		return usageError(stderr, "history directory unreadable or exceeds 1024 entries")
+	names, err := file.ReadDir(maxHistoryEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(names) > maxHistoryEntries {
+		return usageError(stderr, fmt.Sprintf("history directory unreadable or exceeds %d entries", maxHistoryEntries))
 	}
 
 	records := []repositoryReceipt{}
@@ -313,7 +321,7 @@ func repositoryHistory(ctx context.Context, args []string, stdout, stderr io.Wri
 			return 2
 		}
 
-		if !strings.HasSuffix(entry.Name(), ".receipt.json") {
+		if !strings.HasSuffix(entry.Name(), receiptSuffix) {
 			continue
 		}
 

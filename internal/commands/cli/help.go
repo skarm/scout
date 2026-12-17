@@ -45,7 +45,7 @@ func fullHelp(out io.Writer) int {
 	c := commands(context.Background())
 	for _, name := range slices.Sorted(maps.Keys(c)) {
 		if len(c[name]) > 0 {
-			c[name].help(name, "help-all", &b)
+			c[name].help(name, flagHelpAll, &b)
 		}
 	}
 
@@ -68,14 +68,14 @@ func topicHelp(ctx context.Context, args []string, out, diag io.Writer) int {
 
 	cmd := selected.name
 
-	topic := "help-all"
+	topic := flagHelpAll
 	if matched < len(args) {
 		topic = args[matched]
 	}
 
 	c := commands(ctx)
 	if cmd == "scan" || cmd == "compare" {
-		if topic == shortFlagName("files") || topic == "repository" || strings.HasPrefix(topic, "--") && c[cmd][topic[2:]].name == "" {
+		if topic == shortFlagName(flagFiles) || topic == "repository" || strings.HasPrefix(topic, "--") && c[cmd][topic[2:]].name == "" {
 			cmd += " --repo"
 		}
 	}
@@ -85,7 +85,7 @@ func topicHelp(ctx context.Context, args []string, out, diag io.Writer) int {
 			return usageError(diag, "unknown topic "+topic)
 		}
 
-		topic = "help-all"
+		topic = flagHelpAll
 	}
 
 	return c[cmd].help(cmd, topic, out)
@@ -147,7 +147,7 @@ func (r flagRegistry) help(cmd, topic string, w io.Writer) int {
 		}
 	}
 
-	if topic == "help" {
+	if topic == flagHelp {
 		b.WriteString("Use --help-all or scout help " + base + " limits|output|security|repository|extraction|examples\n")
 	}
 

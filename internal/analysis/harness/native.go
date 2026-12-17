@@ -153,12 +153,12 @@ func (p *plugin) discoverNativePackage() {
 
 	if p.host == report.HostCursor {
 		p.directory("rules", "rules", root, componentRule, true)
-		p.configs(fieldHooks, defaultHooksPath, report.ComponentHookConfig, root)
+		p.configs(fieldHooks, artifact.DefaultHooksPath, report.ComponentHookConfig, root)
 		p.configs(fieldMCPServers, "mcp.json", report.ComponentMCPConfig, root)
 	} else {
 		p.rootSkill(root)
 		p.configs(fieldHooks, "hooks.json", report.ComponentHookConfig, root)
-		p.defaultNativeConfig(defaultHooksPath, report.ComponentHookConfig, root.Get(fieldHooks) != nil)
+		p.defaultNativeConfig(artifact.DefaultHooksPath, report.ComponentHookConfig, root.Get(fieldHooks) != nil)
 		p.configs(fieldMCPServers, artifact.MCPConfig, report.ComponentMCPConfig, root)
 		p.defaultNativeConfig(agentconfig.CopilotProjectMCP, report.ComponentMCPConfig, false)
 		p.configs(fieldLSPServers, "lsp.json", componentLSPConfig, root)
@@ -184,7 +184,7 @@ func (p *plugin) portableCopilot() {
 		p.selectFiles(path.Join(agentconfig.CopilotExtension, item.dir), item.kind, p.activation, selectionHostDefault, nil, false)
 	}
 
-	p.defaultNativeConfig(path.Join(agentconfig.CopilotExtension, defaultHooksPath), report.ComponentHookConfig, false)
+	p.defaultNativeConfig(path.Join(agentconfig.CopilotExtension, artifact.DefaultHooksPath), report.ComponentHookConfig, false)
 	p.defaultNativeConfig(path.Join(agentconfig.CopilotExtension, "lsp.json"), componentLSPConfig, false)
 }
 

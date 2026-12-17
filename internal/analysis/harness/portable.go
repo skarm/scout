@@ -171,7 +171,7 @@ func (p *plugin) portableCodex(manifest *jsonconfig.Node) {
 		}
 	}
 
-	p.configsFrom(fieldHooks, defaultHooksPath, report.ComponentHookConfig, source, settings.Get(fieldHooks))
+	p.configsFrom(fieldHooks, artifact.DefaultHooksPath, report.ComponentHookConfig, source, settings.Get(fieldHooks))
 	p.configsFrom(fieldApps, ".app.json", componentAppConfig, source, settings.Get(fieldApps))
 
 	if n := settings.Get("onboardingSkill"); n != nil {

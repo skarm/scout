@@ -15,6 +15,12 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+const (
+	maxIntegrityHashBytes = 64 << 20
+	maxIndexMetadataBytes = 16 << 20
+	maxIndexDirectories   = 32_768
+)
+
 type repositoryIndex struct {
 	report        *report.Repository
 	names         []string
@@ -43,7 +49,7 @@ func ReadRepository(ctx context.Context, target string, limits report.CaptureLim
 	defer func() { _ = root.Close() }()
 
 	b := newBuilder(limits)
-	idx := &repositoryIndex{report: r, remaining: 64 << 20}
+	idx := &repositoryIndex{report: r, remaining: maxIntegrityHashBytes}
 	b.repository = idx
 	err = b.walkDirectory(ctx, root)
 	r.Enumerated = err == nil && b.complete
@@ -59,7 +65,7 @@ func ReadRepository(ctx context.Context, target string, limits report.CaptureLim
 		b.complete = false
 	}
 
-	if r.Scope == "full" && len(b.files)+len(b.skipped) == 0 && b.complete {
+	if r.Scope == report.RepositoryScopeFull && len(b.files)+len(b.skipped) == 0 && b.complete {
 		err = errEmpty
 	}
 
@@ -111,7 +117,7 @@ func (b *builder) captureRepository(ctx context.Context, root *rootfs.Root, more
 		}
 	}
 
-	if idx.report.Scope == "activation" {
+	if idx.report.Scope == report.RepositoryScopeActivation {
 		idx.report.Outside = len(pending)
 		return nil
 	}
@@ -146,7 +152,7 @@ func (idx *repositoryIndex) integrity(ctx context.Context, f *os.File, name stri
 
 		item.Status = "hash_incomplete"
 		if err == nil && statErr == nil && !changed(before, after, n) {
-			item.Status = "hash_only"
+			item.Status = report.RepositoryHashOnly
 			item.SHA256 = hex.EncodeToString(h.Sum(nil))
 		}
 	}

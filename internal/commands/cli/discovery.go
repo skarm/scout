@@ -230,9 +230,9 @@ func scanDiscovered(ctx context.Context, a discoveryArguments, snapshot discover
 		var rules compat.Rules
 		rules.SingleEnvironment("")
 
-		values := map[string]string{"agent": a.options.Agent}
+		values := map[string]string{flagAgent: a.options.Agent}
 		if len(a.options.Projects) > 1 {
-			values["project"] = compat.Multiple
+			values[flagProject] = compat.Multiple
 		}
 
 		if err := rules.Validate(values, "--"); err != nil {

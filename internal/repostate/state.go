@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"strings"
 
 	"github.com/skarm/scout/internal/analysis/update"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
@@ -96,7 +97,7 @@ func Parse(data []byte) (Record, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 
-	if decoder.Decode(&r) != nil || r.Schema != Schema || r.Project == "" || len(r.Project) > 128 || r.Adapter != report.RepositoryAdapter || r.Scope != "full" && r.Scope != "activation" || r.checksum() != r.Digest || r.Approved && !r.approvable() {
+	if decoder.Decode(&r) != nil || r.Schema != Schema || r.Project == "" || len(r.Project) > report.MaxRepositoryProjectBytes || r.Adapter != report.RepositoryAdapter || r.Scope != report.RepositoryScopeFull && r.Scope != report.RepositoryScopeActivation || r.checksum() != r.Digest || r.Approved && !r.approvable() {
 		return Record{}, errors.New("invalid repository state or digest")
 	}
 
@@ -110,7 +111,7 @@ func Parse(data []byte) (Record, error) {
 func (r Record) validateIndex() error {
 	paths := map[string]bool{}
 	for _, f := range r.Index.Files {
-		if !fs.ValidPath(f.Path) || paths[f.Path] || r.Approved && (len(f.SHA256) != 64 || f.Status != report.CaptureCaptured) {
+		if !fs.ValidPath(f.Path) || paths[f.Path] || (r.Approved || f.SHA256 != "") && !validHash(f.SHA256) || r.Approved && f.Status != report.CaptureCaptured {
 			return errors.New("invalid repository file index")
 		}
 
@@ -137,7 +138,7 @@ func (r Record) validateIndex() error {
 			}
 		}
 
-		if !paths[e.Path] || len(e.Key) != 64 || len(e.Fingerprint) != 64 {
+		if !paths[e.Path] || !validHash(e.Key) || !validHash(e.Fingerprint) {
 			return errors.New("invalid declaration index")
 		}
 
@@ -151,13 +152,23 @@ func (r Record) validateIndex() error {
 	return nil
 }
 
+func validHash(s string) bool {
+	if len(s) != sha256.Size*2 || strings.ToLower(s) != s {
+		return false
+	}
+
+	_, err := hex.DecodeString(s)
+
+	return err == nil
+}
+
 func validContexts(e update.Declaration) bool {
-	if e.Context != "" && len(e.Context) != 64 {
+	if e.Context != "" && !validHash(e.Context) {
 		return false
 	}
 
 	for _, id := range e.Invokes {
-		if len(id) != 64 {
+		if !validHash(id) {
 			return false
 		}
 	}

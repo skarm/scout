@@ -126,3 +126,51 @@ func TestRepositoryVersionValidation(t *testing.T) {
 		t.Fatal("missing comparison version accepted")
 	}
 }
+
+func TestRepositoryGraphRequiresCanonicalDigests(t *testing.T) {
+	valid := strings.Repeat("0123456789abcdef", 4)
+	for field, change := range map[string]func(*Analysis, string){
+		"index": func(a *Analysis, s string) {
+			a.Repository.IndexSHA256 = s
+			a.Validation.Tasks[0].InputSHA256 = s
+		},
+		"source": func(a *Analysis, s string) {
+			a.Artifact.Files[0].SHA256 = s
+			a.Components.Components[0].Source.SHA256 = s
+			a.Validation.Tasks[2].InputSHA256 = s
+			a.Validation.Tasks[3].InputSHA256 = s
+		},
+		"span":        func(a *Analysis, s string) { a.Components.Components[0].Source.SpanSHA256 = s },
+		"key":         func(a *Analysis, s string) { a.Repository.Entries[0].Key = s },
+		"fingerprint": func(a *Analysis, s string) { a.Repository.Entries[0].Fingerprint = s },
+		"domain":      func(a *Analysis, s string) { a.Repository.Entries[0].DomainSHA256 = s },
+		"pack":        func(a *Analysis, s string) { a.Inspection.Repository.Pack = s },
+		"pack key":    func(a *Analysis, s string) { a.Inspection.Repository.KeySHA256 = s },
+	} {
+		t.Run(field, func(t *testing.T) {
+			a := repositoryAnalysis()
+			p := a.Inspection.Repository
+			p.Pack, p.KeySHA256, p.Publisher, p.PackVersion, p.PackExpires = valid, valid, "example", 1, 1
+			change(&a, valid)
+			if err := validateRepositoryGraph(a); err != nil {
+				t.Fatal(err)
+			}
+			for _, invalid := range []string{strings.ToUpper(valid), strings.Repeat("z", 64), valid[:63]} {
+				change(&a, invalid)
+				if validateRepositoryGraph(a) == nil {
+					t.Errorf("accepted invalid %s digest %q", field, invalid)
+				}
+			}
+		})
+	}
+}
+
+func TestRepositoryGraphCountsOnlyLocalFileTargets(t *testing.T) {
+	a := repositoryAnalysis()
+	a.Repository.Entries = nil
+	a.Repository.Targets++
+	a.Validation.Tasks = append(a.Validation.Tasks[:2], a.Validation.Tasks[3:]...)
+	if validateRepositoryGraph(a) == nil {
+		t.Fatal("accepted a declaration counted as an extra file target")
+	}
+}

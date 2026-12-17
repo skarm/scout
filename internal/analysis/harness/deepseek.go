@@ -41,7 +41,7 @@ func deepSeekSkillFrontmatter(e *entry) bool {
 	if e.Doc != nil {
 		for _, unit := range e.Doc.Units() {
 			if tree, ok := unit.Tree.(parse.JSONTree); ok && unit.Origin == "frontmatter" {
-				name, named := tree.Root.Get("name").Text()
+				name, named := tree.Root.Get(fieldName).Text()
 				description, described := tree.Root.Get("description").Text()
 
 				return named && name != "" && described && description != ""

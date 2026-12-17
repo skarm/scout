@@ -579,3 +579,20 @@ func TestRepositoryDeclarationChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestRepositoryDeltaIdentifiesCalledTaskFile(t *testing.T) {
+	launch := update.Declaration{Key: "launch", Path: ".vscode/launch.json", Calls: []string{"build"}}
+	task := update.Declaration{Key: "build", Path: ".vscode/tasks.json", Fingerprint: "before"}
+	before := update.RepositoryIndex{Declarations: []update.Declaration{launch, task}}
+	task.Fingerprint = "after"
+	after := update.RepositoryIndex{Declarations: []update.Declaration{launch, task}}
+	for _, change := range update.RepositoryChanges(before, after).Changes {
+		if change.Key == launch.Key && change.Kind == "dependency_changed" {
+			if change.Declaration != launch.Path || change.Target != task.Path {
+				t.Fatalf("wrong caller or dependency file: %+v", change)
+			}
+			return
+		}
+	}
+	t.Fatal("missing launch dependency change")
+}

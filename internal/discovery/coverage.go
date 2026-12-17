@@ -67,6 +67,13 @@ type KindCoverage struct {
 	Reasons []string `json:"reasons,omitempty"`
 }
 
+const (
+	scopeSystem  = "system"
+	scopeUser    = "user"
+	scopeProject = "project"
+	scopePlugin  = "plugin"
+)
+
 type coverageKey struct{ agent, scope, kind string }
 
 func detailedCoverage(agent string) bool {
@@ -75,20 +82,20 @@ func detailedCoverage(agent string) bool {
 
 func coverageKinds(agent, scope string) []string {
 	if agent == report.HostCodex {
-		if scope == "plugin" {
-			return []string{kindMCPServer, kindHook, "plugin", "skill"}
+		if scope == scopePlugin {
+			return []string{kindMCPServer, kindHook, kindPlugin, kindSkill}
 		}
 
-		return []string{kindMCPServer, "plugin", "skill"}
+		return []string{kindMCPServer, kindPlugin, kindSkill}
 	}
 
 	switch scope {
-	case "system":
-		return []string{kindMCPServer, kindHook, "plugin"}
-	case "plugin":
-		return []string{kindMCPServer, "plugin", "skill"}
+	case scopeSystem:
+		return []string{kindMCPServer, kindHook, kindPlugin}
+	case scopePlugin:
+		return []string{kindMCPServer, kindPlugin, kindSkill}
 	default:
-		return []string{kindMCPServer, kindHook, "plugin", "skill", "command"}
+		return []string{kindMCPServer, kindHook, kindPlugin, kindSkill, kindCommand}
 	}
 }
 
@@ -97,20 +104,20 @@ func (b *builder) openUser(root, agent string, required, agentHome bool, visit f
 
 	switch {
 	case agentHome:
-		keys = []coverageKey{{agent, "user", ""}, {agent, "plugin", ""}}
+		keys = []coverageKey{{agent, scopeUser, ""}, {agent, scopePlugin, ""}}
 		if agent == report.HostClaudeCode {
-			keys = append(keys, coverageKey{agent, "project", kindMCPServer})
+			keys = append(keys, coverageKey{agent, scopeProject, kindMCPServer})
 		}
 	case agent == report.HostCodex:
-		keys = []coverageKey{{agent, "user", "skill"}, {agent, "plugin", ""}}
+		keys = []coverageKey{{agent, scopeUser, kindSkill}, {agent, scopePlugin, ""}}
 	case agent == report.HostClaudeCode:
 		// The ordinary home still contributes .claude.json with a relocated agent home.
-		keys = []coverageKey{{agent, "user", kindMCPServer}, {agent, "project", kindMCPServer}}
+		keys = []coverageKey{{agent, scopeUser, kindMCPServer}, {agent, scopeProject, kindMCPServer}}
 	}
 
 	defer b.trackCoverage(keys...)()
 
-	b.open(root, agent, "user", required, visit)
+	b.open(root, agent, scopeUser, required, visit)
 }
 
 func (b *builder) trackProjectCoverage() func() {
@@ -120,7 +127,7 @@ func (b *builder) trackProjectCoverage() func() {
 
 	keys := make([]coverageKey, 0, len(b.agents)*2)
 	for _, agent := range b.agents {
-		keys = append(keys, coverageKey{agent.id, "project", ""}, coverageKey{agent.id, "plugin", ""})
+		keys = append(keys, coverageKey{agent.id, scopeProject, ""}, coverageKey{agent.id, scopePlugin, ""})
 	}
 
 	return b.trackCoverage(keys...)
@@ -154,7 +161,7 @@ func (t *tree) trackKinds(kinds ...string) func() {
 
 	if t.infersPlugin {
 		// Without a manifest, finding a default component establishes the plugin.
-		keys = append(keys, coverageKey{t.agent, "plugin", "plugin"})
+		keys = append(keys, coverageKey{t.agent, scopePlugin, kindPlugin})
 	}
 
 	return t.b.trackCoverage(keys...)
@@ -163,10 +170,10 @@ func (t *tree) trackKinds(kinds ...string) func() {
 func (t *tree) trackSkillSearch() func() {
 	if t.plugin == "" {
 		// Standalone skills can contain a plugin manifest at the skill root.
-		return t.b.trackCoverage(coverageKey{t.agent, t.scope, "skill"}, coverageKey{t.agent, "plugin", ""})
+		return t.b.trackCoverage(coverageKey{t.agent, t.scope, kindSkill}, coverageKey{t.agent, scopePlugin, ""})
 	}
 
-	return t.trackKinds("skill")
+	return t.trackKinds(kindSkill)
 }
 
 func (b *builder) coverageGap(reason string) {
@@ -226,21 +233,21 @@ func (b *builder) coverageScopes(layout agentLayout, counts, settings map[covera
 
 	var skippedOrigins []ScopeSkip
 
-	for _, scope := range []string{"system", "user", "project", "plugin"} {
+	for _, scope := range []string{scopeSystem, scopeUser, scopeProject, scopePlugin} {
 		row := ScopeCoverage{Scope: scope}
 		skip := b.coverageSelection(layout, &row)
 
-		if skip != "" && (scope == "project" || scope == "system" && layout.id == report.HostCodex) {
+		if skip != "" && (scope == scopeProject || scope == scopeSystem && layout.id == report.HostCodex) {
 			skippedOrigins = append(skippedOrigins, ScopeSkip{Scope: scope, Reason: skip})
 		}
 
-		if scope == "plugin" {
+		if scope == scopePlugin {
 			row.SkippedOrigins = skippedOrigins
 		}
 
 		supported := coverageKinds(layout.id, scope)
 
-		for _, kind := range []string{"command", kindHook, kindMCPServer, "plugin", "skill"} {
+		for _, kind := range []string{kindCommand, kindHook, kindMCPServer, kindPlugin, kindSkill} {
 			key := coverageKey{layout.id, scope, kind}
 			entry := KindCoverage{Kind: kind, Declarations: counts[key], Settings: settings[key]}
 			entry.Status, entry.Reasons = b.coverageStatus(key, skip, slices.Contains(supported, kind), entry.Declarations+entry.Settings)
@@ -255,13 +262,13 @@ func (b *builder) coverageScopes(layout agentLayout, counts, settings map[covera
 
 func (b *builder) coverageSelection(layout agentLayout, row *ScopeCoverage) string {
 	switch row.Scope {
-	case "system":
+	case scopeSystem:
 		row.Root = layout.systemRoot()
 
 		if !b.options.System {
 			return "system_disabled"
 		}
-	case "project":
+	case scopeProject:
 		if len(b.options.Projects) == 0 {
 			return "no_project_selected"
 		}

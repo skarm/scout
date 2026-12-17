@@ -542,8 +542,8 @@ func (a familyAnalyzer) Find(ctx context.Context, d document.File, budget int) (
 // Otherwise a discarded comment or regexp operand can hide a later observation.
 func (a familyAnalyzer) acceptsLiteral(d document.File, m Match) bool {
 	if a.pythonRule != "" {
-		for _, u := range d.Units() {
-			if _, ok := u.Tree.(parse.PythonTree); ok && m.Start >= u.Span.Start && m.End <= u.Span.End {
+		for u := range document.ParsedUnits[parse.PythonTree](d) {
+			if m.Start >= u.Span.Start && m.End <= u.Span.End {
 				return false
 			}
 		}

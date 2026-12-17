@@ -1,6 +1,7 @@
 package repopack
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io/fs"
@@ -23,8 +24,16 @@ type Exception struct {
 	Expires  int64  `json:"expires"`
 }
 
+const (
+	maxRequiredChecks       = 128
+	maxAllowedSources       = 256
+	maxExceptions           = 512
+	maxExceptionIDBytes     = 128
+	maxExceptionReasonBytes = 512
+)
+
 func (p Pack) validConstraints(now int64) bool {
-	if p.MaxAgeSeconds < 0 || p.MaxAgeSeconds > 0 && now-p.Published >= p.MaxAgeSeconds || len(p.RequiredChecks) > 128 || len(p.AllowedSources) > 256 || len(p.Exceptions) > 512 {
+	if p.MaxAgeSeconds < 0 || p.MaxAgeSeconds > 0 && now-p.Published >= p.MaxAgeSeconds || len(p.RequiredChecks) > maxRequiredChecks || len(p.AllowedSources) > maxAllowedSources || len(p.Exceptions) > maxExceptions {
 		return false
 	}
 
@@ -42,11 +51,11 @@ func (p Pack) validConstraints(now int64) bool {
 	bindings := map[[5]string]bool{}
 
 	for _, e := range p.Exceptions {
-		if !rules[e.Rule] || e.ID == "" || len(e.ID) > 128 || ids[e.ID] || e.Project == "" || len(e.Project) > 128 || !fs.ValidPath(e.Path) || len(e.Path) > 4096 || e.Scope != "activation" && e.Scope != "full" || strings.TrimSpace(e.Reason) == "" || len(e.Reason) > 512 || e.Expires <= p.Published || e.Expires > p.Expires {
+		if !rules[e.Rule] || e.ID == "" || len(e.ID) > maxExceptionIDBytes || ids[e.ID] || e.Project == "" || len(e.Project) > report.MaxRepositoryProjectBytes || !fs.ValidPath(e.Path) || len(e.Path) > report.MaxArtifactPathBytes || e.Scope != report.RepositoryScopeActivation && e.Scope != report.RepositoryScopeFull || strings.TrimSpace(e.Reason) == "" || len(e.Reason) > maxExceptionReasonBytes || e.Expires <= p.Published || e.Expires > p.Expires {
 			return false
 		}
 
-		if _, err := hex.DecodeString(e.Snapshot); err != nil || len(e.Snapshot) != 64 {
+		if _, err := hex.DecodeString(e.Snapshot); err != nil || len(e.Snapshot) != sha256.Size*2 {
 			return false
 		}
 
@@ -72,7 +81,7 @@ func (p Pack) Deadline() int64 {
 }
 
 func (p Pack) CheckPlan(plan report.InspectionPlan) error {
-	if plan.Repository == nil || p.RequireFull && plan.Repository.Scope != "full" || p.RequireStandard && plan.Name != "standard" || p.MaxCaptureBytes > 0 && (plan.Limits == nil || plan.Limits.MaxCaptureBytes > p.MaxCaptureBytes) {
+	if plan.Repository == nil || p.RequireFull && plan.Repository.Scope != report.RepositoryScopeFull || p.RequireStandard && plan.Name != "standard" || p.MaxCaptureBytes > 0 && (plan.Limits == nil || plan.Limits.MaxCaptureBytes > p.MaxCaptureBytes) {
 		return errors.New("incompatible repository plan, rescan under the signed scope, profile and limits")
 	}
 

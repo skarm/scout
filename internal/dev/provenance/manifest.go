@@ -173,7 +173,7 @@ func validateIdentity(m Manifest, expected Verification) error {
 		return errors.New("unsupported provenance identity")
 	}
 
-	if !hexDigest(m.SourceCommit, 40) && !hexDigest(m.SourceCommit, 64) {
+	if !hexDigest(m.SourceCommit, gitSHA1HexLen) && !hexDigest(m.SourceCommit, sha256HexLen) {
 		return errors.New("invalid source commit")
 	}
 
@@ -181,7 +181,7 @@ func validateIdentity(m Manifest, expected Verification) error {
 		return errors.New("invalid provenance summary")
 	}
 
-	if !hexDigest(m.InputIDsSHA256, 64) || !hexDigest(m.Replay.UncompressedSHA256, 64) {
+	if !hexDigest(m.InputIDsSHA256, sha256HexLen) || !hexDigest(m.Replay.UncompressedSHA256, sha256HexLen) {
 		return errors.New("missing replay identity")
 	}
 
@@ -299,7 +299,7 @@ func sourceManifest(ctx context.Context, options Options) (string, Manifest, err
 }
 
 func verifyPinnedInput(m Manifest, expected Verification) error {
-	if expected.InputPin.Path == "" || !hexDigest(expected.InputPin.SHA256, 64) || !hexDigest(expected.IDsSHA256, 64) {
+	if expected.InputPin.Path == "" || !hexDigest(expected.InputPin.SHA256, sha256HexLen) || !hexDigest(expected.IDsSHA256, sha256HexLen) {
 		return errors.New("pinned verification requires trusted input and record-ID pins")
 	}
 

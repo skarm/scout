@@ -31,13 +31,18 @@ func repositoryHookEvent(host, name string) bool {
 }
 
 func repoPatterns(n *jsonconfig.Node) bool {
+	const (
+		maxPatterns     = 256
+		maxPatternBytes = 4096
+	)
+
 	items := repoList(n)
-	if len(items) == 0 || len(items) > 256 {
+	if len(items) == 0 || len(items) > maxPatterns {
 		return false
 	}
 
 	for _, v := range items {
-		if v.Kind != jsonconfig.KindString || strings.TrimSpace(v.String) == "" || len(v.String) > 4096 {
+		if v.Kind != jsonconfig.KindString || strings.TrimSpace(v.String) == "" || len(v.String) > maxPatternBytes {
 			return false
 		}
 	}
@@ -47,9 +52,9 @@ func repoPatterns(n *jsonconfig.Node) bool {
 
 func (f *repoFile) additionalConfig(root *jsonconfig.Node) {
 	if artifact.RepositoryManifest(f.name) != "" {
-		f.entry(root, "manifest", "plugin", "installation_unknown", true)
+		f.entry(root, componentManifest, "plugin", "installation_unknown", true)
 
-		for _, key := range []string{"commands", "agents", "skills", "hooks", "mcpServers", "lspServers", "systemPromptPath", "contextFileName"} {
+		for _, key := range []string{fieldCommands, fieldAgents, fieldSkills, fieldHooks, fieldMCPServers, fieldLSPServers, "systemPromptPath", "contextFileName"} {
 			n := root.Get(key)
 			if n == nil || n.Kind == jsonconfig.KindObject {
 				continue
@@ -57,7 +62,7 @@ func (f *repoFile) additionalConfig(root *jsonconfig.Node) {
 
 			f.componentPaths(n, key)
 		}
-	} else if root.Get("hooks") != nil && root.Get("hooks").Kind == jsonconfig.KindString {
+	} else if root.Get(fieldHooks) != nil && root.Get(fieldHooks).Kind == jsonconfig.KindString {
 		f.invalid("unsupported_hook_path")
 	}
 
@@ -77,7 +82,7 @@ func (f *repoFile) additionalConfig(root *jsonconfig.Node) {
 
 	if f.host == report.HostCodex {
 		if n := root.Get("notify"); n != nil {
-			i := f.entry(n, "hook", "notify", "event_and_client_trust", true)
+			i := f.entry(n, report.ComponentHook, "notify", "event_and_client_trust", true)
 			f.argv(i, f.root, repoWords(n))
 		}
 	}
@@ -91,9 +96,9 @@ func (f *repoFile) languageServers(root *jsonconfig.Node) {
 	for _, server := range root.Members {
 		n := server.Value
 
-		i := f.entry(n, "server", "lsp", "configured", true)
-		if cmd, ok := n.Get("command").Text(); ok {
-			f.command(i, f.root, cmd, n.Get("args"))
+		i := f.entry(n, componentServer, "lsp", "configured", true)
+		if cmd, ok := n.Get(fieldCommand).Text(); ok {
+			f.command(i, f.root, cmd, n.Get(fieldArgs))
 		} else {
 			f.gap(i, "unsupported_server")
 		}
@@ -102,7 +107,7 @@ func (f *repoFile) languageServers(root *jsonconfig.Node) {
 
 func (f *repoFile) componentPaths(n *jsonconfig.Node, key string) {
 	for _, v := range repoList(n) {
-		i := f.entry(v, "component", key, "declared", false)
+		i := f.entry(v, componentDeclaration, key, "declared", false)
 
 		p, ok := v.Text()
 		if !ok || path.Ext(p) == "" {
@@ -163,7 +168,7 @@ func (f *repoFile) openCodeEntries(root *jsonconfig.Node) {
 			n = root.Get("main")
 		}
 
-		i := f.entry(n, "extension", "plugin", "installation_unknown", true)
+		i := f.entry(n, componentExtension, "plugin", "installation_unknown", true)
 		if raw, ok := n.Text(); ok {
 			f.local(i, path.Dir(f.name), raw, "implementation", "package_entry")
 		} else {
@@ -176,7 +181,7 @@ func (f *repoFile) openCodeEntries(root *jsonconfig.Node) {
 	for _, key := range []string{"plugin", "plugins"} {
 		if list := root.Get(key); list != nil {
 			for _, item := range repoList(list) {
-				i := f.entry(item, "extension", key, "installation_unknown", true)
+				i := f.entry(item, componentExtension, key, "installation_unknown", true)
 				if i < 0 {
 					return
 				}

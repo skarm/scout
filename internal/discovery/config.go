@@ -16,6 +16,7 @@ import (
 
 const (
 	fieldConfig          = "config"
+	fieldDisabled        = "disabled"
 	fieldEnabled         = "enabled"
 	fieldMCPServersSnake = "mcp_servers"
 	fieldName            = "name"
@@ -93,7 +94,7 @@ func (t *tree) serverDeclarations(n *jsonconfig.Node, source, key, kind, invalid
 			continue
 		}
 
-		state := "unknown"
+		state := stateUnknown
 
 		if enabled := entry.Value.Get(fieldEnabled); enabled != nil {
 			if enabled.Kind == jsonconfig.KindBool {
@@ -116,7 +117,7 @@ func (t *tree) mcpFile(name string) {
 }
 
 func (t *tree) codexConfig(name string) {
-	defer t.trackKinds(kindMCPServer, "plugin", "skill")()
+	defer t.trackKinds(kindMCPServer, kindPlugin, kindSkill)()
 
 	n := t.config(name, false)
 	if n == nil {
@@ -133,7 +134,7 @@ func (t *tree) codexPluginSettings(plugins *jsonconfig.Node, name string) {
 		return
 	}
 
-	defer t.trackKinds("plugin")()
+	defer t.trackKinds(kindPlugin)()
 
 	if plugins.Kind != jsonconfig.KindObject {
 		t.b.issue(codeInvalidEnablement, t.absolute(name))
@@ -145,7 +146,7 @@ func (t *tree) codexPluginSettings(plugins *jsonconfig.Node, name string) {
 		if entry.Value.Kind != jsonconfig.KindObject || enabled != nil && enabled.Kind != jsonconfig.KindBool {
 			t.b.issue(codeInvalidEnablement, t.absolute(name))
 		} else if enabled != nil {
-			t.setting("plugin", entry.Key, declaredState(enabled.Bool), name, "/plugins/"+pointer(entry.Key)+"/enabled")
+			t.setting(kindPlugin, entry.Key, declaredState(enabled.Bool), name, "/plugins/"+pointer(entry.Key)+"/enabled")
 		}
 	}
 }
@@ -155,7 +156,7 @@ func (t *tree) codexSkillSettings(skills *jsonconfig.Node, name string) {
 		return
 	}
 
-	defer t.trackKinds("skill")()
+	defer t.trackKinds(kindSkill)()
 
 	config := skills.Get(fieldConfig)
 	if skills.Kind != jsonconfig.KindObject || config != nil && config.Kind != jsonconfig.KindArray {
@@ -167,7 +168,7 @@ func (t *tree) codexSkillSettings(skills *jsonconfig.Node, name string) {
 
 		value, ok := entry.Get(fieldPath).Text()
 		if ok && enabled != nil && enabled.Kind == jsonconfig.KindBool {
-			t.setting("skill", value, declaredState(enabled.Bool), name, "/skills/config/"+strconv.Itoa(i)+"/enabled")
+			t.setting(kindSkill, value, declaredState(enabled.Bool), name, "/skills/config/"+strconv.Itoa(i)+"/enabled")
 		} else {
 			t.b.issue(codeInvalidEnablement, t.absolute(name))
 		}
@@ -175,7 +176,7 @@ func (t *tree) codexSkillSettings(skills *jsonconfig.Node, name string) {
 }
 
 func (t *tree) plugins(root string) {
-	defer t.b.trackCoverage(coverageKey{t.agent, "plugin", ""})()
+	defer t.b.trackCoverage(coverageKey{t.agent, scopePlugin, ""})()
 
 	// Scan every nonempty known cache, even when a package has no manifest or
 	// only components outside the metadata inventory's skill/MCP subset.
@@ -185,7 +186,7 @@ func (t *tree) plugins(root string) {
 }
 
 func (t *tree) pluginAt(dir string) bool {
-	defer t.b.trackCoverage(coverageKey{t.agent, "plugin", ""})()
+	defer t.b.trackCoverage(coverageKey{t.agent, scopePlugin, ""})()
 
 	var plain *jsonconfig.Node
 
@@ -223,8 +224,8 @@ func (t *tree) pluginAt(dir string) bool {
 		}
 
 		plugin := *t
-		plugin.scope, plugin.plugin = "plugin", name
-		plugin.component("plugin", name, dir, file, "", "unknown")
+		plugin.scope, plugin.plugin = scopePlugin, name
+		plugin.component(kindPlugin, name, dir, file, "", stateUnknown)
 		plugin.pluginSkills(dir, n.Get(fieldSkills))
 
 		plugin.pluginPaths(n.Get(fieldSkills), dir, file, "/"+fieldSkills, true)
@@ -256,7 +257,7 @@ func pluginManifests(host string) []string {
 }
 
 func (t *tree) pluginSkills(dir string, declared *jsonconfig.Node) {
-	defer t.trackKinds("skill")()
+	defer t.trackKinds(kindSkill)()
 
 	root := path.Join(dir, "skills")
 	if t.agent == report.HostZCode {
@@ -294,7 +295,7 @@ func (t *tree) manifestlessPluginAt(dir, root string) bool {
 	}
 
 	plugin := *t
-	plugin.scope, plugin.plugin = "plugin", name
+	plugin.scope, plugin.plugin = scopePlugin, name
 	plugin.infersPlugin = true
 	before := len(t.b.out.Components)
 
@@ -308,9 +309,9 @@ func (t *tree) manifestlessPluginAt(dir, root string) bool {
 	// Without plugin.json the directory provides the candidate name, while an
 	// actually captured default component provides source provenance.
 	t.b.add(Component{
-		Agent: t.agent, Kind: "plugin", Name: name, Scope: "plugin",
+		Agent: t.agent, Kind: kindPlugin, Name: name, Scope: scopePlugin,
 		Path: t.absolute(dir), Source: t.b.out.Components[before].Source,
-		State: "unknown", Plugin: name, Project: t.project,
+		State: stateUnknown, Plugin: name, Project: t.project,
 	})
 
 	return true
@@ -323,7 +324,7 @@ func (t *tree) pluginPaths(n *jsonconfig.Node, dir, source, key string, skills b
 
 	kind := kindMCPServer
 	if skills {
-		kind = "skill"
+		kind = kindSkill
 	}
 
 	defer t.trackKinds(kind)()
@@ -405,10 +406,16 @@ func pointer(value string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(value, "~", "~0"), "/", "~1")
 }
 
+const (
+	stateEnabled  = "enabled"
+	stateDisabled = "disabled"
+	stateUnknown  = "unknown"
+)
+
 func declaredState(value bool) string {
 	if value {
-		return "enabled"
+		return stateEnabled
 	}
 
-	return "disabled"
+	return stateDisabled
 }

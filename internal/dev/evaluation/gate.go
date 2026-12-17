@@ -62,7 +62,7 @@ func Assess(report Report, requirements Requirements) GateResult {
 		fail("measurement_incomplete")
 	}
 
-	if requirements.RequireIndependent && (report.CorpusKind != corpusIndependentLabelled || report.SelectedSplit != "holdout") {
+	if requirements.RequireIndependent && (report.CorpusKind != corpusIndependentLabelled || report.SelectedSplit != splitHoldout) {
 		fail("independent_holdout_required")
 	}
 

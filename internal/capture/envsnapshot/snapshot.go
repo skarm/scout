@@ -370,7 +370,7 @@ func (s Snapshot) Validate() error {
 		}
 
 		if count > maxEntries {
-			return errors.New("snapshot entry limit exceeded")
+			return errors.New(messageEntryLimit)
 		}
 
 		if !r.Directory && (len(r.Entries) != 1 || r.Entries[0].Directory || strings.Contains(r.Entries[0].Path, "/")) {

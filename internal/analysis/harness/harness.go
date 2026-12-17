@@ -97,7 +97,10 @@ const (
 	componentUnsupportedExtension = "unsupported_extension"
 )
 
-const activationUnknown = "unknown"
+const (
+	activationUnknown = "unknown"
+	hostUnknown       = "unknown"
+)
 
 const version = "2"
 
@@ -369,7 +372,7 @@ func projectSettingsHasHooks(unit document.Unit) bool {
 }
 
 func (b *builder) marketplace(ns *namespace, name string) {
-	host := "unknown"
+	host := hostUnknown
 	if zcodeMarketplace(ns, name, b.r.RequestedHost) {
 		host = report.HostZCode
 	} else if !grokMarketplace(ns, name) && !(path.Base(name) == "marketplace.json" &&
@@ -511,7 +514,7 @@ func (b *builder) plugin(c candidate) *plugin {
 
 	activation := activationUnknown
 
-	if b.r.RequestedHost != report.HostAuto && c.host != "unknown" && c.host != report.HostAgentPlugins {
+	if b.r.RequestedHost != report.HostAuto && c.host != hostUnknown && c.host != report.HostAgentPlugins {
 		if b.r.RequestedHost == c.host {
 			activation = activationConditional
 		} else {
@@ -592,7 +595,7 @@ func (b *builder) finish() {
 // A scan of a bundle is not an instruction to install an invented outer plugin.
 // Manifestless default-layout candidates remain supported inside each namespace.
 func (b *builder) containerCollection(ns *namespace) bool {
-	for _, name := range []string{artifact.SkillManifest, defaultHooksPath, artifact.MCPConfig, ".lsp.json"} {
+	for _, name := range []string{artifact.SkillManifest, artifact.DefaultHooksPath, artifact.MCPConfig, ".lsp.json"} {
 		if ns.entries[name] != nil {
 			return false
 		}
@@ -649,7 +652,7 @@ func pluginCandidate(ns *namespace, name, requestedHost string) (candidate, bool
 		return c, name == kimiManifest(ns, root)
 	}
 
-	if host == "unknown" && qwenPluginProfile(ns, root, requestedHost) {
+	if host == hostUnknown && qwenPluginProfile(ns, root, requestedHost) {
 		c.portable = agentplugins.ManifestVersion(capturedJSON(ns.entries[name]))
 		if c.portable != "" {
 			c.host = report.HostQwenCode
@@ -680,7 +683,7 @@ func pluginCandidate(ns *namespace, name, requestedHost string) (candidate, bool
 	}
 
 	if host == report.HostCopilotCLI || requestedHost == report.HostCopilotCLI || copilotMarker(ns, root) {
-		if host == "unknown" || host == report.HostCopilotCLI || host == report.HostClaudeCode {
+		if host == hostUnknown || host == report.HostCopilotCLI || host == report.HostClaudeCode {
 			c.host = report.HostCopilotCLI
 			c.portable = agentplugins.ManifestVersion(capturedJSON(ns.entries[name]))
 
@@ -692,7 +695,7 @@ func pluginCandidate(ns *namespace, name, requestedHost string) (candidate, bool
 		return c, false
 	}
 
-	if host != "unknown" {
+	if host != hostUnknown {
 		return c, true
 	}
 
@@ -747,7 +750,7 @@ func manifestLayout(name string) (string, string) {
 		return root, host
 	}
 
-	return path.Dir(name), "unknown"
+	return path.Dir(name), hostUnknown
 }
 
 func candidateLess(a, c candidate) bool {
@@ -769,7 +772,7 @@ func candidateLess(a, c candidate) bool {
 func (p *plugin) issue(code, file, status string) {
 	p.b.issue(code, p.id, file, status)
 
-	if status == "invalid" {
+	if status == formatInvalid {
 		p.b.r.Plugins[p.index].FormatStatus = formatInvalid
 	}
 }

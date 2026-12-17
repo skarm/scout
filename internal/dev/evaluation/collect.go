@@ -71,7 +71,7 @@ func ParseCollectionManifest(data []byte) (CollectionManifest, error) {
 }
 
 func (m CollectionManifest) corpus() Corpus {
-	corpus := Corpus{SchemaVersion: 2, Kind: m.Kind, Sources: m.Sources, Cases: make([]Case, len(m.Cases))}
+	corpus := Corpus{SchemaVersion: packageSchema, Kind: m.Kind, Sources: m.Sources, Cases: make([]Case, len(m.Cases))}
 	for i, tc := range m.Cases {
 		c := Case{ID: tc.ID, Category: tc.Category, Label: tc.Label, SourceID: tc.SourceID, Split: tc.Split, ExpectedRules: tc.ExpectedRules, Files: make([]File, len(tc.Files))}
 		for j, file := range tc.Files {

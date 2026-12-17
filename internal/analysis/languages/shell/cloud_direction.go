@@ -17,14 +17,14 @@ const maxCloudDirectionBytes = 4096
 // literal shell command. Earlier commands can redefine the launcher or change
 // the destination, so only a small inert preamble is admitted.
 func CloudDownloadExempt(doc document.File, match check.Match) bool {
-	for _, unit := range doc.Units() {
+	for unit := range document.ParsedUnits[parse.ShellTree](doc) {
 		if match.Start < unit.Span.Start || match.End > unit.Span.End || match.End-unit.Span.Start > maxCloudDirectionBytes {
 			continue
 		}
 
-		parsed, ok := unit.Tree.(parse.ShellTree)
-		if ok && parsed.ExecutionError == nil && parsed.Tree != nil && !parsed.Tree.OmittedExecution &&
-			safeCloudShebang(unit.View.Text()) && shellCloudDownload(unit, parsed.Tree, match) {
+		parsed := unit.Tree
+		if parsed.ExecutionError == nil && parsed.Tree != nil && !parsed.Tree.OmittedExecution &&
+			safeCloudShebang(unit.View.Text()) && shellCloudDownload(unit.Unit, parsed.Tree, match) {
 			return true
 		}
 	}

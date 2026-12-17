@@ -197,13 +197,13 @@ func (w *hookSourceWalk) traceTemporaryEnvLaunch(e *File, view source.View, cmd 
 // An exec with no program changes the current shell's file descriptors.
 // Accept only null output and a subsequent copy of that descriptor.
 func hookDiscardStreams(cmd *shellsyntax.Command, state hookSourceState) bool {
-	if state.lookupUnknown || state.hasFunction("exec") || len(cmd.Assignments) != 0 || len(cmd.Words) != 1 ||
+	if state.lookupUnknown || state.hasFunction(builtinExec) || len(cmd.Assignments) != 0 || len(cmd.Words) != 1 ||
 		len(cmd.Redirects) == 0 || len(cmd.Redirects) > 2 {
 		return false
 	}
 
 	name, _ := cmd.Words[0].Literal()
-	if name != "exec" {
+	if name != builtinExec {
 		return false
 	}
 

@@ -16,8 +16,8 @@ func (l *Ledger) planRepository(r *report.Repository, g report.ComponentGraph) {
 			l.record(id, status, reason)
 		}
 	}
-	record(report.AnalysisTask{Kind: "repository_inventory", InputSHA256: r.IndexSHA256}, r.Enumerated, "worktree_enumeration")
-	record(report.AnalysisTask{Kind: "repository_correlation"}, len(g.Issues) == 0, "static_graph")
+	record(report.AnalysisTask{Kind: report.TaskRepositoryInventory, InputSHA256: r.IndexSHA256}, r.Enumerated, "worktree_enumeration")
+	record(report.AnalysisTask{Kind: report.TaskRepositoryCorrelation}, len(g.Issues) == 0, "static_graph")
 
 	for i, x := range r.Entries {
 		n := g.Components[i]
@@ -27,6 +27,6 @@ func (l *Ledger) planRepository(r *report.Repository, g report.ComponentGraph) {
 			reason = "static_subset"
 		}
 
-		record(report.AnalysisTask{Kind: "static_declaration", ComponentID: x.ID, Path: n.Path, InputSHA256: n.Source.SHA256}, x.Gap == "", reason)
+		record(report.AnalysisTask{Kind: report.TaskStaticDeclaration, ComponentID: x.ID, Path: n.Path, InputSHA256: n.Source.SHA256}, x.Gap == "", reason)
 	}
 }

@@ -136,7 +136,7 @@ func artifactReadStatus(ctx context.Context, input *io.LimitedReader) error {
 }
 
 func readVerifiedArtifact(ctx context.Context, root string, expected artifact, read func(io.Reader) error) error {
-	if !hexDigest(expected.SHA256, 64) {
+	if !hexDigest(expected.SHA256, sha256HexLen) {
 		return errors.New("invalid artifact digest")
 	}
 
@@ -204,7 +204,7 @@ func validateSourceInventories(inventories ...[]file) error {
 		}
 
 		for _, source := range inventory {
-			if !fs.ValidPath(source.Path) || source.Path == "." || strings.ContainsAny(source.Path, `\:`) || !hexDigest(source.SHA256, 64) || seen[source.Path] {
+			if !fs.ValidPath(source.Path) || source.Path == "." || strings.ContainsAny(source.Path, `\:`) || !hexDigest(source.SHA256, sha256HexLen) || seen[source.Path] {
 				return errors.New("invalid or duplicate recorded source")
 			}
 
@@ -241,7 +241,7 @@ func sourceState(ctx context.Context, root string) (string, bool, error) {
 	}
 
 	commit := strings.TrimSpace(string(data))
-	if !hexDigest(commit, 40) && !hexDigest(commit, 64) {
+	if !hexDigest(commit, gitSHA1HexLen) && !hexDigest(commit, sha256HexLen) {
 		return "", false, errors.New("invalid Git source commit")
 	}
 
@@ -294,6 +294,11 @@ func decodeStrict(data []byte, out any) error {
 
 	return nil
 }
+
+const (
+	sha256HexLen  = sha256.Size * 2
+	gitSHA1HexLen = 40
+)
 
 func hexDigest(text string, size int) bool {
 	if len(text) != size || text != strings.ToLower(text) {

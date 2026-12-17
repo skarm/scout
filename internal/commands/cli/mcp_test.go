@@ -106,6 +106,8 @@ func TestMCPHTTPListenFailureDoesNotReportSuccess(t *testing.T) {
 	}
 }
 
+const mcpLifecycleTimeout = 2 * time.Second
+
 func TestMCPHTTPCancellationShutsDownTheAuthenticatedListener(t *testing.T) {
 	server := mcpHTTPFixture(t, strings.Repeat("x", 32))
 	ctx, cancel := context.WithCancel(t.Context())
@@ -117,11 +119,11 @@ func TestMCPHTTPCancellationShutsDownTheAuthenticatedListener(t *testing.T) {
 	case <-diag.started:
 	case code := <-finished:
 		t.Fatalf("authenticated server exited before readiness: code=%d stderr=%q", code, diag.output.String())
-	case <-time.After(2 * time.Second):
+	case <-time.After(mcpLifecycleTimeout):
 		cancel()
 		select {
 		case <-finished:
-		case <-time.After(2 * time.Second):
+		case <-time.After(mcpLifecycleTimeout):
 			t.Fatal("authenticated server neither reported readiness nor exited after cancellation")
 		}
 		t.Fatal("authenticated server did not start")
@@ -132,7 +134,7 @@ func TestMCPHTTPCancellationShutsDownTheAuthenticatedListener(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("graceful cancellation returned %d: stderr=%q", code, diag.output.String())
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(mcpLifecycleTimeout):
 		t.Fatal("HTTP cancellation leaked listener")
 	}
 }
@@ -199,7 +201,7 @@ func TestMCPHTTPShutdownWaitsForActiveResponse(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("HTTP shutdown returned %d, want 0", code)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(mcpLifecycleTimeout):
 		t.Fatal("HTTP shutdown did not complete")
 	}
 }

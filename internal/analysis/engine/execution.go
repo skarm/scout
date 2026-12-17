@@ -172,10 +172,10 @@ func (run *execution) fillCancelledChecks() {
 	// Executed checks already own their complete per-file result storage.
 	for i := range run.results {
 		out := &run.results[i]
-		if out.fileChecks == nil && out.check.Status == report.OutcomeCancelled {
-			out.fileChecks = make([]report.FileCheck, len(run.documents))
-			for j := range out.fileChecks {
-				out.fileChecks[j] = report.FileCheck{AnalyzerID: out.check.AnalyzerID, Status: report.OutcomeCancelled}
+		if out.fileStatuses == nil && out.check.Status == report.OutcomeCancelled {
+			out.fileStatuses = make([]string, len(run.documents))
+			for j := range out.fileStatuses {
+				out.fileStatuses[j] = report.OutcomeCancelled
 			}
 		}
 	}

@@ -342,7 +342,7 @@ func (b *builder) visitEntry(ctx context.Context, root *rootfs.Root, dir string,
 			idx.directories++
 		}
 
-		if idx.metadataBytes > 16<<20 || idx.directories > 32768 {
+		if idx.metadataBytes > maxIndexMetadataBytes || idx.directories > maxIndexDirectories {
 			b.issue("repository_metadata_limit", name, "Worktree metadata or directory limit exceeded.")
 			return true
 		}

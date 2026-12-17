@@ -35,8 +35,8 @@ func (t *tree) portablePlugin(dir, file string, manifest *jsonconfig.Node, versi
 	}
 
 	plugin := *t
-	plugin.scope, plugin.plugin = "plugin", metadata.Name
-	plugin.component("plugin", metadata.Name, dir, file, "", "unknown")
+	plugin.scope, plugin.plugin = scopePlugin, metadata.Name
+	plugin.component(kindPlugin, metadata.Name, dir, file, "", stateUnknown)
 	plugin.portableSkills(path.Join(dir, agentplugins.SkillsDir))
 	plugin.portableMCP(path.Join(dir, agentplugins.MCPFile), version)
 
@@ -54,7 +54,7 @@ func (t *tree) portablePlugin(dir, file string, manifest *jsonconfig.Node, versi
 }
 
 func (t *tree) portableSkills(dir string) {
-	defer t.trackKinds("skill")()
+	defer t.trackKinds(kindSkill)()
 
 	for _, entry := range t.entries(dir) {
 		base := path.Join(dir, entry.Name())
@@ -94,7 +94,7 @@ func (t *tree) portableCodexHooks(dir, file string, manifest *jsonconfig.Node) {
 	if hooks := settings.Get("hooks"); hooks != nil {
 		t.pluginConfigPaths(hooks, dir, file, key, load, inspect)
 	} else {
-		load(path.Join(dir, "hooks/hooks.json"), false)
+		load(path.Join(dir, artifact.DefaultHooksPath), false)
 	}
 }
 
@@ -126,7 +126,7 @@ func (t *tree) portableMCP(file string, version agentplugins.Version) {
 			continue
 		}
 
-		t.component(kindMCPServer, member.Key, file, file, mcpServersPointer+"/"+pointer(member.Key), "unknown")
+		t.component(kindMCPServer, member.Key, file, file, mcpServersPointer+"/"+pointer(member.Key), stateUnknown)
 	}
 }
 
@@ -167,7 +167,7 @@ func (t *tree) portableHooks(dir string, version agentplugins.Version) {
 			}
 
 			key := "/" + agentplugins.HooksField + "/" + pointer(event.Key) + "/" + strconv.Itoa(i)
-			t.component(kindHook, event.Key, dir, file, key, "unknown")
+			t.component(kindHook, event.Key, dir, file, key, stateUnknown)
 		}
 	}
 }

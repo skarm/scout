@@ -119,7 +119,7 @@ func (w *hookSourceWalk) directSourceLoop(cmd *shellsyntax.Command, state hookSo
 // A shell function can isolate a write in a subshell so that noclobber
 // and other child state do not persist in the caller.
 func hookFileRetry(cmd *shellsyntax.Command, state hookSourceState) bool {
-	if !cmd.Until || state.lookupUnknown || !state.explicitBash || state.hasFunction("printf") {
+	if !cmd.Until || state.lookupUnknown || !state.explicitBash || state.hasFunction(builtinPrintf) {
 		return false
 	}
 
@@ -147,8 +147,8 @@ func hookFileRetry(cmd *shellsyntax.Command, state hookSourceState) bool {
 
 	stmts := child.Subshell.Statements
 	if len(stmts) == 2 {
-		set := hookNamedCommand(stmts[0], "set")
-		if set == nil || len(set.Redirects) != 0 || len(set.Words) != 2 || state.hasFunction("set") {
+		set := hookNamedCommand(stmts[0], builtinSet)
+		if set == nil || len(set.Redirects) != 0 || len(set.Words) != 2 || state.hasFunction(builtinSet) {
 			return false
 		}
 
@@ -163,7 +163,7 @@ func hookFileRetry(cmd *shellsyntax.Command, state hookSourceState) bool {
 		return false
 	}
 
-	write := hookNamedCommand(stmts[0], "printf")
+	write := hookNamedCommand(stmts[0], builtinPrintf)
 
 	return write != nil && len(write.Redirects) == 1 && hookGroupFileOutput(write.Redirects[0]) &&
 		!hookLoopSubstitutions(write) && !hookCommandWritesDuringExpansion(write) &&
@@ -382,7 +382,7 @@ func hookReadLoopEnvironment(assignments []shellsyntax.Assignment, state hookSou
 
 	// A quoted substitution of a constant printf supplies only the IFS
 	// value. The caller still traces the substitution in its child scope.
-	if len(value.Parts) != 1 || value.Parts[0].Kind != shellsyntax.PartSubstitution || !value.Parts[0].Quoted || state.hasFunction("printf") {
+	if len(value.Parts) != 1 || value.Parts[0].Kind != shellsyntax.PartSubstitution || !value.Parts[0].Quoted || state.hasFunction(builtinPrintf) {
 		return false
 	}
 
@@ -396,7 +396,7 @@ func hookReadLoopEnvironment(assignments []shellsyntax.Assignment, state hookSou
 	name, _ := cmd.Words[0].Literal()
 	format, fixed := cmd.Words[1].Literal()
 
-	return name == "printf" && fixed && hookReadOnlyPrintf(format)
+	return name == builtinPrintf && fixed && hookReadOnlyPrintf(format)
 }
 
 func hookLiteralAssignmentWord(word *shellsyntax.Word) bool {
@@ -682,7 +682,7 @@ func (w *hookSourceWalk) scanLoopCommand(stmt *shellsyntax.Statement, effects *h
 }
 
 func (w *hookSourceWalk) recordIndexedReads(cmd *shellsyntax.Command, effects *hookLoopEffects, state hookSourceState) bool {
-	if !state.explicitBash || effects.statusOnly || cmd.Declaration != "local" && len(cmd.Assignments) != 1 {
+	if !state.explicitBash || effects.statusOnly || cmd.Declaration != builtinLocal && len(cmd.Assignments) != 1 {
 		return false
 	}
 
@@ -867,7 +867,7 @@ func (effects hookLoopEffects) allowsFileOperation(cmd *shellsyntax.Command, sta
 
 	name, _ := cmd.Words[0].Literal()
 
-	return name == "printf" && hookRedirectedIO(cmd, state)
+	return name == builtinPrintf && hookRedirectedIO(cmd, state)
 }
 
 func hookLoopFileOperation(cmd *shellsyntax.Command, state hookSourceState) bool {
@@ -878,7 +878,7 @@ func hookLoopFileOperation(cmd *shellsyntax.Command, state hookSourceState) bool
 	if len(cmd.Words) > 0 && !hookCommandWritesDuringExpansion(cmd) &&
 		slices.ContainsFunc(cmd.Redirects, hookGroupFileOutput) && hookRedirectedIO(cmd, state) {
 		name, _ := cmd.Words[0].Literal()
-		return name == "echo" || name == "printf"
+		return name == builtinEcho || name == builtinPrintf
 	}
 
 	if state.lookupUnknown || state.hasFunction("rm") || len(cmd.Words) != 3 || len(cmd.Assignments) != 0 || len(cmd.Redirects) != 0 {
@@ -1009,7 +1009,7 @@ func hookOrdinaryExportNames(patterns []*shellsyntax.Word, root string) []string
 }
 
 func (w *hookSourceWalk) recordLoopWrites(cmd *shellsyntax.Command, effects *hookLoopEffects, state hookSourceState, root string) bool {
-	if cmd.Declaration != "" && (cmd.Declaration != "local" || !w.canBindLocals(cmd, state)) {
+	if cmd.Declaration != "" && (cmd.Declaration != builtinLocal || !w.canBindLocals(cmd, state)) {
 		return false
 	}
 
@@ -1032,7 +1032,7 @@ func (w *hookSourceWalk) recordLoopWrites(cmd *shellsyntax.Command, effects *hoo
 			effects.writes = append(effects.writes, assignment.Name)
 		}
 
-		if cmd.Declaration == "local" {
+		if cmd.Declaration == builtinLocal {
 			effects.locals = append(effects.locals, assignment.Name)
 		}
 	}
@@ -1048,7 +1048,7 @@ func (w *hookSourceWalk) loopReadOnly(stmt *shellsyntax.Statement, state hookSou
 
 	if hookCommandLookupProbe(cmd, state) || hookGitProbe(cmd, state) ||
 		hookKnownStatus(stmt, state, "continue") || hookKnownStatus(stmt, state, "break") ||
-		hookKnownStatus(stmt, state, ":") || hookKnownStatus(stmt, state, "true") || hookKnownStatus(stmt, state, "false") {
+		hookKnownStatus(stmt, state, builtinNoop) || hookKnownStatus(stmt, state, builtinTrue) || hookKnownStatus(stmt, state, builtinFalse) {
 		return true
 	}
 

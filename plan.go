@@ -12,7 +12,7 @@ import (
 // signature backends available in the build.
 func (s *Scanner) Capabilities() report.Capabilities {
 	return report.Capabilities{
-		RepositoryScopes: []string{"full", "activation"},
+		RepositoryScopes: []string{report.RepositoryScopeFull, report.RepositoryScopeActivation},
 		Plan:             s.InspectionPlan(),
 		Parsers:          ParserCapabilities(),
 		Signatures:       signatures.Backend(),

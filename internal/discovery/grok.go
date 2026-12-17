@@ -48,11 +48,11 @@ func (t *tree) grokTOML(file string) {
 	}
 
 	t.servers(n.Get(fieldMCPServersSnake), file, "/"+fieldMCPServersSnake)
-	t.enablementList(n.Get(fieldPlugins).Get(fieldEnabled), file, "/plugins/enabled", "plugin", true)
-	t.enablementList(n.Get(fieldPlugins).Get("disabled"), file, "/plugins/disabled", "plugin", false)
+	t.enablementList(n.Get(fieldPlugins).Get(fieldEnabled), file, "/plugins/enabled", kindPlugin, true)
+	t.enablementList(n.Get(fieldPlugins).Get(fieldDisabled), file, "/plugins/disabled", kindPlugin, false)
 
 	// Grok does not load hooks declared inside project config.toml.
-	if t.scope != "project" && n.Get("hooks") != nil {
+	if t.scope != scopeProject && n.Get("hooks") != nil {
 		t.grokHookGroups(n.Get("hooks"), file, "/hooks")
 	}
 }
@@ -129,7 +129,7 @@ func (t *tree) groupedHookItems(event jsonconfig.Member, location, file, key str
 			}
 
 			item := key + "/" + strconv.Itoa(i) + "/hooks/" + strconv.Itoa(j)
-			t.component(kindHook, event.Key, location, file, item, "unknown")
+			t.component(kindHook, event.Key, location, file, item, stateUnknown)
 		}
 	}
 }
@@ -164,7 +164,7 @@ func (t *tree) grokManifestless(dir, root string) bool {
 	}
 
 	plugin := *t
-	plugin.scope, plugin.plugin = "plugin", path.Base(dir)
+	plugin.scope, plugin.plugin = scopePlugin, path.Base(dir)
 	before := len(t.b.out.Components)
 
 	plugin.skills(path.Join(dir, "skills"))
@@ -175,8 +175,8 @@ func (t *tree) grokManifestless(dir, root string) bool {
 	}
 
 	t.b.add(Component{
-		Agent: t.agent, Kind: "plugin", Name: plugin.plugin, Scope: "plugin", Path: t.absolute(dir),
-		Source: t.b.out.Components[before].Source, State: "unknown", Plugin: plugin.plugin, Project: t.project,
+		Agent: t.agent, Kind: kindPlugin, Name: plugin.plugin, Scope: scopePlugin, Path: t.absolute(dir),
+		Source: t.b.out.Components[before].Source, State: stateUnknown, Plugin: plugin.plugin, Project: t.project,
 	})
 
 	return true
@@ -188,10 +188,10 @@ func (t *tree) grokPluginConfigs(dir, file string, n *jsonconfig.Node) {
 	t.grokLSPFile(path.Join(dir, ".lsp.json"), false)
 	t.pluginConfigPaths(n.Get(grokLSPField), dir, file, "/"+grokLSPField, t.grokLSPFile, t.grokLSP)
 
-	t.grokHookFile(path.Join(dir, "hooks/hooks.json"), false)
+	t.grokHookFile(path.Join(dir, artifact.DefaultHooksPath), false)
 	t.pluginConfigPaths(n.Get("hooks"), dir, file, "/hooks", t.grokHookFile, t.grokHooks)
 	t.pluginInstructions(dir, file, "agents", kindAgent, n.Get("agents"))
-	t.pluginInstructions(dir, file, "commands", "command", n.Get("commands"))
+	t.pluginInstructions(dir, file, "commands", kindCommand, n.Get("commands"))
 }
 
 func (t *tree) wrappedOrBareMCPFile(file string) {

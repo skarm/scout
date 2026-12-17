@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -342,7 +343,7 @@ func indexSourceArtifacts(out map[TopicReference]SourceArtifact, s ReviewSource)
 		key := TopicReference{SourceID: s.ID, Path: a.Path}
 
 		_, duplicate := out[key]
-		if a.Path == "" || duplicate || a.Bytes < 1 || len(a.SHA256) != 64 || len(a.GitBlobSHA1) != 40 {
+		if a.Path == "" || duplicate || a.Bytes < 1 || len(a.SHA256) != sha256.Size*2 || len(a.GitBlobSHA1) != 40 {
 			panic("invalid review source artifact: " + s.ID)
 		}
 

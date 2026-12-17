@@ -234,7 +234,7 @@ func pythonFileLaunchOperands(cmd *shellsyntax.Command, words []*shellsyntax.Wor
 // option boundary so that an operand after -- is never treated as an option.
 func (w *hookSourceWalk) runtimeCommand(words []*shellsyntax.Word, state hookSourceState) ([]*shellsyntax.Word, string, bool) {
 	name, _ := words[0].Literal()
-	replaces := name == "exec" && !state.hasFunction("exec")
+	replaces := name == builtinExec && !state.hasFunction(builtinExec)
 	external := replaces
 
 	if replaces {

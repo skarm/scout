@@ -100,7 +100,8 @@ func (f *repoFile) follow(i int, base, p, role string) {
 		return
 	}
 
-	if f.depth >= 128 {
+	const maxFollowDepth = 128
+	if f.depth >= maxFollowDepth {
 		f.gap(i, "dependency_depth_limit")
 		return
 	}
@@ -133,7 +134,7 @@ func (f *repoFile) scriptEntry(span source.Span, event string) int {
 		return -1
 	}
 
-	return f.span(s.Start, s.End, "script", event, "requires_caller", false, "")
+	return f.span(s.Start, s.End, componentScript, event, "requires_caller", false, "")
 }
 
 func (f *repoFile) shellLinks(tree *shellsyntax.File) {

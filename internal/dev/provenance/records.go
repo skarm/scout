@@ -174,7 +174,7 @@ func readReplay(ctx context.Context, root string, replay artifact, version strin
 }
 
 func addID(evidence *replayEvidence, id string) error {
-	if !hexDigest(id, 64) {
+	if !hexDigest(id, sha256HexLen) {
 		return errors.New("invalid record ID")
 	}
 

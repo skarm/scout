@@ -415,9 +415,9 @@ func add(m *Metrics, r Result) {
 
 	signal := len(r.Rules) > 0
 	switch r.Label {
-	case "signal", "known_static_gap":
+	case labelSignal, labelKnownStaticGap:
 		addPositive(m, signal, incomplete)
-	case "benign":
+	case labelBenign:
 		if signal {
 			m.FalsePositiveBenign++
 		} else if incomplete {
@@ -425,7 +425,7 @@ func add(m *Metrics, r Result) {
 		} else {
 			m.CompleteNegativeBenign++
 		}
-	case "ambiguous":
+	case labelAmbiguous:
 		m.Ambiguous++
 	}
 }

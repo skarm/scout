@@ -33,7 +33,7 @@ func (t *tree) cursorConfig(base string) {
 	t.skills(path.Join(base, "skills"))
 	t.instructions(path.Join(base, "rules"), kindRule)
 	t.instructions(path.Join(base, "agents"), kindAgent)
-	t.instructions(path.Join(base, "commands"), "command")
+	t.instructions(path.Join(base, "commands"), kindCommand)
 }
 
 func (t *tree) copilotUser(base string) {
@@ -47,9 +47,9 @@ func (t *tree) copilotUser(base string) {
 
 func (t *tree) portableCopilot(base string) {
 	t.instructions(path.Join(base, "agents"), kindAgent)
-	t.instructions(path.Join(base, "commands"), "command")
+	t.instructions(path.Join(base, "commands"), kindCommand)
 	t.instructions(path.Join(base, "rules"), kindRule)
-	t.nativeHooks(path.Join(base, "hooks/hooks.json"))
+	t.nativeHooks(path.Join(base, artifact.DefaultHooksPath))
 }
 
 func (t *tree) agents(base string) { t.instructions(base, kindAgent) }
@@ -125,7 +125,7 @@ func (t *tree) hookDeclarations(n *jsonconfig.Node, file, key string) {
 			}
 
 			item := key + "/" + pointer(event.Key) + "/" + strconv.Itoa(i)
-			t.component(kindHook, event.Key, file, file, item, "unknown")
+			t.component(kindHook, event.Key, file, file, item, stateUnknown)
 		}
 	}
 }
@@ -135,7 +135,7 @@ func (t *tree) instructions(root, kind string) {
 		for _, entry := range t.entries(dir) {
 			file := path.Join(dir, entry.Name())
 			if entry.Type().IsRegular() && agentconfig.InstructionFile(t.agent, kind, file) && t.read(file, true) != nil {
-				t.component(kind, instructionName(t.agent, kind, root, file), file, file, "", "unknown")
+				t.component(kind, instructionName(t.agent, kind, root, file), file, file, "", stateUnknown)
 			}
 		}
 
@@ -145,7 +145,7 @@ func (t *tree) instructions(root, kind string) {
 
 func instructionName(host, kind, root, file string) string {
 	name := strings.TrimSuffix(file, path.Ext(file))
-	if kind == "command" {
+	if kind == kindCommand {
 		relative := strings.TrimPrefix(name, root+"/")
 
 		switch host {
@@ -164,8 +164,8 @@ func (t *tree) openCodeDirectory(base string) {
 	t.openCodeConfig(path.Join(base, agentconfig.OpenCodeConfigJSONC))
 	t.skills(path.Join(base, "skills"))
 	t.instructions(path.Join(base, "agents"), kindAgent)
-	t.instructions(path.Join(base, "commands"), "command")
-	t.scripts(path.Join(base, "plugins"), "plugin", true)
+	t.instructions(path.Join(base, "commands"), kindCommand)
+	t.scripts(path.Join(base, "plugins"), kindPlugin, true)
 	t.scripts(path.Join(base, "tools"), kindTool, false)
 }
 
@@ -205,7 +205,7 @@ func (t *tree) openCodeServers(file, key string, n *jsonconfig.Node) {
 			continue
 		}
 
-		state := "unknown"
+		state := stateUnknown
 		if enabled, declared := agentconfig.OpenCodeServerEnabled(member.Value); declared {
 			state = declaredState(enabled)
 		}
@@ -236,16 +236,16 @@ func (t *tree) openCodePlugins(file, field string, list *jsonconfig.Node) {
 }
 
 func (t *tree) openCodePlugin(file, key, value string) {
-	name, state, target := "configured plugin", "unknown", file
+	name, state, target := "configured plugin", stateUnknown, file
 	if disabled, ok := strings.CutPrefix(value, "-"); ok {
-		value, state = disabled, "disabled"
+		value, state = disabled, stateDisabled
 	}
 
 	if textmatch.Token(value, 128, "-._@/") && !strings.HasPrefix(value, "/") && !strings.Contains(value, "..") {
 		name = value
 	}
 
-	if strings.HasPrefix(value, "./") && state != "disabled" {
+	if strings.HasPrefix(value, "./") && state != stateDisabled {
 		if rel, reason := artifactpath.Reference(value, true); reason == "" && rel != "." {
 			local := path.Join(path.Dir(file), rel)
 			if t.directory(local, false) && t.scriptSource(local) != "" {
@@ -255,7 +255,7 @@ func (t *tree) openCodePlugin(file, key, value string) {
 		}
 	}
 
-	t.component("plugin", name, target, file, key, state)
+	t.component(kindPlugin, name, target, file, key, state)
 }
 
 func (t *tree) scripts(dir, kind string, packages bool) {
@@ -268,7 +268,7 @@ func (t *tree) scripts(dir, kind string, packages bool) {
 
 		if kind == kindHook && entry.Type().IsRegular() {
 			if t.read(file, true) != nil {
-				t.component(kind, entry.Name(), file, file, "", "unknown")
+				t.component(kind, entry.Name(), file, file, "", stateUnknown)
 			}
 
 			continue
@@ -279,7 +279,7 @@ func (t *tree) scripts(dir, kind string, packages bool) {
 		}
 
 		if source := t.scriptSource(file); source != "" {
-			t.component(kind, entry.Name(), file, source, "", "unknown")
+			t.component(kind, entry.Name(), file, source, "", stateUnknown)
 			t.b.target(t.absolute(file))
 		}
 	}
@@ -327,9 +327,9 @@ func (t *tree) cursorPluginConfigs(dir, file string, n *jsonconfig.Node) {
 		t.mcpFile(path.Join(dir, "mcp.json"))
 	}
 
-	t.pluginHooks(dir, file, n.Get("hooks"), "hooks/hooks.json")
+	t.pluginHooks(dir, file, n.Get("hooks"), artifact.DefaultHooksPath)
 
-	for _, decl := range []struct{ field, kind string }{{"rules", kindRule}, {"agents", kindAgent}, {"commands", "command"}} {
+	for _, decl := range []struct{ field, kind string }{{"rules", kindRule}, {"agents", kindAgent}, {"commands", kindCommand}} {
 		t.pluginInstructions(dir, file, decl.field, decl.kind, n.Get(decl.field))
 	}
 }
@@ -340,9 +340,9 @@ func (t *tree) copilotPluginConfigs(dir, file string, n *jsonconfig.Node) {
 	}
 
 	t.pluginPaths(n.Get(mcpServersField), dir, file, mcpServersPointer, false)
-	t.pluginHooks(dir, file, n.Get("hooks"), "hooks.json", "hooks/hooks.json")
+	t.pluginHooks(dir, file, n.Get("hooks"), "hooks.json", artifact.DefaultHooksPath)
 	t.pluginInstructions(dir, file, "agents", kindAgent, n.Get("agents"))
-	t.pluginInstructions(dir, file, "commands", "command", n.Get("commands"))
+	t.pluginInstructions(dir, file, "commands", kindCommand, n.Get("commands"))
 }
 
 func (t *tree) pluginInstructions(dir, file, defaultDir, kind string, declared *jsonconfig.Node) {
@@ -370,7 +370,7 @@ func (t *tree) pluginInstructions(dir, file, defaultDir, kind string, declared *
 		name := path.Join(dir, rel)
 		if agentconfig.InstructionFile(t.agent, kind, name) {
 			if t.read(name, true) != nil {
-				t.component(kind, path.Base(name), name, name, "", "unknown")
+				t.component(kind, path.Base(name), name, name, "", stateUnknown)
 			}
 		} else if t.requireDirectory(name) {
 			t.instructions(name, kind)

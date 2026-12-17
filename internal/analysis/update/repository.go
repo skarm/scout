@@ -96,6 +96,9 @@ func lookupRepository(index RepositoryIndex) repoLookup {
 
 	for _, d := range index.Declarations {
 		x.entries[d.Key] = append(x.entries[d.Key], d)
+		// Calls refer to declaration keys, while Invokes uses script contexts.
+		x.contexts["\x00"+d.Key] = d.Path
+
 		if d.Context != "" {
 			x.contexts["\x00"+d.Context] = d.Path
 		}
@@ -160,11 +163,11 @@ func RepositoryChanges(before, after RepositoryIndex) *report.RepositoryDelta {
 		}
 
 		for _, item := range prev {
-			add(item, "removed", "")
+			add(item, changeRemoved, "")
 		}
 
 		for _, item := range next {
-			add(item, "added", "")
+			add(item, changeAdded, "")
 		}
 	}
 

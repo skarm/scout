@@ -132,12 +132,12 @@ func hookEnvironmentPrint(cmd *shellsyntax.Command, state hookSourceState) bool 
 	args := cmd.Words[1:]
 
 	switch name {
-	case "echo":
+	case builtinEcho:
 		word := args[0]
 
 		return !word.Expands && len(word.Parts) > 0 && word.Parts[0].Kind == shellsyntax.PartLiteral &&
 			word.Parts[0].Text != "" && !strings.HasPrefix(word.Parts[0].Text, "-")
-	case "printf":
+	case builtinPrintf:
 		first, _ := args[0].Literal()
 		if first == "--" {
 			if len(args) == 1 {

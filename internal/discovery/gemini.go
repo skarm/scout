@@ -27,7 +27,7 @@ func (t *tree) geminiDirectory(base string) {
 
 func (t *tree) geminiInstructions(base string) {
 	t.instructions(path.Join(base, "agents"), kindAgent)
-	t.instructions(path.Join(base, "commands"), "command")
+	t.instructions(path.Join(base, "commands"), kindCommand)
 	t.geminiPolicies(path.Join(base, "policies"))
 }
 
@@ -62,7 +62,7 @@ func (t *tree) geminiSettings(file string) {
 	t.geminiHooks(hooks, file, true)
 	t.enablementList(n.Get("mcp").Get("allowed"), file, "/mcp/allowed", kindMCPServer, true)
 	t.enablementList(n.Get("mcp").Get("excluded"), file, "/mcp/excluded", kindMCPServer, false)
-	t.enablementList(n.Get(fieldSkills).Get("disabled"), file, "/skills/disabled", "skill", false)
+	t.enablementList(n.Get(fieldSkills).Get(fieldDisabled), file, "/skills/disabled", kindSkill, false)
 
 	if enabled := n.Get("hooksConfig").Get(fieldEnabled); enabled != nil {
 		t.geminiToggle(enabled, file, "/hooksConfig/enabled", kindHook)
@@ -70,7 +70,7 @@ func (t *tree) geminiSettings(file string) {
 		t.geminiToggle(hooks.Get(fieldEnabled), file, "/hooks/enabled", kindHook)
 	}
 
-	t.geminiToggle(n.Get(fieldSkills).Get(fieldEnabled), file, "/skills/enabled", "skill")
+	t.geminiToggle(n.Get(fieldSkills).Get(fieldEnabled), file, "/skills/enabled", kindSkill)
 }
 
 func (t *tree) geminiToggle(n *jsonconfig.Node, file, key, kind string) {
@@ -140,7 +140,7 @@ func (t *tree) geminiHookGroups(event jsonconfig.Member, file string) {
 			}
 
 			key := "/hooks/" + pointer(event.Key) + "/" + strconv.Itoa(i) + "/hooks/" + strconv.Itoa(j)
-			t.component(kindHook, event.Key, file, file, key, "unknown")
+			t.component(kindHook, event.Key, file, file, key, stateUnknown)
 		}
 	}
 }
@@ -173,8 +173,8 @@ func (t *tree) geminiExtension(dir string) {
 	}
 
 	extension := *t
-	extension.scope, extension.plugin = "plugin", name
-	extension.component("plugin", name, dir, file, "", "unknown")
+	extension.scope, extension.plugin = scopePlugin, name
+	extension.component(kindPlugin, name, dir, file, "", stateUnknown)
 	extension.b.target(t.absolute(dir))
 
 	extension.servers(n.Get(mcpServersField), file, mcpServersPointer)
@@ -182,7 +182,7 @@ func (t *tree) geminiExtension(dir string) {
 	extension.geminiInstructions(dir)
 	extension.geminiSkills(path.Join(dir, "skills"))
 
-	hooksFile := path.Join(dir, "hooks/hooks.json")
+	hooksFile := path.Join(dir, artifact.DefaultHooksPath)
 	if cfg := extension.config(hooksFile, false); cfg != nil {
 		if hooks := cfg.Get("hooks"); hooks != nil {
 			extension.geminiHooks(hooks, hooksFile, false)
@@ -198,7 +198,7 @@ func (t *tree) geminiContext(file string) {
 
 func (t *tree) geminiContextFile(file string, required bool) {
 	if t.read(file, required) != nil {
-		t.component(kindRule, path.Base(file), file, file, "", "unknown")
+		t.component(kindRule, path.Base(file), file, file, "", stateUnknown)
 	}
 }
 

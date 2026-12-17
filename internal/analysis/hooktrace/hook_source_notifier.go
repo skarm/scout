@@ -13,7 +13,7 @@ const hookNotifierExecutable = "\x00scout-terminal-notifier"
 
 func hookNotifierLookup(tree *shellsyntax.File, state hookSourceState) bool {
 	if tree == nil || len(tree.Statements) != 2 || state.lookupUnknown ||
-		state.hasFunction("command") || state.hasFunction("terminal-notifier") || state.hasFunction("echo") {
+		state.hasFunction(builtinCommand) || state.hasFunction("terminal-notifier") || state.hasFunction(builtinEcho) {
 		return false
 	}
 
@@ -35,8 +35,8 @@ func hookNotifierLookup(tree *shellsyntax.File, state hookSourceState) bool {
 	printer, _ := output.Words[0].Literal()
 	executable, _ := output.Words[1].Literal()
 
-	return command == "command" && probeOption == "-v" && application == "terminal-notifier" &&
-		printer == "echo" && hookNotifierPath(executable)
+	return command == builtinCommand && probeOption == "-v" && application == "terminal-notifier" &&
+		printer == builtinEcho && hookNotifierPath(executable)
 }
 
 func hookNotifierPath(value string) bool {

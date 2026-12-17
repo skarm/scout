@@ -2,6 +2,7 @@ package configuration
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"net"
@@ -938,12 +939,14 @@ func unpinnedContainerLauncher(args []*jsonconfig.Node) []*jsonconfig.Node {
 }
 
 func pinnedContainerDigest(value string) bool {
-	at := strings.LastIndex(value, "@sha256:")
-	if at < 1 || len(value[at+8:]) != 64 {
+	const digestMarker = "@sha256:"
+
+	at := strings.LastIndex(value, digestMarker)
+	if at < 1 || len(value[at+len(digestMarker):]) != sha256.Size*2 {
 		return false
 	}
 
-	_, err := hex.DecodeString(value[at+8:])
+	_, err := hex.DecodeString(value[at+len(digestMarker):])
 
 	return err == nil
 }

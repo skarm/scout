@@ -64,7 +64,7 @@ func (w *hookSourceWalk) globFileLaunch(body *shellsyntax.File, name string, sta
 
 	if len(check.Commands) != 1 || len(check.Commands[0].Words) != 4 || !hookReadOnlyBracket(check.Commands[0], state) ||
 		check.Negated || check.Background || check.Next != shellsyntax.AndThen || launch.Next != shellsyntax.OrElse ||
-		!hookKnownStatus(fallback, state, "true") || !singleGlobLaunch(launch, state) {
+		!hookKnownStatus(fallback, state, builtinTrue) || !singleGlobLaunch(launch, state) {
 		return nil
 	}
 

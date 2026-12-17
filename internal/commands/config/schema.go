@@ -9,6 +9,12 @@ import (
 	"github.com/skarm/scout/review"
 )
 
+// Selection modes accepted by the files and changes settings.
+const (
+	SelectionAll        = "all"
+	SelectionActivation = "activation"
+)
+
 const SizePattern = "^[0-9]+(_[0-9]+)*(B|KB|MB|GB|KiB|MiB|GiB)?$"
 
 type object = map[string]any
@@ -63,7 +69,7 @@ func fieldSchema(t reflect.Type) object {
 func Choices(key string) []string {
 	switch key {
 	case "files", "changes":
-		return []string{"all", "activation"}
+		return []string{SelectionAll, SelectionActivation}
 	case "coverage":
 		return []string{"conservative", "selected"}
 	case "fail_on":

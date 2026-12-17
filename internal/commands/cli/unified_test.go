@@ -140,3 +140,28 @@ func TestScanRequiresReadableExtraRules(t *testing.T) {
 		t.Fatalf("code=%d stdout=%d stderr=%.150s", code, out.Len(), diag.String())
 	}
 }
+
+func TestImplicitTargetBudgetsRespectExplicitBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, limits, field string
+		flags               []string
+		want                float64
+	}{
+		{"bytes", `{"size":8388608,"per_target_size":1048576}`, "max_file_size", []string{"--max-size", "8MiB", "--per-target-size", "1MiB"}, 1048576},
+		{"files", `{"files":100,"per_target_entries":20}`, "per_target_files", []string{"--max-files", "100", "--per-target-entries", "20"}, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "operator.json")
+			writeOperatorFixture(t, path, []byte(`{"limits":`+tc.limits+`}`))
+			for _, args := range [][]string{tc.flags, {"-c", path}} {
+				raw := unifiedCLI(t, 0, append([]string{"config", "show"}, args...)...)
+				var cfg map[string]any
+				if json.Unmarshal(raw, &cfg) != nil || cfg[tc.field] != tc.want {
+					t.Fatalf("%v: expected %s=%v, got %s", args, tc.field, tc.want, raw)
+				}
+			}
+		})
+	}
+	unifiedCLI(t, 2, "config", "show", "--max-files", "100", "--per-target-entries", "20", "--per-target-files", "21")
+	unifiedCLI(t, 2, "config", "show", "--max-size", "8MiB", "--per-target-size", "1MiB", "--max-file-size", "2MiB")
+}

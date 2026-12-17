@@ -29,7 +29,7 @@ func hookDecimalOutput(tree *shellsyntax.File, state hookSourceState) bool {
 func hookDecimalFunction(tree *shellsyntax.File, state hookSourceState) bool {
 	call, simple := SimpleShellCommand(tree)
 	if !simple || tree.Statements[0].Background || tree.Statements[0].Negated || state.lookupUnknown ||
-		!state.explicitBash || state.hasFunction("printf") || len(call.Words) != 3 || !hookFixedArgument(call.Words[1]) {
+		!state.explicitBash || state.hasFunction(builtinPrintf) || len(call.Words) != 3 || !hookFixedArgument(call.Words[1]) {
 		return false
 	}
 
@@ -89,7 +89,7 @@ func hookPrintDecimalArgument(tree *shellsyntax.File, name string) bool {
 	format, _ := cmd.Words[1].Literal()
 	arg := cmd.Words[2]
 
-	return exe == "printf" && format == "%s" && len(arg.Parts) == 1 && arg.Parts[0].Kind == shellsyntax.PartParameter &&
+	return exe == builtinPrintf && format == "%s" && len(arg.Parts) == 1 && arg.Parts[0].Kind == shellsyntax.PartParameter &&
 		arg.Parts[0].Quoted && arg.Parts[0].PlainParameter && arg.Parts[0].Text == name
 }
 
@@ -100,7 +100,7 @@ func hookDecimalStage(stmt *shellsyntax.Statement, state hookSourceState, fallba
 
 	commands := stmt.Commands
 	if len(commands) == 1 && fallback &&
-		(hookGrepZeroFallback(stmt, state) || hookKnownStatus(stmt, state, "true") || hookKnownStatus(stmt, state, ":")) {
+		(hookGrepZeroFallback(stmt, state) || hookKnownStatus(stmt, state, builtinTrue) || hookKnownStatus(stmt, state, builtinNoop)) {
 		return true
 	}
 

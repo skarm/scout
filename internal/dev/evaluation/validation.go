@@ -12,6 +12,11 @@ import (
 )
 
 const (
+	singleFileSchema = 1
+	packageSchema    = 2
+)
+
+const (
 	corpusAuthoredRegression  = "authored_regression_not_holdout"
 	corpusIndependentLabelled = "independent_labelled_corpus"
 	corpusExternalUnreviewed  = "external_unreviewed_corpus"
@@ -31,12 +36,35 @@ const (
 	MaxPackageEntries = 8192
 )
 
+const (
+	labelSignal         = "signal"
+	labelBenign         = "benign"
+	labelAmbiguous      = "ambiguous"
+	labelKnownStaticGap = "known_static_gap"
+)
+
+const (
+	splitTrain   = "train"
+	splitTune    = "tune"
+	splitHoldout = "holdout"
+)
+
+const (
+	maxSourceIDBytes          = 128
+	maxSourceOriginBytes      = 2048
+	maxSourceRevisionBytes    = 256
+	maxSourceLicenseBytes     = 256
+	maxSourceLabelReviewBytes = 2048
+	maxCaseIDBytes            = 128
+	maxCategoryBytes          = 128
+)
+
 func (c Corpus) validate() error {
-	if !slices.Contains([]int{1, 2}, c.SchemaVersion) || !slices.Contains([]string{corpusAuthoredRegression, corpusIndependentLabelled, corpusExternalUnreviewed, corpusExternalLabelled}, c.Kind) || len(c.Cases) == 0 || len(c.Cases) > maxEvaluationCases {
+	if !slices.Contains([]int{singleFileSchema, packageSchema}, c.SchemaVersion) || !slices.Contains([]string{corpusAuthoredRegression, corpusIndependentLabelled, corpusExternalUnreviewed, corpusExternalLabelled}, c.Kind) || len(c.Cases) == 0 || len(c.Cases) > maxEvaluationCases {
 		return errors.New("invalid corpus identity or case count")
 	}
 
-	if c.SchemaVersion == 1 && len(c.Sources) != 0 {
+	if c.SchemaVersion == singleFileSchema && len(c.Sources) != 0 {
 		return errors.New("source metadata requires corpus schema 2")
 	}
 
@@ -46,10 +74,10 @@ func (c Corpus) validate() error {
 
 	ids := map[string]bool{}
 	sources := map[string]string{}
-	contents := map[[32]byte]string{}
+	contents := map[[sha256.Size]byte]string{}
 
 	for _, value := range c.Cases {
-		if c.Kind == corpusExternalUnreviewed && (c.SchemaVersion != 2 || value.Label != "ambiguous") {
+		if c.Kind == corpusExternalUnreviewed && (c.SchemaVersion != packageSchema || value.Label != labelAmbiguous) {
 			return errors.New("unreviewed external cases require schema 2 and ambiguous labels")
 		}
 
@@ -62,7 +90,7 @@ func (c Corpus) validate() error {
 		}
 
 		ids[value.ID] = true
-		if c.SchemaVersion == 2 {
+		if c.SchemaVersion == packageSchema {
 			if err := value.validateIsolation(c.Sources, sources, contents); err != nil {
 				return err
 			}
@@ -73,13 +101,13 @@ func (c Corpus) validate() error {
 }
 
 func (c Corpus) validateSources() error {
-	if len(c.Sources) > maxEvaluationSources || c.SchemaVersion == 2 && len(c.Sources) == 0 {
+	if len(c.Sources) > maxEvaluationSources || c.SchemaVersion == packageSchema && len(c.Sources) == 0 {
 		return errors.New("schema 2 requires bounded source provenance")
 	}
 
 	ids := map[string]bool{}
 	for _, source := range c.Sources {
-		if !boundedText(source.ID, 128) || ids[source.ID] || !boundedText(source.Origin, 2048) || !boundedText(source.Revision, 256) || !boundedText(source.License, 256) || !boundedText(source.LabelReview, 2048) {
+		if !boundedText(source.ID, maxSourceIDBytes) || ids[source.ID] || !boundedText(source.Origin, maxSourceOriginBytes) || !boundedText(source.Revision, maxSourceRevisionBytes) || !boundedText(source.License, maxSourceLicenseBytes) || !boundedText(source.LabelReview, maxSourceLabelReviewBytes) {
 			return errors.New("invalid or duplicate source provenance")
 		}
 
@@ -90,15 +118,15 @@ func (c Corpus) validateSources() error {
 }
 
 func (c Case) validate(version int) error {
-	if !boundedText(c.ID, 128) || !boundedText(c.Category, 128) {
+	if !boundedText(c.ID, maxCaseIDBytes) || !boundedText(c.Category, maxCategoryBytes) {
 		return errors.New("invalid case identity")
 	}
 
-	if !slices.Contains([]string{"signal", "benign", "ambiguous", "known_static_gap"}, c.Label) {
+	if !slices.Contains([]string{labelSignal, labelBenign, labelAmbiguous, labelKnownStaticGap}, c.Label) {
 		return errors.New("invalid case label")
 	}
 
-	if version == 1 {
+	if version == singleFileSchema {
 		// Reader names can contain Unicode. Only the hard depth limit applies
 		// here, since individual scanners may select different capture limits.
 		if artifactpath.Validate(c.Path, maxCasePathBytes, report.MaxArtifactPathDepth) != nil || len(c.Files) != 0 || c.SourceID != "" || c.Split != "" {
@@ -108,7 +136,7 @@ func (c Case) validate(version int) error {
 		return nil
 	}
 
-	if c.Path != "" || c.Content != "" || len(c.Files) == 0 || len(c.Files) > maxCaseFiles || !boundedText(c.SourceID, 128) || !validSplit(c.Split) {
+	if c.Path != "" || c.Content != "" || len(c.Files) == 0 || len(c.Files) > maxCaseFiles || !boundedText(c.SourceID, maxSourceIDBytes) || !validSplit(c.Split) {
 		return errors.New("schema 2 requires package files, source_id and train/tune/holdout split")
 	}
 
@@ -116,7 +144,7 @@ func (c Case) validate(version int) error {
 }
 
 func validSplit(split string) bool {
-	return slices.Contains([]string{"train", "tune", "holdout"}, split)
+	return slices.Contains([]string{splitTrain, splitTune, splitHoldout}, split)
 }
 
 func boundedText(text string, limit int) bool {
@@ -155,7 +183,7 @@ func validateFiles(files []File) error {
 	return nil
 }
 
-func (c Case) validateIsolation(provenance []Source, sources map[string]string, contents map[[32]byte]string) error {
+func (c Case) validateIsolation(provenance []Source, sources map[string]string, contents map[[sha256.Size]byte]string) error {
 	i := slices.IndexFunc(provenance, func(source Source) bool { return source.ID == c.SourceID })
 	if i < 0 {
 		return errors.New("case references unknown source")

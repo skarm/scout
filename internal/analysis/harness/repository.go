@@ -14,6 +14,24 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+const (
+	componentDeclaration          = "component"
+	componentTask                 = "task"
+	componentPermissions          = "permissions"
+	componentServer               = "server"
+	componentStep                 = "step"
+	componentJob                  = "job"
+	componentConfiguration        = "configuration"
+	componentManifest             = "manifest"
+	componentActionImplementation = "action_implementation"
+	componentDebug                = "debug"
+	componentContainerBuild       = "container_build"
+	componentScript               = "script"
+	componentContainer            = "container"
+	componentHost                 = "host"
+	componentLocalFile            = "local_file"
+)
+
 // RepositoryBuilder collects static declarations before binding local references.
 // Only physical files are admitted. A second phase resolves against captured bytes.
 type RepositoryBuilder struct {
@@ -84,8 +102,10 @@ func (b *RepositoryBuilder) interpret(d document.File, c repoContext) {
 	a := d.Artifact()
 	m := a.Metadata()
 
+	const maxProjectedBytes = 64 << 20
+
 	b.projectedBytes += len(a.Content())
-	if !b.step(b.projectedBytes <= 64<<20) {
+	if !b.step(b.projectedBytes <= maxProjectedBytes) {
 		return
 	}
 
@@ -138,12 +158,12 @@ func (b *RepositoryBuilder) interpret(d document.File, c repoContext) {
 	}
 
 	if before == len(b.report.Entries) && !b.stopped {
-		f.entry(nil, "configuration", "declared", "potential", false)
+		f.entry(nil, componentConfiguration, "declared", "potential", false)
 	}
 }
 
 func (f *repoFile) invalid(reason string) {
-	i := f.entry(nil, "configuration", "unknown", "unknown", false)
+	i := f.entry(nil, componentConfiguration, "unknown", "unknown", false)
 	f.gap(i, reason)
 }
 
@@ -167,7 +187,7 @@ func (f *repoFile) entry(n *jsonconfig.Node, kind, event, condition string, revi
 	}
 
 	i := f.span(start, end, kind, event, condition, review, gap)
-	if i >= 0 && n != nil && (kind == "task" || kind == "permissions" || kind == "server" || kind == "step" || kind == "job" || kind == "workflow") {
+	if i >= 0 && n != nil && (kind == componentTask || kind == componentPermissions || kind == componentServer || kind == componentStep || kind == componentJob || kind == componentWorkflow) {
 		f.report.Entries[i].Fingerprint = metadata.CanonicalHash(n)
 	}
 
@@ -205,7 +225,7 @@ func repoPath(base, name string) (string, bool) {
 
 	p := path.Join(base, name)
 
-	return p, p != "." && p != ".." && !strings.HasPrefix(p, "../") && len(p) <= 4096
+	return p, p != "." && p != ".." && !strings.HasPrefix(p, "../") && len(p) <= report.MaxArtifactPathBytes
 }
 
 func (f *repoFile) local(i int, base, name, role, basis string) {
@@ -293,7 +313,7 @@ func (b *RepositoryBuilder) bindLinks(files map[string]report.File) {
 			to = identity("file", m.Path, m.SHA256)
 			nodes[m.Path] = to
 			src := &report.SourceRef{Path: m.Path, SHA256: m.SHA256, ByteEnd: int(m.Size), SpanSHA256: m.SHA256}
-			b.graph.Components = append(b.graph.Components, report.Component{ID: to, Path: m.Path, Source: src, Kind: "local_file", Host: "worktree", Activation: "referenced"})
+			b.graph.Components = append(b.graph.Components, report.Component{ID: to, Path: m.Path, Source: src, Kind: componentLocalFile, Host: "worktree", Activation: "referenced"})
 		}
 
 		id := identity(from.ID, to, l.role, strconv.Itoa(j))

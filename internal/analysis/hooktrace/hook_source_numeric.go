@@ -198,7 +198,7 @@ func (w *hookSourceWalk) hasUnverifiedExpansion(cmd *shellsyntax.Command, state 
 		return true
 	}
 
-	if cmd.Declaration == "local" && w.canBindLocals(cmd, state) {
+	if cmd.Declaration == builtinLocal && w.canBindLocals(cmd, state) {
 		return slices.ContainsFunc(cmd.Assignments, func(a shellsyntax.Assignment) bool {
 			return a.Value != nil && a.Value.Writes && !w.safeAssignmentExpansion(a, state)
 		})
@@ -590,7 +590,7 @@ func (w *hookSourceWalk) hookGrepCount(tree *shellsyntax.File, state hookSourceS
 		return hookPipedGrepCount(tree, state)
 	}
 
-	if len(tree.Statements) == 2 && (stmt.Next != shellsyntax.OrElse || (!hookGrepZeroFallback(tree.Statements[1], state) && !hookKnownStatus(tree.Statements[1], state, "true"))) {
+	if len(tree.Statements) == 2 && (stmt.Next != shellsyntax.OrElse || (!hookGrepZeroFallback(tree.Statements[1], state) && !hookKnownStatus(tree.Statements[1], state, builtinTrue))) {
 		return false
 	}
 
@@ -604,7 +604,7 @@ func (w *hookSourceWalk) hookGrepCount(tree *shellsyntax.File, state hookSourceS
 func hookPipedGrepCount(tree *shellsyntax.File, state hookSourceState) bool {
 	stmt := tree.Statements[0]
 	if len(stmt.Commands) != 2 || len(stmt.Pipes) != 1 || stmt.Next == shellsyntax.Background ||
-		len(tree.Statements) == 2 && (stmt.Next != shellsyntax.OrElse || !hookKnownStatus(tree.Statements[1], state, "true")) {
+		len(tree.Statements) == 2 && (stmt.Next != shellsyntax.OrElse || !hookKnownStatus(tree.Statements[1], state, builtinTrue)) {
 		return false
 	}
 
@@ -663,7 +663,7 @@ func (w *hookSourceWalk) hookGrepOperands(words []*shellsyntax.Word, state hookS
 }
 
 func hookGrepZeroFallback(stmt *shellsyntax.Statement, state hookSourceState) bool {
-	if stmt.Background || stmt.Negated || len(stmt.Commands) != 1 || state.hasFunction("echo") {
+	if stmt.Background || stmt.Negated || len(stmt.Commands) != 1 || state.hasFunction(builtinEcho) {
 		return false
 	}
 
@@ -675,7 +675,7 @@ func hookGrepZeroFallback(stmt *shellsyntax.Statement, state hookSourceState) bo
 	name, _ := cmd.Words[0].Literal()
 	value, _ := cmd.Words[1].Literal()
 
-	return name == "echo" && value == "0"
+	return name == builtinEcho && value == "0"
 }
 
 func hookCountPipeline(tree *shellsyntax.File, state hookSourceState) bool {
@@ -701,12 +701,12 @@ func hookCountPipeline(tree *shellsyntax.File, state hookSourceState) bool {
 }
 
 func hookCountInput(cmd *shellsyntax.Command, state hookSourceState) bool {
-	if state.hasFunction("printf") || len(cmd.Words) != 3 || len(cmd.Redirects) != 0 || len(cmd.Assignments) != 0 {
+	if state.hasFunction(builtinPrintf) || len(cmd.Words) != 3 || len(cmd.Redirects) != 0 || len(cmd.Assignments) != 0 {
 		return false
 	}
 
 	name, _ := cmd.Words[0].Literal()
 	format, _ := cmd.Words[1].Literal()
 
-	return name == "printf" && format == `%s\n` && hookTestOperand(cmd.Words[2])
+	return name == builtinPrintf && format == `%s\n` && hookTestOperand(cmd.Words[2])
 }

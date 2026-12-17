@@ -28,8 +28,8 @@ func isSwitch(f *flag.Flag) bool {
 }
 
 func bindChanges(fs *flag.FlagSet, v *bool) {
-	fs.Func("changes", "changes requiring review", func(s string) error {
-		*v = s == "activation"
+	fs.Func(flagChanges, "changes requiring review", func(s string) error {
+		*v = s == configfile.SelectionActivation
 
 		return nil
 	})
@@ -81,7 +81,7 @@ func inspectInputs(ctx context.Context, cmd string, args []string, stdin io.Read
 
 func hasRepo(flags []argument) bool {
 	for _, f := range flags {
-		if f.name == "repo" {
+		if f.name == flagRepo {
 			return true
 		}
 	}
@@ -123,7 +123,7 @@ func registryFor(fs *flag.FlagSet) flagRegistry {
 			switch o.initial {
 			case "auto":
 				if strings.HasPrefix(fs.Name(), "snapshot ") {
-					o.choices = slices.DeleteFunc(o.choices, func(v string) bool { return v == "pretty" })
+					o.choices = slices.DeleteFunc(o.choices, func(v string) bool { return v == string(prettyFormat) })
 				}
 			case "text":
 				o.choices = []string{"text", "json", "yaml"}
@@ -145,13 +145,13 @@ func registryFor(fs *flag.FlagSet) flagRegistry {
 		case flagLLMProvider:
 			o.choices = configfile.Choices("provider")
 		case flagTransport:
-			o.choices = []string{"stdio", "http"}
+			o.choices = []string{mcpTransportStdio, mcpTransportHTTP}
 		case flagPRProvider:
 			o.choices = []string{"github", "gitlab"}
-		case "files":
-			o.shortValue = "activation"
-		case "changes":
-			o.initial = "all"
+		case flagFiles:
+			o.shortValue = configfile.SelectionActivation
+		case flagChanges:
+			o.initial = configfile.SelectionAll
 		case flagScope:
 			o.initial = "conservative"
 		}
@@ -160,14 +160,14 @@ func registryFor(fs *flag.FlagSet) flagRegistry {
 		r[f.Name] = o
 	})
 
-	r["help"] = option{name: "help", short: shortFlagName("help"), kind: "boolean", boolean: true, usage: "Show command help"}
+	r[flagHelp] = option{name: flagHelp, short: shortFlagName(flagHelp), kind: "boolean", boolean: true, usage: "Show command help"}
 
 	if fs.Name() == "scan" || fs.Name() == "compare" || strings.HasSuffix(fs.Name(), " --repo") {
 		if !isRepositoryCommand(fs.Name()) {
-			r["repo"] = option{name: "repo", short: shortFlagName("repo"), kind: "boolean", boolean: true, usage: "Select a local worktree"}
+			r[flagRepo] = option{name: flagRepo, short: shortFlagName(flagRepo), kind: "boolean", boolean: true, usage: "Select a local worktree"}
 		}
 
-		r["help-all"] = option{name: "help-all", kind: "boolean", boolean: true, usage: "List every option for this mode"}
+		r[flagHelpAll] = option{name: flagHelpAll, kind: "boolean", boolean: true, usage: "List every option for this mode"}
 	}
 
 	return r
@@ -264,7 +264,7 @@ func optionToken(o option, raw, value string, has bool, args []string) (string, 
 
 		value = o.shortValue
 	case o.boolean:
-		if has && (o.name == "repo" || o.name == "help" || o.name == "help-all") {
+		if has && (o.name == flagRepo || o.name == flagHelp || o.name == flagHelpAll) {
 			return "", nil, fmt.Errorf("--%s takes no value", o.name)
 		}
 
@@ -317,7 +317,7 @@ func parseOptions(fs *flag.FlagSet, options flagRegistry, args []string) error {
 func applyTokens(fs *flag.FlagSet, options flagRegistry, tokens []argument) error {
 	normalized := make([]string, 0, len(tokens))
 	for _, t := range tokens {
-		if t.name == "repo" {
+		if t.name == flagRepo {
 			if !strings.HasSuffix(fs.Name(), " --repo") {
 				return errors.New("repository mode is unavailable here")
 			}
@@ -325,9 +325,9 @@ func applyTokens(fs *flag.FlagSet, options flagRegistry, tokens []argument) erro
 			continue
 		}
 
-		if t.name == "help" || t.name == "help-all" {
-			topic := "help-all"
-			if _, ok := options["help-all"]; ok {
+		if t.name == flagHelp || t.name == flagHelpAll {
+			topic := flagHelpAll
+			if _, ok := options[flagHelpAll]; ok {
 				topic = t.name
 			}
 
@@ -360,11 +360,11 @@ func applyTokens(fs *flag.FlagSet, options flagRegistry, tokens []argument) erro
 
 func (o *option) constraints() {
 	switch o.name {
-	case flagConfig, flagStdin, flagApprovedSHA256, flagPRHead, "policy",
-		"pack-key", "pack-publisher", "pack-sha256", "state-key", "state-envelope", "state", "save-candidate", "history-dir", "pack", "pack-store":
+	case flagConfig, flagStdin, flagApprovedSHA256, flagPRHead, flagPolicy,
+		flagPackKey, flagPackPublisher, flagPackSHA256, flagStateKey, flagStateEnvelope, flagState, flagSaveCandidate, flagHistoryDir, flagPack, flagPackStore:
 		o.nonempty = true
 		o.usage += " (nonempty)"
-	case "pack-version":
+	case flagPackVersion:
 		o.positive = true
 		o.initial = ""
 	}

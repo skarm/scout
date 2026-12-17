@@ -23,7 +23,7 @@ func (t *tree) qwenDirectory(base string) {
 	t.qwenSettings(path.Join(base, artifact.QwenSettings))
 	t.geminiContext(path.Join(base, agentconfig.QwenLocalContext))
 	t.instructions(path.Join(base, "agents"), kindAgent)
-	t.instructions(path.Join(base, "commands"), "command")
+	t.instructions(path.Join(base, "commands"), kindCommand)
 	t.instructions(path.Join(base, "rules"), kindRule)
 	t.qwenWorkflows(path.Join(base, "workflows"))
 	t.qwenSkills(path.Join(base, "skills"))
@@ -67,9 +67,9 @@ func (t *tree) qwenSettings(file string) {
 	t.qwenHooks(n.Get("hooks"), file, "/hooks")
 	t.enablementList(n.Get("mcp").Get("allowed"), file, "/mcp/allowed", kindMCPServer, true)
 	t.enablementList(n.Get("mcp").Get("excluded"), file, "/mcp/excluded", kindMCPServer, false)
-	t.enablementList(n.Get(fieldSkills).Get("disabled"), file, "/skills/disabled", "skill", false)
-	t.enablementList(n.Get(fieldSkills).Get(fieldEnabled), file, "/skills/enabled", "skill", true)
-	t.enablementList(n.Get("hooks").Get("disabled"), file, "/hooks/disabled", kindHook, false)
+	t.enablementList(n.Get(fieldSkills).Get(fieldDisabled), file, "/skills/disabled", kindSkill, false)
+	t.enablementList(n.Get(fieldSkills).Get(fieldEnabled), file, "/skills/enabled", kindSkill, true)
+	t.enablementList(n.Get("hooks").Get(fieldDisabled), file, "/hooks/disabled", kindHook, false)
 
 	if disabled := n.Get("disableAllHooks"); disabled != nil {
 		if disabled.Kind == jsonconfig.KindBool {
@@ -143,8 +143,8 @@ func (t *tree) qwenExtension(dir string) {
 	}
 
 	ext := *t
-	ext.scope, ext.plugin = "plugin", name
-	ext.component("plugin", name, dir, file, "", "unknown")
+	ext.scope, ext.plugin = scopePlugin, name
+	ext.component(kindPlugin, name, dir, file, "", stateUnknown)
 	ext.b.target(t.absolute(dir))
 	ext.servers(n.Get(mcpServersField), file, mcpServersPointer)
 	ext.qwenExtensionHooks(dir, file, n.Get("hooks"))
@@ -152,7 +152,7 @@ func (t *tree) qwenExtension(dir string) {
 	ext.extensionContexts(dir, file, n.Get(agentconfig.ExtensionContextField), agentconfig.QwenContext)
 	ext.instructions(path.Join(dir, "rules"), kindRule)
 	ext.pluginInstructions(dir, file, "agents", kindAgent, n.Get("agents"))
-	ext.pluginInstructions(dir, file, "commands", "command", n.Get("commands"))
+	ext.pluginInstructions(dir, file, "commands", kindCommand, n.Get("commands"))
 	ext.qwenExtensionAssets(dir, file, n)
 }
 
@@ -172,7 +172,7 @@ func (t *tree) qwenExtensionHooks(dir, file string, n *jsonconfig.Node) {
 		return
 	}
 
-	name, required := path.Join(dir, "hooks/hooks.json"), n != nil
+	name, required := path.Join(dir, artifact.DefaultHooksPath), n != nil
 	if required {
 		var ok bool
 
@@ -224,7 +224,7 @@ func (t *tree) qwenExtensionAssets(dir, file string, n *jsonconfig.Node) {
 			}
 
 			if name, ok := t.qwenPath(dir, file, channel.Value.Get("entry")); ok && t.read(name, true) != nil {
-				t.component("channel", channel.Key, name, file, "/channels/"+pointer(channel.Key)+"/entry", "unknown")
+				t.component(kindChannel, channel.Key, name, file, "/channels/"+pointer(channel.Key)+"/entry", stateUnknown)
 			}
 		}
 	}
@@ -282,6 +282,6 @@ func (t *tree) qwenWorkflows(root string) {
 
 func (t *tree) qwenWorkflow(file string) {
 	if t.read(file, true) != nil {
-		t.component(kindWorkflow, strings.TrimSuffix(path.Base(file), path.Ext(file)), file, file, "", "unknown")
+		t.component(kindWorkflow, strings.TrimSuffix(path.Base(file), path.Ext(file)), file, file, "", stateUnknown)
 	}
 }

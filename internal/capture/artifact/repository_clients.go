@@ -68,7 +68,7 @@ func projectHost(name string) string {
 		return report.HostQwenCode
 	case dir == ZCodeDirectory && base == ZCodeConfig || base == ZCodeRootConfig || strings.HasSuffix("/"+name, "/"+ZCodeSharedMCP):
 		return report.HostZCode
-	case strings.HasSuffix("/"+name, "/hooks/hooks.json"):
+	case strings.HasSuffix("/"+name, "/"+DefaultHooksPath):
 		return report.HostAgentPlugins
 	}
 

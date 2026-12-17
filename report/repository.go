@@ -8,12 +8,32 @@ import (
 )
 
 const (
+	// RepositoryScopeFull includes the entire worktree.
+	RepositoryScopeFull = "full"
+	// RepositoryScopeActivation limits capture to entry points and local dependencies.
+	RepositoryScopeActivation = "activation"
+	// MaxRepositoryProjectBytes bounds project identifiers in plans, records and exceptions.
+	MaxRepositoryProjectBytes = 128
+	// RepositoryHashOnly identifies a file hashed without content analysis.
+	RepositoryHashOnly = "hash_only"
+)
+
+const (
 	// RepositoryVersion identifies the repository evidence schema.
 	RepositoryVersion = "scout.repository/v1"
 	// RepositoryAdapter identifies the static interpretation rules for compatible comparisons.
 	RepositoryAdapter = "static-worktree/1"
 	// RepositoryDeltaVersion identifies the repository comparison contract.
 	RepositoryDeltaVersion = "repository-delta/v1"
+)
+
+const (
+	// TaskRepositoryInventory records worktree enumeration.
+	TaskRepositoryInventory = "repository_inventory"
+	// TaskRepositoryCorrelation records static graph construction.
+	TaskRepositoryCorrelation = "repository_correlation"
+	// TaskStaticDeclaration records analysis of a single repository declaration.
+	TaskStaticDeclaration = "static_declaration"
 )
 
 // RepositoryPlan describes the caller-selected static contract.
@@ -187,7 +207,7 @@ func validateRepository(run Run) error {
 		}
 
 		r := a.Repository
-		if a.Inspection.Repository == nil || *a.Inspection.Repository != *plan || r == nil || r.Scope != plan.Scope || plan.Version != r.Version || r.Changes != nil && r.Changes.Version != RepositoryDeltaVersion || (r.Scope != "full" && r.Scope != "activation") {
+		if a.Inspection.Repository == nil || *a.Inspection.Repository != *plan || r == nil || r.Scope != plan.Scope || plan.Version != r.Version || r.Changes != nil && r.Changes.Version != RepositoryDeltaVersion || (r.Scope != RepositoryScopeFull && r.Scope != RepositoryScopeActivation) {
 			return errors.New("repository contract mismatch")
 		}
 
@@ -220,7 +240,7 @@ func validateRepositoryComparison(run Run) error {
 
 func validateRepositoryInventory(a Analysis) error {
 	r := a.Repository
-	if !r.Enumerated || r.Outside < 0 || r.GitExcluded < len(r.Worktrees) || len(r.Integrity) > 0 || len(r.IndexSHA256) != 64 || len(a.Components.Issues) > 0 || (r.Scope == "full" && (len(a.Artifact.Files) == 0 || r.Outside != 0)) || (r.Previous == "") != (r.Changes == nil) {
+	if !r.Enumerated || r.Outside < 0 || r.GitExcluded < len(r.Worktrees) || len(r.Integrity) > 0 || !validSHA256(r.IndexSHA256) || len(a.Components.Issues) > 0 || (r.Scope == RepositoryScopeFull && (len(a.Artifact.Files) == 0 || r.Outside != 0)) || (r.Previous == "") != (r.Changes == nil) {
 		return errors.New("incomplete repository inventory")
 	}
 
@@ -235,7 +255,12 @@ func validateRepositoryGraph(a Analysis) error {
 	r := a.Repository
 
 	files := map[string]File{}
+
 	for _, f := range a.Artifact.Files {
+		if !validSHA256(f.SHA256) {
+			return errors.New("invalid repository file hash")
+		}
+
 		files[f.Path] = f
 	}
 
@@ -246,7 +271,7 @@ func validateRepositoryGraph(a Analysis) error {
 
 		f, ok := files[s.Path]
 
-		return ok && f.SHA256 == s.SHA256 && s.ByteStart >= 0 && s.ByteEnd >= s.ByteStart && int64(s.ByteEnd) <= f.Size && len(s.SpanSHA256) == 64
+		return ok && f.SHA256 == s.SHA256 && s.ByteStart >= 0 && s.ByteEnd >= s.ByteStart && int64(s.ByteEnd) <= f.Size && validSHA256(s.SpanSHA256)
 	}
 
 	nodes := map[string]bool{}
@@ -266,16 +291,16 @@ func validateRepositoryGraph(a Analysis) error {
 		}
 	}
 
-	if tasks["repository_inventory"] != 1 || tasks["repository_correlation"] != 1 {
+	if tasks[TaskRepositoryInventory] != 1 || tasks[TaskRepositoryCorrelation] != 1 {
 		return errors.New("missing repository coverage")
 	}
 
 	for _, e := range r.Entries {
-		if !nodes[e.ID] || e.Gap != "" || tasks["static_declaration"+e.ID] != 1 || len(e.Key) != 64 || len(e.Fingerprint) != 64 {
+		if !nodes[e.ID] || e.Gap != "" || tasks[TaskStaticDeclaration+e.ID] != 1 || !validSHA256(e.Key) || !validSHA256(e.Fingerprint) || e.DomainSHA256 != "" && !validSHA256(e.DomainSHA256) {
 			return errors.New("invalid static declaration")
 		}
 
-		delete(tasks, "static_declaration"+e.ID)
+		delete(tasks, TaskStaticDeclaration+e.ID)
 	}
 
 	if err := validateRepositoryBindings(a, files); err != nil {
@@ -409,8 +434,9 @@ func writeDeclarations(w io.Writer, a Analysis, q func(string) string) {
 		edges[e.From] = append(edges[e.From], e)
 	}
 
+	const maxDisplayedDeclarations = 64
 	for i, x := range r.Entries {
-		if i == 64 {
+		if i == maxDisplayedDeclarations {
 			_, _ = fmt.Fprintf(w, "- %d additional declarations in structured output\n", len(r.Entries)-i)
 			break
 		}
@@ -450,16 +476,17 @@ func writeDeclarations(w io.Writer, a Analysis, q func(string) string) {
 }
 
 func writeRepositoryDelta(w io.Writer, delta *RepositoryDelta, q func(string) string) {
+	const maxChangesPerSection = 64
 	if delta != nil {
-		for _, f := range delta.Files[:min(64, len(delta.Files))] {
+		for _, f := range delta.Files[:min(maxChangesPerSection, len(delta.Files))] {
 			_, _ = fmt.Fprintln(w, "- File change", q(f))
 		}
 
-		if hidden := max(0, len(delta.Files)-64) + max(0, len(delta.Changes)-64); hidden > 0 {
+		if hidden := max(0, len(delta.Files)-maxChangesPerSection) + max(0, len(delta.Changes)-maxChangesPerSection); hidden > 0 {
 			_, _ = fmt.Fprintf(w, "- %d additional changes in structured output\n", hidden)
 		}
 
-		for _, c := range delta.Changes[:min(64, len(delta.Changes))] {
+		for _, c := range delta.Changes[:min(maxChangesPerSection, len(delta.Changes))] {
 			_, _ = fmt.Fprintln(w, "- Change", q(c.Kind), q(c.Declaration), q(c.Target))
 		}
 	}

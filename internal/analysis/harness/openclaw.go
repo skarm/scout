@@ -125,7 +125,7 @@ func (p *plugin) openClawPackageMetadata(e *entry, n *jsonconfig.Node) {
 		}
 	}
 
-	p.openClawPathList(e, n.Get("hooks"), func(rel string, declaration *report.SourceRef) {
+	p.openClawPathList(e, n.Get(fieldHooks), func(rel string, declaration *report.SourceRef) {
 		if e := p.entry(path.Join(rel, artifact.OpenClawHookManifest)); e != nil {
 			p.openClawHook(e, declaration)
 		} else {

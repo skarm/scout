@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,8 +19,9 @@ import (
 )
 
 const (
-	storeSchema = "scout.repository-pack-store/v1"
-	storeLimit  = 8 << 20
+	storeSchema    = "scout.repository-pack-store/v1"
+	maxStoreEvents = 4096
+	storeLimit     = 8 << 20
 )
 
 type storedPack struct {
@@ -50,7 +52,7 @@ func readPackStore(path string, inputs []string) (packStore, error) {
 	var s packStore
 
 	err := readTrustedJSON(path, inputs, storeLimit, &s)
-	if err != nil || s.Schema != storeSchema || len(s.Events) == 0 || len(s.Events) > 4096 {
+	if err != nil || s.Schema != storeSchema || len(s.Events) == 0 || len(s.Events) > maxStoreEvents {
 		return s, errors.New("invalid or missing operator package store")
 	}
 
@@ -98,7 +100,7 @@ func managePack(ctx context.Context, args []string, w, stderr io.Writer) int {
 	if args[0] == "update" {
 		fs.StringVar(&c.source, "source", "", "direct HTTPS package URL")
 		fs.StringVar(&c.origin, "origin", "", "exact allowed HTTPS host")
-		fs.StringVar(&c.checksum, "download-sha256", "", "expected checksum of the signed file")
+		fs.StringVar(&c.checksum, flagDownloadSHA256, "", "expected checksum of the signed file")
 		fs.BoolVar(&c.network, "allow-network", false, "allow this single bounded HTTPS download")
 	}
 
@@ -136,13 +138,15 @@ func managePack(ctx context.Context, args []string, w, stderr io.Writer) int {
 
 func (c *storeCommand) download(ctx context.Context) ([]byte, error) {
 	u, err := url.Parse(c.source)
-	if err != nil || !c.network || u.Scheme != "https" || u.Host == "" || u.Host != c.origin || u.User != nil || u.Fragment != "" || len(c.checksum) != 64 {
+	if err != nil || !c.network || u.Scheme != "https" || u.Host == "" || u.Host != c.origin || u.User != nil || u.Fragment != "" || len(c.checksum) != sha256.Size*2 {
 		return nil, errors.New("update requires explicit network consent, exact HTTPS origin and download digest")
 	}
 
+	const downloadTimeout = 15 * time.Second
+
 	opts := fetch.DefaultOptions()
 	opts.Enabled = true
-	opts.Timeout = 15 * time.Second
+	opts.Timeout = downloadTimeout
 	opts.MaxBytes = repopack.MaxBytes
 
 	opts.ExpectedSHA256 = c.checksum
@@ -196,7 +200,7 @@ func (c *storeCommand) change(ctx context.Context, op string) error {
 	}
 
 	data, err := json.Marshal(s)
-	if err != nil || len(data) > storeLimit || len(s.Events) > 4096 {
+	if err != nil || len(data) > storeLimit || len(s.Events) > maxStoreEvents {
 		return errors.New("package history limit reached")
 	}
 

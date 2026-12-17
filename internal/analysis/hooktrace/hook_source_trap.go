@@ -28,15 +28,15 @@ func hookTrapCommand(name string) hookTrapCommands {
 	switch name {
 	case "exit":
 		return hookTrapExit
-	case "echo":
+	case builtinEcho:
 		return hookTrapEcho
-	case "printf":
+	case builtinPrintf:
 		return hookTrapPrintf
 	case "rm":
 		return hookTrapRemove
 	case "rmdir":
 		return hookTrapRemoveDirectory
-	case "true":
+	case builtinTrue:
 		return hookTrapTrue
 	default:
 		return 0
@@ -221,7 +221,7 @@ func (w *hookSourceWalk) applyHookTrap(args []*shellsyntax.Word, state *hookSour
 	commands := hookTrapExit
 
 	if len(parsed.Statements) == 2 {
-		if state.hasFunction("echo") || !hookTrapPrint(parsed.Statements[0]) {
+		if state.hasFunction(builtinEcho) || !hookTrapPrint(parsed.Statements[0]) {
 			return false
 		}
 
@@ -236,8 +236,8 @@ func (w *hookSourceWalk) applyHookTrap(args []*shellsyntax.Word, state *hookSour
 }
 
 func (w *hookSourceWalk) registerCleanupTrap(tree *shellsyntax.File, action string, state *hookSourceState) bool {
-	if len(tree.Statements) == 1 && !state.hasFunction("printf") {
-		output := hookNamedCommand(tree.Statements[0], "printf")
+	if len(tree.Statements) == 1 && !state.hasFunction(builtinPrintf) {
+		output := hookNamedCommand(tree.Statements[0], builtinPrintf)
 		if output != nil && len(output.Redirects) == 0 && len(output.Words) == 2 && hookPipelineStage(output, *state) {
 			state.trapCommands |= hookTrapPrintf
 			return true
@@ -357,7 +357,7 @@ func hookCleanupTrap(tree *shellsyntax.File, state hookSourceState) hookTrapComm
 		return hookTrapRemove
 	}
 
-	if len(statements) == 2 && link == "||" && hookKnownStatus(statements[1], state, "true") {
+	if len(statements) == 2 && link == "||" && hookKnownStatus(statements[1], state, builtinTrue) {
 		return hookTrapRemove | hookTrapTrue
 	}
 
@@ -423,7 +423,7 @@ func hookNamedCommand(stmt *shellsyntax.Statement, want string) *shellsyntax.Com
 }
 
 func hookTrapPrint(stmt *shellsyntax.Statement) bool {
-	cmd := hookNamedCommand(stmt, "echo")
+	cmd := hookNamedCommand(stmt, builtinEcho)
 	if cmd == nil || len(cmd.Redirects) != 1 {
 		return false
 	}

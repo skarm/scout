@@ -28,9 +28,9 @@ func (e *Engine) runCheck(ctx context.Context, a check.Analyzer, rule report.Rul
 			})
 		}
 
-		for i := range out.fileChecks {
-			if out.fileChecks[i].Status == "running" {
-				out.fileChecks[i].Status = report.OutcomeFailed
+		for i := range out.fileStatuses {
+			if out.fileStatuses[i] == "running" {
+				out.fileStatuses[i] = report.OutcomeFailed
 			}
 		}
 	}()
@@ -51,7 +51,7 @@ func (e *Engine) runCheck(ctx context.Context, a check.Analyzer, rule report.Rul
 	for i, doc := range files {
 		f := doc.Artifact()
 
-		switch out.fileChecks[i].Status {
+		switch out.fileStatuses[i] {
 		case report.OutcomeNotApplicable, statusNotPlanned:
 			continue
 		}
@@ -71,12 +71,12 @@ func (e *Engine) runCheck(ctx context.Context, a check.Analyzer, rule report.Rul
 			err    error
 		)
 
-		out.fileChecks[i].Status = "running"
+		out.fileStatuses[i] = "running"
 		result, err = a.Find(ctx, doc, budget-len(out.findings))
 
 		acceptAnalyzerResult(ctx, &out, rule, doc, result, err, byPath, budget, i)
 
-		if out.fileChecks[i].Status == report.OutcomeCancelled {
+		if out.fileStatuses[i] == report.OutcomeCancelled {
 			return out
 		}
 	}
@@ -91,7 +91,7 @@ func (out *outcome) operationLimit(index int, path string) {
 		out.check.Status = report.OutcomePartial
 	}
 
-	out.fileChecks[index].Status = report.OutcomePartial
+	out.fileStatuses[index] = report.OutcomePartial
 	out.diagnostics = append(out.diagnostics, report.Diagnostic{
 		Code:         "operation_limit",
 		Path:         path,
@@ -105,7 +105,7 @@ func (out *outcome) cancelCheck(index int) {
 		out.check.Status = report.OutcomeCancelled
 	}
 
-	out.fileChecks[index].Status = report.OutcomeCancelled
+	out.fileStatuses[index] = report.OutcomeCancelled
 }
 
 // A joined analyzer failure must not be hidden by a concurrent cancellation.
@@ -182,26 +182,26 @@ func acceptAnalyzerResult(ctx context.Context, out *outcome, rule report.Rule, d
 
 	switch {
 	case failed || !valid:
-		out.fileChecks[index].Status = report.OutcomeFailed
+		out.fileStatuses[index] = report.OutcomeFailed
 	case cancelled:
 		out.cancelCheck(index)
 	case limited || result.Truncated:
-		out.fileChecks[index].Status = report.OutcomePartial
+		out.fileStatuses[index] = report.OutcomePartial
 	default:
-		out.fileChecks[index].Status = report.OutcomeCompleted
+		out.fileStatuses[index] = report.OutcomeCompleted
 		out.check.FilesDone++
 	}
 }
 
 func (out *outcome) planFiles(a check.Analyzer, rule report.Rule, files []document.File, plan *validation.Ledger) {
-	out.fileChecks = make([]report.FileCheck, len(files))
+	out.fileStatuses = make([]string, len(files))
 	for i := range files {
-		out.fileChecks[i] = report.FileCheck{AnalyzerID: rule.ID, Status: report.OutcomeNotRun}
+		out.fileStatuses[i] = report.OutcomeNotRun
 	}
 
 	for i, f := range files {
 		if !plan.Scheduled(rule.ID, f.Artifact().Metadata().Path) {
-			out.fileChecks[i].Status = statusNotPlanned
+			out.fileStatuses[i] = statusNotPlanned
 			out.check.Status = report.OutcomePartial
 
 			continue
@@ -210,7 +210,7 @@ func (out *outcome) planFiles(a check.Analyzer, rule report.Rule, files []docume
 		if a.AppliesTo(f) {
 			out.check.FilesTotal++
 		} else {
-			out.fileChecks[i].Status = report.OutcomeNotApplicable
+			out.fileStatuses[i] = report.OutcomeNotApplicable
 		}
 	}
 }

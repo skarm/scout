@@ -27,14 +27,14 @@ func (f *repoFile) config(root *jsonconfig.Node) {
 
 	f.additionalConfig(root)
 
-	if hooks := root.Get("hooks"); hooks != nil && hooks.Kind != jsonconfig.KindString {
+	if hooks := root.Get(fieldHooks); hooks != nil && hooks.Kind != jsonconfig.KindString {
 		enabled := hooks.Get("enabled")
 		f.hooksConfig(hooks, root.GetOrEmpty("disableAllHooks").Bool || enabled != nil && !enabled.Bool)
 	}
 
 	for _, key := range []string{"permissions", "approval_policy", "sandbox_mode", "allowedTools", "tools", "permission"} {
 		if n := root.Get(key); n != nil {
-			f.entry(n, "permissions", key, "declared", true)
+			f.entry(n, componentPermissions, key, "declared", true)
 		}
 	}
 
@@ -42,7 +42,7 @@ func (f *repoFile) config(root *jsonconfig.Node) {
 }
 
 func (f *repoFile) repoServers(root *jsonconfig.Node) {
-	for _, key := range []string{"mcpServers", "mcp_servers", "mcp", "servers", "lspServers"} {
+	for _, key := range []string{fieldMCPServers, fieldMCPServersSnake, "mcp", "servers", fieldLSPServers} {
 		n := root.Get(key)
 		if key == "mcp" && f.host == report.HostOpenCode && n != nil {
 			n, _ = agentconfig.OpenCodeMCPMap(root)
@@ -65,19 +65,19 @@ func (f *repoFile) repoServers(root *jsonconfig.Node) {
 			v := m.Value
 
 			f.selector = m.Key
-			i := f.entry(v, "server", key, "configured", true)
+			i := f.entry(v, componentServer, key, "configured", true)
 			f.selector = ""
 
 			if i < 0 {
 				return
 			}
 
-			if cmd := v.Get("command"); cmd != nil {
+			if cmd := v.Get(fieldCommand); cmd != nil {
 				f.serverCommand(i, cmd, v)
-			} else if v.Get("url") != nil {
+			} else if v.Get(fieldURL) != nil {
 				f.report.Entries[i].External = true
 
-				u, err := url.Parse(v.Get("url").String)
+				u, err := url.Parse(v.Get(fieldURL).String)
 				if err != nil || u.Hostname() == "" {
 					f.gap(i, "unknown_server_domain")
 					continue
@@ -112,7 +112,7 @@ func (f *repoFile) hooksConfig(hooks *jsonconfig.Node, disabled bool) {
 			handlers := []*jsonconfig.Node{group}
 			groupHash := ""
 
-			if nested := group.Get("hooks"); nested != nil {
+			if nested := group.Get(fieldHooks); nested != nil {
 				if nested.Kind != jsonconfig.KindArray {
 					f.invalid("invalid_hook_group")
 					continue
@@ -123,7 +123,7 @@ func (f *repoFile) hooksConfig(hooks *jsonconfig.Node, disabled bool) {
 				context := jsonconfig.Node{Kind: jsonconfig.KindObject}
 
 				for _, m := range group.Members {
-					if m.Key != "hooks" {
+					if m.Key != fieldHooks {
 						context.Members = append(context.Members, m)
 					}
 				}
@@ -160,7 +160,7 @@ func (f *repoFile) workspace(root *jsonconfig.Node) {
 					dir, ok = base, true
 				}
 
-				label := folder.GetOrEmpty("name").String
+				label := folder.GetOrEmpty(fieldName).String
 				if label == "" {
 					label = path.Base(rel)
 				}
@@ -223,7 +223,7 @@ func (f *repoFile) debugTasks(root *jsonconfig.Node, tasks string) {
 
 		for _, key := range []string{"preLaunchTask", "postDebugTask"} {
 			if n := c.Get(key); n != nil {
-				i := f.entry(n, "debug", key, "manual_debug", false)
+				i := f.entry(n, componentDebug, key, "manual_debug", false)
 				if n.Kind != jsonconfig.KindString || n.String == "" {
 					f.gap(i, "invalid_debug_task")
 					continue
@@ -244,7 +244,7 @@ func (f *repoFile) task(t, defaults *jsonconfig.Node, base string) {
 	}
 
 	f.selector = t.GetOrEmpty("label").String
-	i := f.entry(t, "task", event, condition, event != "manual")
+	i := f.entry(t, componentTask, event, condition, event != "manual")
 	f.selector = ""
 
 	if i < 0 {
@@ -281,12 +281,12 @@ func (f *repoFile) task(t, defaults *jsonconfig.Node, base string) {
 		}
 	}
 
-	typ := t.GetOrEmpty("type").String
+	typ := t.GetOrEmpty(fieldType).String
 	if typ != "" && typ != "shell" && typ != "process" {
 		f.gap(i, "unsupported_task_type")
 	}
 
-	if t.Get("command") == nil && len(t.GetOrEmpty("dependsOn").Elements) == 0 && t.GetOrEmpty("dependsOn").String == "" {
+	if t.Get(fieldCommand) == nil && len(t.GetOrEmpty("dependsOn").Elements) == 0 && t.GetOrEmpty("dependsOn").String == "" {
 		f.gap(i, "task_command_missing")
 	}
 
@@ -308,12 +308,12 @@ func (f *repoFile) taskCommands(t, defaults *jsonconfig.Node, base string, i int
 			}
 		}
 
-		cmd := cmp.Or(variant.Get("command"), t.Get("command"))
+		cmd := cmp.Or(variant.Get(fieldCommand), t.Get(fieldCommand))
 		if cmd == nil {
 			continue
 		}
 
-		args := cmp.Or(variant.Get("args"), t.Get("args"))
+		args := cmp.Or(variant.Get(fieldArgs), t.Get(fieldArgs))
 		cwd := cmp.Or(variant.Get("options").Get("cwd"), taskDir, platformDir, commonDir)
 
 		dir := f.cwd(i, base, cwd)
@@ -394,7 +394,7 @@ func (f *repoFile) container(root *jsonconfig.Node) {
 		}
 
 		for _, v := range repoList(n) {
-			i := f.entry(v, "container_build", "create", "local_configuration_only", true)
+			i := f.entry(v, componentContainerBuild, "create", "local_configuration_only", true)
 			f.local(i, path.Dir(f.name), v.String, "data", "build_configuration")
 		}
 	}
@@ -414,9 +414,9 @@ func repoWords(v *jsonconfig.Node) []string {
 }
 
 func (f *repoFile) lifecycle(key string, v *jsonconfig.Node) {
-	kind := "container"
+	kind := componentContainer
 	if key == "initializeCommand" {
-		kind = "host"
+		kind = componentHost
 	}
 
 	i := f.entry(v, kind, key, "container_lifecycle", true)
@@ -433,7 +433,7 @@ func (f *repoFile) hookHandler(h *jsonconfig.Node, event, groupHash string, disa
 		condition = "disabled"
 	}
 
-	c := h.Get("command")
+	c := h.Get(fieldCommand)
 	if f.host == report.HostCopilotCLI && c == nil {
 		c = h.Get("bash")
 	}
@@ -442,18 +442,18 @@ func (f *repoFile) hookHandler(h *jsonconfig.Node, event, groupHash string, disa
 		c = agentconfig.KimiHookCommand(h)
 	}
 
-	i := f.entry(c, "hook", event, condition, condition != "disabled")
+	i := f.entry(c, report.ComponentHook, event, condition, condition != "disabled")
 	if i < 0 {
 		return
 	}
 
 	f.report.Entries[i].Fingerprint = identity(groupHash, metadata.CanonicalHash(h))
-	if c == nil || c.Kind != jsonconfig.KindString || h.Get("type") != nil && h.Get("type").String != "command" {
+	if c == nil || c.Kind != jsonconfig.KindString || h.Get(fieldType) != nil && h.Get(fieldType).String != hookTypeCommand {
 		f.gap(i, "unsupported_hook")
 		return
 	}
 
-	f.command(i, f.cwd(i, f.root, h.Get("cwd")), c.String, h.Get("args"))
+	f.command(i, f.cwd(i, f.root, h.Get("cwd")), c.String, h.Get(fieldArgs))
 
 	if f.host == report.HostCopilotCLI && h.Get("powershell") != nil {
 		f.gap(i, "unsupported_powershell_hook")
@@ -469,6 +469,6 @@ func (f *repoFile) serverCommand(i int, cmd, server *jsonconfig.Node) {
 	if cmd.Kind == jsonconfig.KindArray {
 		f.argv(i, base, repoWords(cmd))
 	} else {
-		f.command(i, base, cmd.String, server.Get("args"))
+		f.command(i, base, cmd.String, server.Get(fieldArgs))
 	}
 }

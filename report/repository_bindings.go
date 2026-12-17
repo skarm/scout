@@ -41,7 +41,7 @@ func validateRepositoryBindings(a Analysis, files map[string]File) error {
 		if len(r.Matches) > 0 || p.PackExpires != 0 || p.Publisher != "" || p.PackVersion != 0 || p.KeySHA256 != "" {
 			return errors.New("unbound repository policy")
 		}
-	} else if len(p.Pack) != 64 || p.Publisher == "" || p.PackVersion <= 0 || p.PackExpires <= 0 || len(p.KeySHA256) != 64 {
+	} else if !validSHA256(p.Pack) || p.Publisher == "" || p.PackVersion <= 0 || p.PackExpires <= 0 || !validSHA256(p.KeySHA256) {
 		return errors.New("invalid policy identity")
 	}
 
@@ -102,10 +102,22 @@ func validateReferenceTasks(a Analysis, nodes map[string]Component) error {
 		return errors.New("missing repository resolution task")
 	}
 
+	fileCount := 0
+
 	for _, n := range nodes {
-		if n.Kind == "local_file" && !targets[n.ID] {
+		if n.Kind != "local_file" {
+			continue
+		}
+
+		fileCount++
+
+		if !targets[n.ID] {
 			return errors.New("unreferenced repository file node")
 		}
+	}
+
+	if fileCount != a.Repository.Targets {
+		return errors.New("inconsistent repository graph")
 	}
 
 	return nil
@@ -116,16 +128,16 @@ func validateStaticDeclarations(a Analysis, nodes map[string]Component) error {
 
 	for _, t := range a.Validation.Tasks {
 		switch t.Kind {
-		case "repository_inventory", "repository_correlation", "static_declaration":
+		case TaskRepositoryInventory, TaskRepositoryCorrelation, TaskStaticDeclaration:
 			if t.Version != RepositoryVersion || !t.Required {
 				return errors.New("invalid static task")
 			}
 
-			if t.Kind == "repository_inventory" && t.InputSHA256 != a.Repository.IndexSHA256 {
+			if t.Kind == TaskRepositoryInventory && t.InputSHA256 != a.Repository.IndexSHA256 {
 				return errors.New("inconsistent inventory task")
 			}
 
-			if t.Kind == "static_declaration" {
+			if t.Kind == TaskStaticDeclaration {
 				versions[t.ComponentID] = t
 			}
 		}

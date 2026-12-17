@@ -87,7 +87,7 @@ func (t *tree) claude(base string) {
 }
 
 func (t *tree) claudeGlobal(name string) {
-	defer t.b.trackCoverage(coverageKey{t.agent, "user", kindMCPServer}, coverageKey{t.agent, "project", kindMCPServer})()
+	defer t.b.trackCoverage(coverageKey{t.agent, scopeUser, kindMCPServer}, coverageKey{t.agent, scopeProject, kindMCPServer})()
 
 	// The ordinary and explicit agent homes can refer to the same root.
 	if _, found := t.b.sources[t.absolute(name)]; found {
@@ -108,7 +108,7 @@ func (t *tree) claudeProjectRegistrations(name string, projects *jsonconfig.Node
 		return
 	}
 
-	defer t.b.trackCoverage(coverageKey{t.agent, "project", kindMCPServer})()
+	defer t.b.trackCoverage(coverageKey{t.agent, scopeProject, kindMCPServer})()
 
 	if projects.Kind != jsonconfig.KindObject {
 		t.b.issue(codeInvalidMCPConfig, t.absolute(name))
@@ -126,7 +126,7 @@ func (t *tree) claudeProjectRegistrations(name string, projects *jsonconfig.Node
 		}
 
 		local := *t
-		local.scope, local.project = "project", project.Key
+		local.scope, local.project = scopeProject, project.Key
 		key := "/projects/" + pointer(project.Key)
 		local.servers(project.Value.Get(mcpServersField), name, key+mcpServersPointer)
 
@@ -220,9 +220,9 @@ func (b *builder) ancestors(dir, boundary string) {
 }
 
 func (b *builder) projectLocations(dir string, agent agentLayout) {
-	defer b.trackCoverage(coverageKey{agent.id, "project", ""}, coverageKey{agent.id, "plugin", ""})()
+	defer b.trackCoverage(coverageKey{agent.id, scopeProject, ""}, coverageKey{agent.id, scopePlugin, ""})()
 
-	b.open(dir, agent.id, "project", true, func(t *tree) {
+	b.open(dir, agent.id, scopeProject, true, func(t *tree) {
 		t.project = t.base
 		t.readLocations(agent.project)
 	})
@@ -262,18 +262,18 @@ func (b *builder) system() {
 }
 
 func (b *builder) systemLocations(root string, agent agentLayout) {
-	keys := []coverageKey{{agent.id, "system", ""}}
+	keys := []coverageKey{{agent.id, scopeSystem, ""}}
 	if agent.id == report.HostCodex {
-		keys = append(keys, coverageKey{agent.id, "plugin", ""})
+		keys = append(keys, coverageKey{agent.id, scopePlugin, ""})
 	}
 
 	defer b.trackCoverage(keys...)()
 
-	b.open(root, agent.id, "system", false, func(t *tree) { t.readLocations(agent.system) })
+	b.open(root, agent.id, scopeSystem, false, func(t *tree) { t.readLocations(agent.system) })
 }
 
 func (t *tree) commands(root string) {
-	defer t.trackKinds("command")()
+	defer t.trackKinds(kindCommand)()
 
 	before := len(t.b.out.Components)
 	t.walk(root, 0, func(dir string) bool {
@@ -284,7 +284,7 @@ func (t *tree) commands(root string) {
 
 			file := path.Join(dir, entry.Name())
 			if t.read(file, true) != nil {
-				t.component("command", strings.TrimSuffix(entry.Name(), ".md"), file, file, "", "unknown")
+				t.component(kindCommand, strings.TrimSuffix(entry.Name(), ".md"), file, file, "", stateUnknown)
 			}
 		}
 
@@ -297,11 +297,11 @@ func (t *tree) commands(root string) {
 }
 
 func (t *tree) settings(source string) {
-	defer t.trackKinds(kindHook, "plugin", kindMCPServer)()
+	defer t.trackKinds(kindHook, kindPlugin, kindMCPServer)()
 
 	if n := t.config(source, false); n != nil {
 		t.claudeHooks(n.Get("hooks"), source)
-		t.enablement(n.Get(fieldEnabledPlugins), source, "/"+fieldEnabledPlugins, "plugin")
+		t.enablement(n.Get(fieldEnabledPlugins), source, "/"+fieldEnabledPlugins, kindPlugin)
 
 		for _, key := range []string{"enabledMcpjsonServers", "disabledMcpjsonServers"} {
 			t.enablementList(n.Get(key), source, "/"+key, kindMCPServer, key == "enabledMcpjsonServers")

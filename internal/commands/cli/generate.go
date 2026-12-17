@@ -29,7 +29,7 @@ func generateCLI(ctx context.Context, name string, out, diag io.Writer) int {
 			}
 
 			b.WriteString("\n## `scout " + name + "`\n\n```text\n")
-			c[name].help(name, "help-all", &b)
+			c[name].help(name, flagHelpAll, &b)
 			b.WriteString("```\n")
 		}
 	case "generate schema":
@@ -115,7 +115,7 @@ func (c catalog) schema() object {
 		props := object{}
 
 		for _, k := range slices.Sorted(maps.Keys(c[cmd])) {
-			if k == "repo" || k == "help" || k == "help-all" {
+			if k == flagRepo || k == flagHelp || k == flagHelpAll {
 				continue
 			}
 

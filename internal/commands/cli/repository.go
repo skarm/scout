@@ -6,8 +6,20 @@ import (
 	"io"
 
 	"github.com/skarm/scout"
+	configfile "github.com/skarm/scout/internal/commands/config"
 
 	"github.com/skarm/scout/report"
+)
+
+const (
+	flagRepo          = "repo"
+	flagFiles         = "files"
+	flagChanges       = "changes"
+	flagState         = "state"
+	flagStateKey      = "state-key"
+	flagStateEnvelope = "state-envelope"
+	flagHistoryDir    = "history-dir"
+	flagProjectID     = "project-id"
 )
 
 type repositoryRequest struct {
@@ -26,21 +38,21 @@ func bindRepository(fs *flag.FlagSet, r *request) {
 	switch fs.Name() {
 	case "state approve":
 		r.repo.approve = true
-		fs.StringVar(&r.repo.candidate, "candidate", "", "reviewed candidate outside project")
+		fs.StringVar(&r.repo.candidate, flagCandidate, "", "reviewed candidate outside project")
 		fs.StringVar(&r.repo.expected, "expected-digest", "", "digest from state inspect")
 		fs.StringVar(&r.repo.previous, "previous-digest", "", "current approved digest required for replacement")
 	case "scan --repo":
-		fs.StringVar(&r.repo.save, "save-candidate", "", "write a new candidate file outside project")
-		fs.StringVar(&r.repo.stateKey, "state-key", "", "external PEM key for a portable approval")
-		fs.StringVar(&r.repo.stateEnvelope, "state-envelope", "", "detached DSSE over approved record bytes")
-		fs.StringVar(&r.repo.state, "state", "", "trusted approved record")
-		fs.StringVar(&r.repo.history, "history-dir", "", "existing private directory for one receipt")
+		fs.StringVar(&r.repo.save, flagSaveCandidate, "", "write a new candidate file outside project")
+		fs.StringVar(&r.repo.stateKey, flagStateKey, "", "external PEM key for a portable approval")
+		fs.StringVar(&r.repo.stateEnvelope, flagStateEnvelope, "", "detached DSSE over approved record bytes")
+		fs.StringVar(&r.repo.state, flagState, "", "trusted approved record")
+		fs.StringVar(&r.repo.history, flagHistoryDir, "", "existing private directory for one receipt")
 	case "compare --repo":
 		bindChanges(fs, &r.repo.activationOnly)
 	}
 
-	fs.StringVar(&r.repo.scope, "files", "all", "activation selects entry points and local dependencies")
-	fs.StringVar(&r.repo.project, "project-id", "", "operator project identifier")
+	fs.StringVar(&r.repo.scope, flagFiles, configfile.SelectionAll, "activation selects entry points and local dependencies")
+	fs.StringVar(&r.repo.project, flagProjectID, "", "operator project identifier")
 }
 
 func approveCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -80,9 +92,9 @@ func executeRepository(ctx context.Context, cmd string, p argvPatch, stdout, std
 		return usageError(stderr, "scan --repo requires one directory")
 	}
 
-	if r.repo.scope == "all" {
-		r.repo.scope = "full"
-	} else if r.repo.scope != "activation" {
+	if r.repo.scope == configfile.SelectionAll {
+		r.repo.scope = report.RepositoryScopeFull
+	} else if r.repo.scope != report.RepositoryScopeActivation {
 		return usageError(stderr, "--files requires all or activation")
 	}
 

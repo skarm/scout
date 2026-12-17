@@ -158,7 +158,7 @@ func findingContextIndex(g report.ComponentGraph) contextIndex {
 	incoming := map[string][]report.ComponentEdge{}
 
 	for _, edge := range g.Edges {
-		if edge.Relation == "invokes" {
+		if edge.Relation == relationInvokes {
 			incoming[edge.To] = append(incoming[edge.To], edge)
 		}
 	}
@@ -469,7 +469,7 @@ func (p *plugin) settings(e *entry, n *jsonconfig.Node, parent string) {
 
 	off := state.Disabled
 	if n.Get(fieldHooks) != nil && !off {
-		p.hooks(e, n, parent, "unknown")
+		p.hooks(e, n, parent, activationUnknown)
 	}
 
 	for key := range strings.FieldsSeq("apiKeyHelper awsAuthRefresh awsCredentialExport gcpAuthRefresh otelHeadersHelper statusLine fileSuggestion") {
@@ -500,7 +500,7 @@ func settingsCommandValue(value *jsonconfig.Node, key string, off bool) (*jsonco
 		}
 
 		kind, _ := value.Get(fieldType).Text()
-		if kind != "command" {
+		if kind != hookTypeCommand {
 			return nil, false
 		}
 
@@ -512,12 +512,12 @@ func settingsCommandValue(value *jsonconfig.Node, key string, off bool) (*jsonco
 
 func (p *plugin) settingsCommand(e *entry, value *jsonconfig.Node, id string) {
 	if text, ok := value.Text(); ok {
-		p.command(id, text, nil, false, ref(e, value.Span), "unknown", false)
+		p.command(id, text, nil, false, ref(e, value.Span), activationUnknown, false)
 	} else if value.Kind == jsonconfig.KindArray && len(value.Elements) > 0 {
 		words, valid := stringValues(value)
 
 		if valid {
-			p.command(id, words[0], words[1:], true, ref(e, value.Span), "unknown", false)
+			p.command(id, words[0], words[1:], true, ref(e, value.Span), activationUnknown, false)
 		} else {
 			p.issue(issuePluginSettingsCommandInvalid, e.Meta.Path, formatInvalid)
 		}

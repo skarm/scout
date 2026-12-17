@@ -97,7 +97,7 @@ func zcodeStandaloneInput(e *entry, name string, single bool) bool {
 	}
 
 	root := capturedJSON(e)
-	if root.Get("mcpServers") != nil {
+	if root.Get(fieldMCPServers) != nil {
 		return true
 	}
 
@@ -120,7 +120,7 @@ func (p *plugin) discoverZCodePackage() {
 	p.directory(fieldSkills, "skills", n, report.ComponentSkill, false)
 	p.directory(fieldAgents, "agents", n, componentAgent, true)
 	p.directory(fieldCommands, "commands", n, componentCommand, true)
-	p.configs(fieldHooks, defaultHooksPath, report.ComponentHookConfig, n)
+	p.configs(fieldHooks, artifact.DefaultHooksPath, report.ComponentHookConfig, n)
 	p.configs(fieldMCPServers, artifact.MCPConfig, report.ComponentMCPConfig, n)
 	p.discoverExtensions(n)
 }
@@ -161,7 +161,7 @@ func (p *plugin) zcodeStandaloneConfig() {
 		p.zcodeInstalled(p.manifest)
 	case artifact.ZCodeRootConfig, artifact.ZCodeConfig, "AGENTS.md":
 	default:
-		if capturedJSON(p.manifest).Get("mcpServers") != nil {
+		if capturedJSON(p.manifest).Get(fieldMCPServers) != nil {
 			p.defaultNativeConfig(name, report.ComponentMCPConfig, false)
 		} else {
 			p.defaultNativeConfig(name, report.ComponentHookConfig, false)

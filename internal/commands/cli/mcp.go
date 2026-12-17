@@ -38,6 +38,7 @@ const (
 )
 
 const (
+	mcpTransportHTTP        = "http"
 	mcpTransportStdio       = "stdio"
 	defaultMCPListenAddress = "127.0.0.1:8837"
 )
@@ -73,7 +74,7 @@ func (c *mcpInvocation) bind(fs *flag.FlagSet) {
 }
 
 func (c *mcpInvocation) prepareTransport() error {
-	if c.transport == "http" {
+	if c.transport == mcpTransportHTTP {
 		return c.prepareHTTP()
 	}
 

@@ -32,7 +32,7 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 
 	fields := map[string]any{
 		"schema": &out.Schema, "endpoint_sha256": &out.EndpointSHA256,
-		"complete": &out.Complete, "pages": &out.Pages, "servers": &out.Servers,
+		"complete": &out.Complete, "pages": &out.Pages, fieldServers: &out.Servers,
 	}
 
 	for decoder.More() {

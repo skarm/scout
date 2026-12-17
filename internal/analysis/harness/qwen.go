@@ -137,7 +137,7 @@ func (p *plugin) discoverQwenExtension() {
 
 	p.issue(issuePluginLoaderSemanticsLimited, p.manifestPath(), report.OutcomePartial)
 	p.qwenMCPFile(p.manifest)
-	p.qwenExtensionConfig(n.Get(fieldHooks), report.ComponentHookConfig, defaultHooksPath)
+	p.qwenExtensionConfig(n.Get(fieldHooks), report.ComponentHookConfig, artifact.DefaultHooksPath)
 	p.qwenExtensionConfig(n.Get(fieldLSPServers), componentLSPConfig, "")
 	p.extensionContexts(n.Get(agentconfig.ExtensionContextField), agentconfig.QwenContext)
 	p.selectFiles("rules", componentRule, p.activation, selectionHostDefault, nil, false)

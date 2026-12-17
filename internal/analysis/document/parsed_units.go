@@ -12,7 +12,7 @@ type TypedUnit[T any] struct {
 // ParsedUnits iterates the prepared units with the requested tree type.
 func ParsedUnits[T any](doc File) iter.Seq[TypedUnit[T]] {
 	return func(yield func(TypedUnit[T]) bool) {
-		for _, unit := range doc.Units() {
+		for _, unit := range doc.units {
 			if tree, ok := unit.Tree.(T); ok && !yield(TypedUnit[T]{Unit: unit, Tree: tree}) {
 				return
 			}

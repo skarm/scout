@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/skarm/scout"
+	configfile "github.com/skarm/scout/internal/commands/config"
 	"github.com/skarm/scout/policy"
 	"github.com/skarm/scout/report"
 )
@@ -120,11 +121,11 @@ func displayConfig(ctx context.Context, r request, out, diag io.Writer) int {
 		"max_archive_size": l.Capture.MaxArchiveBytes, "max_findings": l.Retention.MaxFindings, "max_operations": l.Analysis.MaxOperations, "max_matches_per_rule": l.Analysis.MaxMatchesPerRule,
 	}
 	if r.repo.scope != "" {
-		fields["files"] = map[string]string{"full": "all", "activation": "activation"}[r.repo.scope]
+		fields["files"] = map[string]string{report.RepositoryScopeFull: configfile.SelectionAll, report.RepositoryScopeActivation: configfile.SelectionActivation}[r.repo.scope]
 		if r.compare.MaxChanges > 0 {
-			fields["changes"] = "all"
+			fields["changes"] = configfile.SelectionAll
 			if r.repo.activationOnly {
-				fields["changes"] = "activation"
+				fields["changes"] = configfile.SelectionActivation
 			}
 		}
 

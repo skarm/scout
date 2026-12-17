@@ -648,3 +648,22 @@ func TestStaticLedgerRequiresInventoryAndEveryDeclaration(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkPlanAnalyzers(b *testing.B) {
+	rules := make([]report.Rule, 154)
+	for i := range rules {
+		rules[i] = report.Rule{ID: fmt.Sprintf("rule-%03d", i), Version: "1"}
+	}
+	for _, count := range []int{1, 4096} {
+		b.Run(fmt.Sprintf("files-%d", count), func(b *testing.B) {
+			files := make([]report.File, count)
+			for i := range files {
+				files[i] = report.File{Path: fmt.Sprintf("file-%04d", i), SHA256: fmt.Sprintf("%064x", i)}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				validation.New(files, rules, report.ComponentGraph{})
+			}
+		})
+	}
+}

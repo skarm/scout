@@ -38,7 +38,7 @@ func (p *plugin) discoverGeminiExtension() {
 	p.geminiAssets(".")
 	p.extensionContexts(manifest.Get(agentconfig.ExtensionContextField), agentconfig.GeminiContext)
 
-	if e := p.entry(defaultHooksPath); e != nil {
+	if e := p.entry(artifact.DefaultHooksPath); e != nil {
 		p.geminiHookFile(e)
 	}
 }

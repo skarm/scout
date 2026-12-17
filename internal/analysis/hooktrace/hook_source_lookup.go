@@ -14,7 +14,7 @@ import (
 // PATH or a fabricated absolute pathname for a later string comparison.
 func (s *hookSourceState) applyUtilitySearch(loop *shellsyntax.Command, body *shellsyntax.File, root string) bool {
 	if !s.explicitBash || len(loop.ForWords) == 0 || len(loop.ForWords) > maxBoundedArrayItems || len(body.Statements) != 4 ||
-		s.readonly[loop.ForArguments] || s.kinds[loop.ForArguments].indexedArray() || s.hasFunction("break") || s.hasFunction("command") {
+		s.readonly[loop.ForArguments] || s.kinds[loop.ForArguments].indexedArray() || s.hasFunction("break") || s.hasFunction(builtinCommand) {
 		return false
 	}
 
@@ -45,7 +45,7 @@ func (s *hookSourceState) applyUtilitySearch(loop *shellsyntax.Command, body *sh
 
 func hookUtilityCandidate(name string) bool {
 	switch name {
-	case "py", "cd", "exit", "return", "break", "continue", "shift", "export", "source", "read", "unset", "unalias":
+	case "py", "cd", "exit", "return", "break", "continue", "shift", "export", "source", "read", builtinUnset, "unalias":
 		return false
 	}
 
@@ -74,11 +74,11 @@ func (s hookSourceState) utilityLookup(word *shellsyntax.Word, variable string) 
 	}
 
 	tree := word.Parts[0].Tree
-	if tree == nil || tree.OmittedExecution || len(tree.Statements) != 3 || s.hasFunction("unalias") || s.hasFunction("unset") {
+	if tree == nil || tree.OmittedExecution || len(tree.Statements) != 3 || s.hasFunction("unalias") || s.hasFunction(builtinUnset) {
 		return false
 	}
 
-	for i, name := range []string{"unalias", "unset", "command"} {
+	for i, name := range []string{"unalias", builtinUnset, builtinCommand} {
 		cmd := hookNamedCommand(tree.Statements[i], name)
 		if cmd == nil || !hookKeepsOutput(cmd.Redirects) || !quotedGlobVariable(cmd.Words[len(cmd.Words)-1], variable) ||
 			slices.ContainsFunc(cmd.Redirects, func(r *shellsyntax.Redirect) bool { return !hookDiscardedOutput(r) }) {

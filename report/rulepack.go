@@ -23,14 +23,14 @@ type RulepackIdentity struct {
 // rules, opening files or contacting an update service.
 func (p RulepackIdentity) Validate() error {
 	if p.ABI != RulepackABI || !advisoryToken(p.ID, 160, "._:/-") || !advisoryToken(p.Version, 64, "._+-") ||
-		!rulepackHash(p.SHA256) || !rulepackHash(p.RulesSHA256) {
+		!validSHA256(p.SHA256) || !validSHA256(p.RulesSHA256) {
 		return errors.New("invalid rulepack identity or unsupported ABI")
 	}
 
 	return nil
 }
 
-func rulepackHash(s string) bool {
+func validSHA256(s string) bool {
 	if len(s) != sha256.Size*2 {
 		return false
 	}
@@ -51,7 +51,7 @@ func validateRulepack(r SignatureReport) error {
 		return nil
 	}
 
-	if !r.Enabled || !rulepackHash(r.RulesSHA256) {
+	if !r.Enabled || !validSHA256(r.RulesSHA256) {
 		return errors.New("selected rulepack requires enabled signature checks and their source hash")
 	}
 

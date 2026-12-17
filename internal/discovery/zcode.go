@@ -12,16 +12,14 @@ import (
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 )
 
-const zcodeDefaultHooks = "hooks/hooks.json"
-
 func (t *tree) zcodeShared(base string) {
 	t.geminiSkills(path.Join(base, "skills"))
-	t.instructions(path.Join(base, "commands"), "command")
+	t.instructions(path.Join(base, "commands"), kindCommand)
 }
 
 func (t *tree) zcodeAssets(base string) {
 	t.geminiSkills(path.Join(base, "skills"))
-	t.instructions(path.Join(base, "commands"), "command")
+	t.instructions(path.Join(base, "commands"), kindCommand)
 	t.instructions(path.Join(base, "agents"), kindAgent)
 }
 
@@ -64,13 +62,13 @@ func (t *tree) zcodeConfig(file, base string) bool {
 	}
 
 	t.zcodeEnablement(n, file)
-	t.zcodeLocalPlugins(n.Get("plugins").Get("dirs"), file, base)
+	t.zcodeLocalPlugins(n.Get(fieldPlugins).Get("dirs"), file, base)
 
 	return agentconfig.ZCodeHasMCP(mcp)
 }
 
 func (t *tree) zcodeEnablement(n *jsonconfig.Node, file string) {
-	for _, item := range []struct{ section, kind string }{{"plugins", "plugin"}, {"skills", "skill"}, {"hooks", kindHook}} {
+	for _, item := range []struct{ section, kind string }{{"plugins", kindPlugin}, {"skills", kindSkill}, {"hooks", kindHook}} {
 		if enabled := n.Get(item.section).Get(fieldEnabled); enabled != nil {
 			if enabled.Kind == jsonconfig.KindBool {
 				t.setting(item.kind, "*", declaredState(enabled.Bool), file, "/"+item.section+"/enabled")
@@ -80,7 +78,7 @@ func (t *tree) zcodeEnablement(n *jsonconfig.Node, file string) {
 		}
 	}
 
-	for _, member := range n.Get("plugins").GetOrEmpty(fieldEnabledPlugins).Members {
+	for _, member := range n.Get(fieldPlugins).GetOrEmpty(fieldEnabledPlugins).Members {
 		if !t.b.step(t.absolute(file)) {
 			return
 		}
@@ -90,10 +88,10 @@ func (t *tree) zcodeEnablement(n *jsonconfig.Node, file string) {
 			continue
 		}
 
-		t.setting("plugin", member.Key, declaredState(member.Value.Bool), file, "/plugins/enabledPlugins/"+pointer(member.Key))
+		t.setting(kindPlugin, member.Key, declaredState(member.Value.Bool), file, "/plugins/enabledPlugins/"+pointer(member.Key))
 	}
 
-	t.enablementList(n.Get("plugins").Get("suppressedBuiltins"), file, "/plugins/suppressedBuiltins", "plugin", false)
+	t.enablementList(n.Get(fieldPlugins).Get("suppressedBuiltins"), file, "/plugins/suppressedBuiltins", kindPlugin, false)
 }
 
 func (t *tree) zcodeLocalPlugins(dirs *jsonconfig.Node, file, base string) {
@@ -141,7 +139,7 @@ func (t *tree) zcodeInstalled(file string) {
 		return
 	}
 
-	records := root.Get("plugins")
+	records := root.Get(fieldPlugins)
 	if records == nil || records.Kind != jsonconfig.KindArray {
 		t.b.issue(codeInvalidPluginManifest, t.absolute(file))
 		return
@@ -153,7 +151,7 @@ func (t *tree) zcodeInstalled(file string) {
 		}
 
 		if id, ok := item.Get("id").Text(); ok && id != "" {
-			t.component("plugin", id, file, file, "/plugins/"+strconv.Itoa(i), "unknown")
+			t.component(kindPlugin, id, file, file, "/plugins/"+strconv.Itoa(i), stateUnknown)
 		} else {
 			t.b.issue(codeInvalidPluginManifest, t.absolute(file))
 		}
@@ -186,10 +184,10 @@ func (t *tree) zcodeCache(root string) {
 func (t *tree) zcodePluginConfigs(dir, file string, n *jsonconfig.Node) {
 	t.wrappedOrBareMCPFile(path.Join(dir, artifact.MCPConfig))
 	t.pluginPaths(n.Get(mcpServersField), dir, file, mcpServersPointer, false)
-	t.zcodeHookFile(path.Join(dir, zcodeDefaultHooks), false)
+	t.zcodeHookFile(path.Join(dir, artifact.DefaultHooksPath), false)
 	t.pluginConfigPaths(n.Get("hooks"), dir, file, "/hooks", t.zcodeHookFile, t.zcodeHooks)
 	t.pluginInstructions(dir, file, "agents", kindAgent, n.Get("agents"))
-	t.pluginInstructions(dir, file, "commands", "command", n.Get("commands"))
+	t.pluginInstructions(dir, file, "commands", kindCommand, n.Get("commands"))
 }
 
 func (t *tree) zcodeHookFile(file string, required bool) {
@@ -209,10 +207,10 @@ func (t *tree) zcodeHooks(n *jsonconfig.Node, file, key string) {
 			continue
 		}
 
-		state := "unknown"
+		state := stateUnknown
 		if hook.Disabled {
-			state = "disabled"
-		} else if enabled := hook.Node.Get("enabled"); enabled != nil && enabled.Kind == jsonconfig.KindBool {
+			state = stateDisabled
+		} else if enabled := hook.Node.Get(fieldEnabled); enabled != nil && enabled.Kind == jsonconfig.KindBool {
 			state = declaredState(enabled.Bool)
 		}
 

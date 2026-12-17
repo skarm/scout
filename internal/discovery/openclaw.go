@@ -20,7 +20,7 @@ func (t *tree) openClawState(base string) {
 
 	workspace := path.Join(base, "workspace")
 	local := *t
-	local.scope, local.project = "project", t.absolute(workspace)
+	local.scope, local.project = scopeProject, t.absolute(workspace)
 	local.skills(path.Join(workspace, "skills"))
 	local.skills(path.Join(workspace, ".agents/skills"))
 	local.openClawHooks(path.Join(workspace, "hooks"))
@@ -35,13 +35,13 @@ func (t *tree) openClawConfig(file string) {
 
 	t.servers(n.Get("mcp").Get("servers"), file, "/mcp/servers")
 
-	for _, kind := range []struct{ field, kind string }{{"skills", "skill"}, {"plugins", "plugin"}} {
+	for _, kind := range []struct{ field, kind string }{{"skills", kindSkill}, {"plugins", kindPlugin}} {
 		t.openClawEntries(n.Get(kind.field), file, "/"+kind.field, kind.kind)
 	}
 
 	t.openClawEntries(n.Get("hooks").Get("internal"), file, "/hooks/internal", kindHook)
-	t.enablementList(n.Get("plugins").Get("allow"), file, "/plugins/allow", "plugin", true)
-	t.enablementList(n.Get("plugins").Get("deny"), file, "/plugins/deny", "plugin", false)
+	t.enablementList(n.Get(fieldPlugins).Get("allow"), file, "/plugins/allow", kindPlugin, true)
+	t.enablementList(n.Get(fieldPlugins).Get("deny"), file, "/plugins/deny", kindPlugin, false)
 
 	for range agentconfig.OpenClawIncludes(t.b.ctx, n) {
 		t.b.issue(codeOpenClawIncludeUnresolved, t.absolute(file))
@@ -127,7 +127,7 @@ func (t *tree) openClawNativePackage(dir, file string, manifest *jsonconfig.Node
 	}
 
 	p := t.openClawPackageInventory(dir, file, id)
-	p.openClawPathList(manifest.Get("skills"), dir, file, p.openClawSkillRoot)
+	p.openClawPathList(manifest.Get(fieldSkills), dir, file, p.openClawSkillRoot)
 
 	meta := path.Join(dir, "package.json")
 	metadata := p.config(meta, false).Get(agentconfig.OpenClawPackageKey)
@@ -136,8 +136,8 @@ func (t *tree) openClawNativePackage(dir, file string, manifest *jsonconfig.Node
 
 func (t *tree) openClawPackageInventory(dir, file, id string) tree {
 	p := *t
-	p.scope, p.plugin = "plugin", id
-	p.component("plugin", id, dir, file, "", "unknown")
+	p.scope, p.plugin = scopePlugin, id
+	p.component(kindPlugin, id, dir, file, "", stateUnknown)
 	p.b.target(p.absolute(dir))
 
 	return p
@@ -201,7 +201,7 @@ func (t *tree) openClawHook(dir string) bool {
 		return false
 	}
 
-	t.component(kindHook, path.Base(dir), dir, file, "", "unknown")
+	t.component(kindHook, path.Base(dir), dir, file, "", stateUnknown)
 	t.b.target(t.absolute(dir))
 
 	return true

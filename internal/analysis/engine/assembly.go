@@ -113,10 +113,6 @@ func (run *execution) buildAnalysis() {
 			AffectsScope: true,
 		})
 	}
-
-	for i, outcome := range run.results {
-		run.ledger.CompleteAnalyzer(run.engine.rules[i].ID, run.inputs, outcome.fileChecks)
-	}
 }
 
 func (run *execution) complete() (report.Analysis, error) {
@@ -142,11 +138,18 @@ func (run *execution) complete() (report.Analysis, error) {
 
 func (run *execution) finalize() (report.Analysis, error) {
 	r := &run.analysis
+	// One analyzer ID covers the entire row. Materialize one row at a time
+	// for the ledger, which consumes checks synchronously and retains none.
+	row := make([]report.FileCheck, len(run.inputs))
 	for index, o := range run.results {
 		compact, _ := run.checks[index].(interface{ OmitNotApplicableFileCoverage() bool })
 
 		omitNotApplicable := compact != nil && compact.OmitNotApplicableFileCoverage()
-		for i, check := range o.fileChecks {
+
+		for i, status := range o.fileStatuses {
+			check := report.FileCheck{AnalyzerID: o.check.AnalyzerID, Status: status}
+			row[i] = check
+
 			if omitNotApplicable && check.Status == report.OutcomeNotApplicable {
 				continue
 			}
@@ -159,6 +162,7 @@ func (run *execution) finalize() (report.Analysis, error) {
 			}
 		}
 
+		run.ledger.CompleteAnalyzer(run.engine.rules[index].ID, run.inputs, row[:len(o.fileStatuses)])
 		r.Coverage.Checks = append(r.Coverage.Checks, o.check)
 		r.Diagnostics = append(r.Diagnostics, o.diagnostics...)
 	}
