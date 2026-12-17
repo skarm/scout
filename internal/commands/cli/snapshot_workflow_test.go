@@ -819,9 +819,6 @@ func TestSnapshotSavedSourceReplacementDoesNotFollowNewSymlink(t *testing.T) {
 }
 
 func TestSnapshotStandardDependencyManifestLifecycle(t *testing.T) {
-	if !cli.StandardProfileAvailable() {
-		t.Skip("standard profile requires native parser and signature capabilities")
-	}
 	root := t.TempDir()
 	requirements := filepath.Join(root, "requirements.txt")
 	if err := os.WriteFile(requirements, []byte("requests==2.32.3\n"), 0o600); err != nil {
@@ -831,7 +828,18 @@ func TestSnapshotStandardDependencyManifestLifecycle(t *testing.T) {
 	args := func(mode string) []string {
 		return []string{"snapshot", mode, "--snapshot", checkpoint, "--profile", "standard", "--coverage", "selected", "--format", "json"}
 	}
-	if code, data := runCheckpoint(t, append(args("create"), "--root", "dependencies="+root)); code != 0 {
+	create := append(args("create"), "--root", "dependencies="+root)
+	if !cli.StandardProfileAvailable() {
+		var out, diag bytes.Buffer
+		if code := cli.Run(t.Context(), create, &out, &diag); code != 2 || out.Len() != 0 || !strings.Contains(diag.String(), "backend_unavailable") {
+			t.Fatalf("standard snapshot without backends: code=%d stdout=%d stderr=%s", code, out.Len(), diag.String())
+		}
+		if _, err := os.Stat(checkpoint); !os.IsNotExist(err) {
+			t.Fatalf("unexpected snapshot after initialization failure: %v", err)
+		}
+		return
+	}
+	if code, data := runCheckpoint(t, create); code != 0 {
 		var inspection report.Document
 		if err := json.Unmarshal(data, &inspection); err != nil {
 			t.Fatal(err)
