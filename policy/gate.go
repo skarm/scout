@@ -19,27 +19,28 @@ const (
 
 // Options are operator-owned policy settings. A report's stored policy or
 // suppression records never substitute for these explicitly supplied approvals.
+// Field order determines the JSON bytes hashed by New. Append new fields.
 type Options struct {
-	// Approvals supplies trusted baseline entries; nil applies no approvals.
-	Approvals *baseline.Document `json:"approvals,omitempty"`
-	// RepositoryPack pins the trusted package digest when set.
-	RepositoryPack string `json:"repository_pack,omitempty"`
 	// ID names the trusted policy; New supplies strict-v1 when it is empty.
 	ID string `json:"id"`
 	// FailAt sets the minimum unsuppressed finding severity that blocks admission.
 	FailAt report.Severity `json:"fail_at"`
+	// Approvals supplies trusted baseline entries; nil applies no approvals.
+	Approvals *baseline.Document `json:"approvals,omitempty"`
 	// ApprovedSnapshotSHA256 is a trusted comparison candidate approval.
 	ApprovedSnapshotSHA256 string `json:"approved_snapshot_sha256,omitempty"`
-	// Scope controls declared language limitations; an empty value selects ConservativeScope.
-	Scope ScopePolicy `json:"scope"`
-	// BlockRepositoryMatches blocks applicable matches instead of requesting review.
-	BlockRepositoryMatches bool `json:"block_repository_matches,omitempty"`
-	// ActivationChangesOnly limits change review to activation-related differences.
-	ActivationChangesOnly bool `json:"activation_changes_only,omitempty"`
 	// AllowGlobs permits glob approvals only when explicitly selected by the operator.
 	AllowGlobs bool `json:"allow_globs"`
 	// ReviewBelowThreshold requires review for unsuppressed findings below FailAt.
 	ReviewBelowThreshold bool `json:"review_below_threshold"`
+	// Scope controls declared language limitations; an empty value selects ConservativeScope.
+	Scope ScopePolicy `json:"scope"`
+	// RepositoryPack pins the trusted package digest when set.
+	RepositoryPack string `json:"repository_pack,omitempty"`
+	// BlockRepositoryMatches blocks applicable matches instead of requesting review.
+	BlockRepositoryMatches bool `json:"block_repository_matches,omitempty"`
+	// ActivationChangesOnly limits change review to activation-related differences.
+	ActivationChangesOnly bool `json:"activation_changes_only,omitempty"`
 }
 
 // ScopePolicy separates successful selected checks from exhaustive language

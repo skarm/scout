@@ -499,3 +499,24 @@ func TestCancellationDuringFindRetainsMatches(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryPreparationRetainsSelectedGraph(t *testing.T) {
+	e, err := engine.New([]check.Analyzer{fake{id: "STATIC", find: func(context.Context, document.File, int) (check.Result, error) { return check.Result{}, nil }}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := options(report.DefaultCaptureLimits())
+	p := e.PrepareRepository(t.Context(), "activation")
+	p.Report.Enumerated = true
+	files := []artifact.File{artifact.NewFile("AGENTS.md", []byte("Run sh ./check.sh"), false), artifact.NewFile("check.sh", []byte("# local"), false)}
+	names := []string{"AGENTS.md", "check.sh"}
+	if got := p.Select(files[0], names); !slices.Equal(got, names[1:]) {
+		t.Fatalf("selected %q", got)
+	}
+	p.Select(files[1], names)
+	o.Repository = p
+	a, err := e.Run(t.Context(), artifact.New("directory", files, nil, nil, true), o)
+	if err != nil || a.Repository == nil || a.Repository.Scope != "activation" || len(a.Repository.Entries) != 1 || len(a.Components.Edges) != 1 {
+		t.Fatalf("repository: %+v %v", a.Repository, err)
+	}
+}

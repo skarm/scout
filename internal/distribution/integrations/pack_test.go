@@ -286,3 +286,9 @@ func files(t *testing.T, name string) map[string][]byte {
 	}
 	return m
 }
+
+func TestInventoryRejectsUnknownBundle(t *testing.T) {
+	if _, err := integrations.Inventory("unknown"); err == nil {
+		t.Fatal("unexpected manifest for unknown bundle")
+	}
+}

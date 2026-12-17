@@ -75,3 +75,20 @@ func TestReferencePublicationKeepsBudgetAndTargetGuarantees(t *testing.T) {
 		t.Fatal(b.r.Issues)
 	}
 }
+
+func TestDiscoveryBudgetIsSharedAcrossPasses(t *testing.T) {
+	b := builder{
+		ctx:    t.Context(),
+		spaces: []*namespace{{names: []string{"README.md", "SKILL.md", ".claude/settings.json"}}},
+		issues: map[string]bool{},
+		r:      report.ComponentGraph{Limits: Limits()},
+	}
+	b.work.Context, b.work.Limit, b.work.Observer = b.ctx, 1, &b
+	if got := b.candidates(report.HostAuto); len(got) != 0 {
+		t.Fatal("candidates published after exhaustion", got)
+	}
+	b.standaloneSkills()
+	if len(b.r.Components) != 0 || len(b.r.Issues) != 1 || b.r.Issues[0].Code != "harness_operation_limit" || b.r.Issues[0].Status != report.OutcomePartial {
+		t.Fatalf("discovery must stop once and report partial coverage: %+v", b.r)
+	}
+}

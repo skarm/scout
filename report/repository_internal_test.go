@@ -1,0 +1,94 @@
+package report
+
+import (
+	"strings"
+	"testing"
+)
+
+func repositoryAnalysis() Analysis {
+	hash := strings.Repeat("a", 64)
+	src := &SourceRef{Path: "AGENTS.md", SHA256: hash, SpanSHA256: hash, ByteEnd: 1}
+	dst := &SourceRef{Path: "task.sh", SHA256: hash, SpanSHA256: hash, ByteEnd: 1}
+	a := Analysis{Repository: &Repository{Scope: "full", Enumerated: true, IndexSHA256: hash, Targets: 1, Entries: []RepositoryEntry{
+		{ID: "entry", Key: hash, Fingerprint: hash, Event: "model_request", Condition: "potential_context"},
+	}}}
+	a.Inspection.Repository = &RepositoryPlan{Scope: "full"}
+	for _, s := range []*SourceRef{src, dst} {
+		a.Artifact.Files = append(a.Artifact.Files, File{Path: s.Path, SHA256: hash, Size: 1})
+	}
+	a.Components.Components = []Component{
+		{ID: "entry", Kind: "instruction", Path: src.Path, Source: src, Activation: "potential_context"},
+		{ID: "file", Kind: "local_file", Path: dst.Path, Source: dst},
+	}
+	a.Components.Edges = []ComponentEdge{{ID: "link", From: "entry", To: "file", Source: src, Relation: "model_instruction", Basis: "explicit_request", Confidence: "literal", Activation: "potential_context"}}
+	a.Components.References = []ComponentReference{{ID: "link", ComponentID: "entry", TargetID: "file", Kind: "model_instruction", Source: src, Status: ReferenceResolved}}
+	a.Validation.Tasks = []AnalysisTask{
+		{Kind: "repository_inventory", Version: RepositoryVersion, Required: true, InputSHA256: hash},
+		{Kind: "repository_correlation", Version: RepositoryVersion, Required: true},
+		{Kind: "static_declaration", Version: RepositoryVersion, ComponentID: "entry", Required: true, Path: src.Path, InputSHA256: hash},
+		{Kind: "reference_resolution", Version: "1", ComponentID: "entry", ReferenceID: "link", Path: src.Path, Required: true, InputSHA256: hash},
+	}
+	return a
+}
+
+func TestRepositoryGraphRequiresBoundEvidence(t *testing.T) {
+	if err := validateRepositoryGraph(repositoryAnalysis()); err != nil {
+		t.Fatal(err)
+	}
+	for reason, alter := range map[string]func(*Analysis){
+		"incomplete repository inventory":    func(a *Analysis) { a.Repository.Enumerated = false },
+		"invalid repository component":       func(a *Analysis) { a.Components.Components[0].Source = nil },
+		"missing repository coverage":        func(a *Analysis) { a.Validation.Tasks = a.Validation.Tasks[1:] },
+		"invalid static declaration":         func(a *Analysis) { a.Repository.Entries[0].Gap = "unknown" },
+		"inconsistent inventory task":        func(a *Analysis) { a.Validation.Tasks[0].InputSHA256 = "other" },
+		"inconsistent static declaration":    func(a *Analysis) { a.Repository.Entries[0].Condition = "changed" },
+		"missing repository resolution task": func(a *Analysis) { a.Validation.Tasks = a.Validation.Tasks[:3] },
+		"unbound repository resolution task": func(a *Analysis) { a.Validation.Tasks[3].Path = "other" },
+		"unreferenced repository file node": func(a *Analysis) {
+			a.Validation.Tasks = a.Validation.Tasks[:3]
+			a.Components.Edges = nil
+			a.Components.References = nil
+		},
+		"invalid repository edge":       func(a *Analysis) { a.Components.Edges[0].Confidence = "" },
+		"edge and reference mismatch":   func(a *Analysis) { a.Components.Edges = nil },
+		"unverified local dependency":   func(a *Analysis) { a.Components.References[0].Status = ReferenceUnresolved },
+		"inconsistent repository graph": func(a *Analysis) { a.Repository.Targets = 2 },
+		"unbound repository policy":     func(a *Analysis) { a.Repository.Matches = []RepositoryMatch{{ID: "example"}} },
+		"invalid policy identity":       func(a *Analysis) { a.Inspection.Repository.Pack = "invalid" },
+	} {
+		t.Run(reason, func(t *testing.T) {
+			a := repositoryAnalysis()
+			alter(&a)
+			if err := validateRepositoryGraph(a); err == nil || err.Error() != reason {
+				t.Fatalf("expected %q, got %v", reason, err)
+			}
+		})
+	}
+}
+
+func TestRepositorySummaryBoundsAndEscaping(t *testing.T) {
+	a := repositoryAnalysis()
+	r := a.Repository
+	a.Components.Components[1].Path = "task`[link](path).sh"
+	e := &r.Entries[0]
+	e.Signals = []string{"linux"}
+	e.Scopes = []string{"project"}
+	e.Order = "sequence"
+	e.External = true
+	e.Gap = "unknown"
+	r.Entries = append(r.Entries, make([]RepositoryEntry, 64)...)
+	for range 33 {
+		r.Groups = append(r.Groups, RepositoryGroup{TargetID: "file", Sources: make([]string, 9)})
+	}
+	a.Inspection.Repository.Pack = "test"
+	r.Matches = []RepositoryMatch{{ID: "sample", ExceptionID: "reviewed", ExceptionUntil: 123}}
+	r.Previous = "approved"
+	r.Changes = &RepositoryDelta{Files: make([]string, 65), Changes: []RepositoryChange{{Kind: "target_changed"}}}
+	var b strings.Builder
+	writeRepository(&b, a, nil, true)
+	for _, part := range []string{"``task`[link](path).sh``", "1 more shared targets", " +1", "1 additional declarations", "1 additional changes", "order `sequence`", "inherits `project`", "gap `unknown`", "external runtime", "Signed policy", "Scoped exception", "target_changed"} {
+		if !strings.Contains(b.String(), part) {
+			t.Errorf("missing %q", part)
+		}
+	}
+}

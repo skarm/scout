@@ -74,6 +74,26 @@ func TestRepositoryStateLifecycle(t *testing.T) {
 	write("# changed\n")
 	repositoryCLI(t, 2, approve...)
 	write("# first\n")
+	// Exercise both lock failures without depending on concurrent scheduling.
+	lock := approved + ".lock"
+	for _, directory := range []bool{true, false} {
+		if directory {
+			if err := os.Mkdir(lock, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writeOperatorFixture(t, lock, []byte("occupied"))
+		}
+		if out := repositoryCLI(t, 2, approve...); len(out) != 0 {
+			t.Fatal("published approval while locked")
+		}
+		if _, err := os.Stat(approved); !os.IsNotExist(err) {
+			t.Fatalf("unexpected approval: %v", err)
+		}
+		if err := os.Remove(lock); err != nil {
+			t.Fatalf("lock was not preserved: %v", err)
+		}
+	}
 	repositoryCLI(t, 0, approve...)
 	repositoryCLI(t, 2, approve...)
 	repositoryCLI(t, 2, append(scan, "--save-candidate", approved, dir)...)
@@ -173,6 +193,26 @@ func TestRepositoryImplicitFileLimits(t *testing.T) {
 			if l.Capture.MaxFiles != 8192 || l.MaxCaptureFiles != 8192 {
 				t.Fatal(l)
 			}
+		}
+	}
+}
+
+func TestRepositoryHistoryRejectsInvalidReceipts(t *testing.T) {
+	dir := t.TempDir()
+	id := strings.Repeat("a", 32)
+	args := []string{"history", "--project-id", "demo", "--history-dir", dir}
+	path := filepath.Join(dir, id+".receipt.json")
+	valid := `{"schema":"scout.repository-receipt/v1","project":"demo","id":"` + id + `","finished":"2026-01-01T00:00:00Z","state":"complete","decision":"allow"}`
+	writeOperatorFixture(t, path, []byte(valid))
+	if !bytes.Contains(repositoryCLI(t, 0, args...), []byte(id)) {
+		t.Fatal("valid receipt missing")
+	}
+	for _, data := range []string{"{", strings.Replace(valid, id, strings.Repeat("b", 32), 1), strings.Replace(valid, "complete", "incomplete", 1), strings.Replace(valid, "allow", "unknown", 1)} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := repositoryCLI(t, 2, args...); len(got) != 0 {
+			t.Fatal("published partial history")
 		}
 	}
 }

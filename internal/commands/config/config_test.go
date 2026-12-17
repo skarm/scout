@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/santhosh-tekuri/jsonschema/v5"
+
 	"github.com/skarm/scout/internal/commands/config"
 
 	"github.com/skarm/scout"
@@ -130,6 +132,10 @@ func TestReviewConsentPrecedesCredentialLookup(t *testing.T) {
 	ro := got.Scanner.Review.Settings
 	if !ro.Enabled || !ro.AllowSourceUpload || !ro.QualityPolicy || ro.Timeout != 8*time.Second || ro.MaxRequests != 3 || ro.MaxInputBytes != 65536 || ro.MaxResponseBytes != 64<<10 {
 		t.Fatalf("review patch/defaults lost: %#v", ro)
+	}
+	got.Reviewer.Settings.MaxRequests = -1
+	if err := got.Resolve(lookup); err == nil || calls != 1 {
+		t.Fatalf("invalid override reached lookup: calls=%d err=%v", calls, err)
 	}
 }
 
@@ -458,5 +464,112 @@ func TestVersionedRulepackSettingsArePassive(t *testing.T) {
 		if _, err := config.Parse([]byte(bad), config.Grants{}); err == nil {
 			t.Fatal("ambiguous package settings accepted")
 		}
+	}
+}
+
+func TestBudgetPrecedenceAndSources(t *testing.T) {
+	settings := config.DefaultSettings()
+	settings.ExpandBudgets(18000, 0, 0, nil)
+	l := settings.Scanner.Limits
+	if l.Capture.MaxFiles != 18000 || l.MaxCaptureFiles != 18000 || l.MaxCaptureEntries != 36000 || l.Capture.MaxEntries != 36000 {
+		t.Fatalf("implicit entry limits: %+v", l)
+	}
+	s, err := config.Parse([]byte(`{"scan":{"coverage":"selected"},"limits":{"files":40,"entries":80,"size":8192,"per_target_files":8},"output":{"format":"markdown"},"repository":{"files":"activation","changes":"all"}}`), config.Grants{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Format != "markdown" || s.Files != "activation" || s.Changes != "all" {
+		t.Fatal("lost output or repository selection")
+	}
+	flags := map[string]bool{"max-files": true, "max-entries": true, "max-size": true, "workers": true}
+	s.ExpandBudgets(50, 60, 4096, flags)
+	l = s.Scanner.Limits
+	if l.MaxCaptureFiles != 40 || l.Capture.MaxFiles != 8 || l.MaxCaptureEntries != 60 || l.Capture.MaxEntries != 60 || l.MaxCaptureBytes != 4096 || l.Capture.MaxTotalBytes != 4096 || l.Capture.MaxFileBytes != 4096 {
+		t.Fatalf("merged budget: %+v", l)
+	}
+	sources := s.OptionSources(flags)
+	for key, want := range map[string]string{"max_files": "config", "max_entries": "cli", "max_size": "cli", "workers": "cli", "coverage": "config", "profile": "default", "per_target_entries": "derived", "per_target_files": "config"} {
+		if sources[key] != want {
+			t.Errorf("%s source=%q, want %q", key, sources[key], want)
+		}
+	}
+}
+
+func TestImplicitFileCountsRespectEntryLimits(t *testing.T) {
+	s := config.DefaultSettings()
+	s.ExpandBudgets(0, 12, 1024, nil)
+	s.BoundImplicitFiles(false, false)
+	l := s.Scanner.Limits
+	if l.Capture.MaxFiles != 12 || l.MaxCaptureFiles != 12 || l.MaxCaptureBytes != 1024 {
+		t.Fatalf("implicit counts: %+v", l)
+	}
+}
+
+func TestPolicyOnlyAndDocumentValidation(t *testing.T) {
+	p, path, err := config.ParsePolicy([]byte(`{"policy":{"baseline":"sample.json","fail_on":"critical"},"execution":{"timeout":"invalid"}}`))
+	if err != nil || p.FailAt != report.Critical || path != "sample.json" {
+		t.Fatalf("policy only: %+v %q %v", p, path, err)
+	}
+	if _, _, err := config.ParsePolicy([]byte("{")); err == nil {
+		t.Fatal("accepted malformed policy")
+	}
+	for _, input := range []string{`{"repository":{"files":"unknown"}}`, `{"repository":{"changes":"unknown"}}`, `{"output":{"format":"unknown"}}`} {
+		if _, err := config.Parse([]byte(input), config.Grants{}); err == nil {
+			t.Errorf("accepted %s", input)
+		}
+	}
+}
+
+func TestDefaultConfigMatchesSchema(t *testing.T) {
+	data, err := json.Marshal(config.Schema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, err := jsonschema.CompileString("config.json", string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		doc   string
+		valid bool
+	}{
+		{`{}`, true},
+		{`{"limits":{"size":"2MiB"},"scan":{"profile":"custom","checks":{"python":false}}}`, true},
+		{`{"scan":{"profile":"custom"}}`, false},
+		{`{"limits":{"size":"2MBs"}}`, false},
+	} {
+		var value any
+		if err := json.Unmarshal([]byte(tc.doc), &value); err != nil {
+			t.Fatal(err)
+		}
+		if err := schema.Validate(value); (err == nil) != tc.valid {
+			t.Errorf("%s: %v", tc.doc, err)
+		}
+	}
+}
+
+func TestConfiguredBudgetWithoutFlags(t *testing.T) {
+	s, err := config.Parse([]byte(`{"limits":{"files":5,"entries":10,"size":128}}`), config.Grants{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ExpandBudgets(0, 0, 0, nil)
+	c := s.Scanner.Limits.Capture
+	if c.MaxFiles != 5 || c.MaxEntries != 10 || c.MaxFileBytes != 128 || c.MaxTotalBytes != 128 {
+		t.Fatalf("configured limits: %+v", c)
+	}
+}
+
+func TestInvalidReviewerBudget(t *testing.T) {
+	_, err := config.Parse([]byte(`{"review":{"provider":"chat-completions","endpoint":"https://example.invalid","model":"fixture","max_requests":-1}}`), config.Grants{SourceUpload: true})
+	if err == nil || !strings.Contains(err.Error(), "invalid review limits") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestYAMLByteLimits(t *testing.T) {
+	s, err := config.Parse([]byte("limits:\n  size: 2MiB\n  file_size: 1MB\n"), config.Grants{})
+	if err != nil || s.Scanner.Limits.MaxCaptureBytes != 2<<20 || s.Scanner.Limits.Capture.MaxFileBytes != 1000000 {
+		t.Fatalf("limits: %+v %v", s.Scanner.Limits, err)
 	}
 }

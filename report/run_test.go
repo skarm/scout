@@ -550,3 +550,11 @@ func TestSelectedRulepackIdentityValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestSealRunRejectsUndeclaredRepository(t *testing.T) {
+	run := runFixture()
+	run.Targets[0].Analysis.Repository = &report.Repository{Scope: "full"}
+	if _, err := report.SealRun(run); err == nil || !strings.Contains(err.Error(), "unexpected repository analysis") {
+		t.Fatalf("unexpected validation result: %v", err)
+	}
+}

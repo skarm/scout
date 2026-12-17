@@ -26,6 +26,9 @@ func TestScopeIndexKeepsNamespacesBoundariesAndStableTieOrder(t *testing.T) {
 		makeScope("right", "right", "pkg"),
 		makeScope("root", "left", "."),
 	}
+	undescribed := makeScope("earliest", "left", "pkg")
+	undescribed.described = false
+	scopes = append(scopes, undescribed)
 	index := indexToolScopes(scopes)
 	for _, tc := range []struct{ namespace, name, want string }{
 		{namespace: "left", name: "pkg/run.py", want: "first"},

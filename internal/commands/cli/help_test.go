@@ -83,3 +83,14 @@ func TestRejectMalformedOptions(t *testing.T) {
 		t.Fatal("did not preserve operand")
 	}
 }
+
+func TestGeneratorsReportWriteFailure(t *testing.T) {
+	for _, cmd := range []string{"generate docs", "generate schema", "generate config-schema", "completion bash", "completion zsh", "completion fish"} {
+		t.Run(cmd, func(t *testing.T) {
+			var diag bytes.Buffer
+			if code := cli.Run(t.Context(), strings.Fields(cmd), failWriter{}, &diag); code != 2 || diag.Len() != 0 {
+				t.Fatalf("broken output: code=%d stderr=%s", code, &diag)
+			}
+		})
+	}
+}

@@ -333,9 +333,7 @@ func (d document) apply(s *Settings) error {
 		s.captureFilesSet = d.Limits.MaxFiles != nil
 		s.runFilesSet = d.Limits.MaxCaptureFiles != nil
 
-		if err := d.Limits.apply(&s.Scanner.Limits); err != nil {
-			return err
-		}
+		d.Limits.apply(&s.Scanner.Limits)
 	}
 
 	return d.applyPolicyAndSignatures(s)
@@ -470,7 +468,7 @@ func (s *Settings) BoundImplicitFiles(targetFlag, runFlag bool) {
 	}
 }
 
-func (p *limits) apply(l *scout.Limits) error {
+func (p *limits) apply(l *scout.Limits) {
 	{
 		c := p
 		assign(&l.Capture.MaxEntries, c.MaxEntries)
@@ -502,8 +500,6 @@ func (p *limits) apply(l *scout.Limits) error {
 	assign(&l.MaxCaptureFiles, p.MaxCaptureFiles)
 	assign(&l.MaxCaptureEntries, p.MaxCaptureEntries)
 	assign(&l.MaxServiceRequests, p.MaxServiceRequests)
-
-	return nil
 }
 
 func (p *vulnerabilities) apply(s *Settings, grants Grants) error {

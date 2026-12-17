@@ -165,3 +165,18 @@ func TestRepositorySignatureCaptureLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestRepositoryTargetContract(t *testing.T) {
+	root := t.TempDir()
+	target, err := RepositoryPath(root, RepositoryOptions{ProjectID: "example"})
+	if err != nil || target.repositoryPlan().Scope != "full" || target.repositoryPlan().Project != "example" {
+		t.Fatal(target, err)
+	}
+	for _, tc := range []struct{ path, scope, project string }{
+		{"", "", ""}, {root, "unknown", ""}, {"https://example.invalid/repo", "full", ""}, {root, "activation", "a/b"}, {root, "full", strings.Repeat("x", 129)},
+	} {
+		if _, err := RepositoryPath(tc.path, RepositoryOptions{Scope: tc.scope, ProjectID: tc.project}); err == nil {
+			t.Errorf("accepted %+v", tc)
+		}
+	}
+}

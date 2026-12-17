@@ -528,3 +528,54 @@ func TestUpdateRequiresEveryMatchingFileCheckToSucceed(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryDeltaFollowsTransitiveCalls(t *testing.T) {
+	a := report.Analysis{Repository: &report.Repository{Entries: []report.RepositoryEntry{
+		{ID: "a", Key: "start"}, {ID: "b", Key: "build"}, {ID: "c", Key: "script", Root: "lib"},
+	}}}
+	a.Components.Components = []report.Component{
+		{ID: "a", Path: "tasks.json"}, {ID: "b", Path: "tasks.json"}, {ID: "c", Path: "lib/run.sh", Host: "local-script"}, {ID: "d", Path: "lib/ref.sh"},
+	}
+	a.Components.Edges = []report.ComponentEdge{
+		{From: "a", To: "b", Relation: "depends_on"},
+		{From: "b", To: "c", Relation: "implementation", ResolutionBase: "lib"},
+		{From: "c", To: "d", Relation: "script_import", ResolutionBase: "lib"},
+	}
+	before := update.IndexRepository(a)
+	before.Files = []report.File{{Path: "lib/ref.sh", SHA256: "first"}}
+	after := update.IndexRepository(a)
+	after.Files = []report.File{{Path: "lib/ref.sh", SHA256: "second", Executable: true}}
+	if d := update.RepositoryChanges(before, before); len(d.Files)+len(d.Changes) != 0 {
+		t.Fatal(d)
+	}
+	d := update.RepositoryChanges(before, after)
+	if !slices.Equal(d.Files, []string{"lib/ref.sh"}) || len(d.Changes) != 4 || d.Changes[0].Kind != "executable_changed" {
+		t.Fatal(d)
+	}
+	for i, want := range []string{"script", "build", "start"} {
+		c := d.Changes[i+1]
+		if c.Key != want || c.Kind != "dependency_changed" || c.Target != []string{"lib/ref.sh", "lib/run.sh", "tasks.json"}[i] {
+			t.Fatalf("dependency %s: %+v", want, c)
+		}
+	}
+}
+
+func TestRepositoryDeclarationChanges(t *testing.T) {
+	for _, tc := range []struct{ kind, event, want string }{
+		{"permissions", "", "permissions_changed"},
+		{"workflow", "events", "events_changed"},
+		{"workflow", "defaults", "defaults_changed"},
+		{"workflow", "env", "env_changed"},
+		{"step", "run", "step_changed"},
+		{"task", "manual", "declaration_changed"},
+	} {
+		item := update.Declaration{Kind: tc.kind, Event: tc.event, Key: "entry", Fingerprint: "first"}
+		before := update.RepositoryIndex{Declarations: []update.Declaration{item}}
+		item.Fingerprint = "second"
+		after := update.RepositoryIndex{Declarations: []update.Declaration{item}}
+		d := update.RepositoryChanges(before, after)
+		if len(d.Changes) != 1 || d.Changes[0].Kind != tc.want {
+			t.Errorf("%s: %+v", tc.want, d)
+		}
+	}
+}

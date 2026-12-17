@@ -12,6 +12,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/syntax/parse"
+	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/report"
 )
 
@@ -204,4 +205,30 @@ func metadataNode(t *testing.T, text string) *jsonconfig.Node {
 		t.Fatal(err)
 	}
 	return n
+}
+
+func TestRepositoryMetadataRecognizesOnlyAdapterFields(t *testing.T) {
+	for host, key := range map[string]string{
+		"github-workflow": "jobs", "github-action": "runs", report.HostCodex: "notify", report.HostCopilotCLI: "applyTo", report.HostCursor: "globs", report.HostClaudeCode: "paths",
+	} {
+		if !repositoryField(host, key) || repositoryField(host, "unknown") || repositoryField("unknown", key) {
+			t.Errorf("%s field %s", host, key)
+		}
+	}
+}
+
+func TestWorkflowPermissionTypes(t *testing.T) {
+	// The normalized mapping is shared by the JSON and YAML frontends.
+	const text = `{"permissions":{"contents":"read","checks":false},"jobs":{}}`
+	a := artifact.NewFile(".github/workflows/test.yml", []byte(text), false)
+	d := document.NewRepositoryCache(parse.Defaults()).Document(t.Context(), a, "")
+	view, err := source.NewView(text, []source.Span{{Start: 0, End: len(text)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := report.MetadataFile{Path: a.Metadata().Path}
+	collectFields(d, document.Unit{View: view}, metadataNode(t, text), &field, true)
+	if !slices.Contains(field.Issues, "permission_type_unverified") || slices.Contains(field.Issues, "uninterpreted_field") {
+		t.Fatalf("workflow fields: %+v", field)
+	}
 }

@@ -126,3 +126,12 @@ func TestRepositoryUnifiedValidation(t *testing.T) {
 		t.Fatal("missing size options")
 	}
 }
+
+func TestScanRequiresReadableExtraRules(t *testing.T) {
+	root := t.TempDir()
+	var out, diag bytes.Buffer
+	args := []string{"scan", "--yara", filepath.Join(t.TempDir(), "missing.yar"), root}
+	if code := cli.Run(t.Context(), args, &out, &diag); code != 2 || out.Len() != 0 || !bytes.Contains(diag.Bytes(), []byte("cannot read extra rules")) {
+		t.Fatalf("code=%d stdout=%d stderr=%.150s", code, out.Len(), diag.String())
+	}
+}

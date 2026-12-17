@@ -780,3 +780,20 @@ func TestEmptyZIPDirectoryDoesNotClaimVerifiedNamespaceForPreamble(t *testing.T)
 		})
 	}
 }
+
+func TestRepositoryJSONCExtractionIsPathScoped(t *testing.T) {
+	const text = "{\n // ignored\n \"key\": \"https://example.invalid/path\",\n}"
+	for _, tc := range []struct {
+		name        string
+		repo, valid bool
+	}{
+		{".vscode/tasks.json", true, true},
+		{".vscode/tasks.json", false, false},
+		{"data.json", true, false},
+	} {
+		r, err := extract.ExpandStatic(t.Context(), []artifact.File{artifact.NewFile(tc.name, []byte(text), false)}, report.DefaultExtractionLimits(), tc.repo)
+		if err != nil || issue(r, "extraction_invalid_or_unsupported") == tc.valid || tc.valid && !contains(r, "https://example.invalid/path") {
+			t.Errorf("%+v: %v %+v", tc, err, r.Diagnostics)
+		}
+	}
+}

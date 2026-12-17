@@ -631,3 +631,20 @@ func TestPlanningPreservesCallerCatalogAndBindsVersions(t *testing.T) {
 		t.Fatalf("rule identity lost after sorting: %+v", updated.Tasks)
 	}
 }
+
+func TestStaticLedgerRequiresInventoryAndEveryDeclaration(t *testing.T) {
+	g := report.ComponentGraph{Components: []report.Component{{ID: "entry", Path: "AGENTS.md", Source: &report.SourceRef{SHA256: "content"}}}}
+	for _, tc := range []struct {
+		enumerated bool
+		gap        string
+		want       report.Completeness
+	}{
+		{true, "", "complete"}, {false, "", "partial"}, {true, "unknown", "partial"},
+	} {
+		r := &report.Repository{Enumerated: tc.enumerated, IndexSHA256: "index", Entries: []report.RepositoryEntry{{ID: "entry", Gap: tc.gap}}}
+		result := validation.NewStatic(nil, nil, g, validation.MaxTasks, false, r).Finalize()
+		if len(result.Tasks) != 4 || result.Tasks[2].InputSHA256 != "content" || result.Tasks[3].Kind != "semantic_review" || result.Completeness != tc.want {
+			t.Fatalf("%+v: %+v", tc, result)
+		}
+	}
+}

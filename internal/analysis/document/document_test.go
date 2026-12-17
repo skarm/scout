@@ -8,6 +8,7 @@ import (
 
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/source"
 )
 
@@ -259,5 +260,18 @@ func TestIndentedContext(t *testing.T) {
 				t.Fatalf("got %s/%s, want %s/%s", kind, lang, tc.kind, tc.lang)
 			}
 		})
+	}
+}
+
+func TestRepositoryCacheIsScopedToOneCapture(t *testing.T) {
+	cache := document.NewRepositoryCache(parse.Defaults())
+	f := artifact.NewFile("AGENTS.md", []byte("captured"), false)
+	next := artifact.NewFile("AGENTS.md", []byte("next"), false)
+	cache.Document(t.Context(), f, "")
+	if got := cache.Document(t.Context(), next, "").Artifact().Content(); got != "captured" {
+		t.Fatal(got)
+	}
+	if got := document.NewRepositoryCache(parse.Defaults()).Document(t.Context(), next, "").Artifact().Content(); got != "next" {
+		t.Fatal(got)
 	}
 }

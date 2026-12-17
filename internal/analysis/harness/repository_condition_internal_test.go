@@ -15,3 +15,14 @@ func FuzzRepositoryCondition(f *testing.F) {
 		}
 	})
 }
+
+func TestRepositoryConditionBoundaries(t *testing.T) {
+	for condition, valid := range map[string]bool{
+		"${{ github.ref != 'main' && success() }}": true,
+		"${{ true": false, "": false, "unknown.name == 'a'": false, "github.actor == actor": false,
+	} {
+		if supportedCondition(condition) != valid {
+			t.Errorf("condition %q", condition)
+		}
+	}
+}
