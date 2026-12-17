@@ -65,34 +65,40 @@ func (p *packSelection) bind(fs *flag.FlagSet) {
 	fs.StringVar(&p.pin.SHA256, "pack-sha256", "", "expected payload SHA-256")
 }
 
-func (p *packSelection) load(ctx context.Context, inputs []string) ([]byte, error) {
+type loadedPack struct {
+	data   []byte
+	events []activationEvent
+}
+
+func (p *packSelection) load(ctx context.Context, inputs []string) (loadedPack, error) {
 	key, err := readTrusted(p.key, inputs, attestation.MaxTrustedKeyBytes)
 	if err != nil {
-		return nil, errors.New("cannot read operator package key")
+		return loadedPack{}, errors.New("cannot read operator package key")
 	}
 
 	p.keyHash = artifact.Hash(key)
 
-	var data []byte
+	var loaded loadedPack
 
 	if p.store != "" {
 		s, readErr := readPackStore(p.store, inputs)
 		if readErr != nil {
-			return nil, readErr
+			return loadedPack{}, readErr
 		}
 
-		data, err = p.selected(s.Current)
+		loaded.events = s.Events
+		loaded.data, err = p.selected(s.Current)
 	} else {
-		data, err = readTrusted(p.file, inputs, repopack.MaxBytes)
+		loaded.data, err = readTrusted(p.file, inputs, repopack.MaxBytes)
 	}
 
 	if err != nil {
-		return nil, errors.New("cannot read operator package")
+		return loadedPack{}, errors.New("cannot read operator package")
 	}
 
-	p.verified, err = repopack.Verify(ctx, data, key, p.pin, time.Now())
+	p.verified, err = repopack.Verify(ctx, loaded.data, key, p.pin, time.Now())
 
-	return data, err
+	return loaded, err
 }
 
 func (r *request) configurePack(ctx context.Context) error {
@@ -182,13 +188,13 @@ func repositoryPackCommand(ctx context.Context, args []string, stdout, stderr io
 		return usageError(stderr, "unexpected positional argument")
 	}
 
-	data, err := p.load(ctx, nil)
+	loaded, err := p.load(ctx, nil)
 	if err != nil {
 		return usageError(stderr, err.Error())
 	}
 
 	if args[0] == "import" {
-		if err = writeNewRepositoryFile(ctx, dest, []string{p.sourcePath(), p.key}, data); err != nil {
+		if err = writeNewRepositoryFile(ctx, dest, []string{p.sourcePath(), p.key}, loaded.data); err != nil {
 			return usageError(stderr, err.Error())
 		}
 	}

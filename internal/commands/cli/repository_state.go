@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -21,7 +20,6 @@ import (
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/distribution/attestation"
 	"github.com/skarm/scout/internal/repostate"
-	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/policy"
 	"github.com/skarm/scout/report"
 )
@@ -264,15 +262,8 @@ func (r *request) saveRecords(ctx context.Context, d report.Document) error {
 func readReceipt(path string) (repositoryReceipt, error) {
 	var v repositoryReceipt
 
-	data, err := readTrusted(path, nil, 8192)
-	if err != nil || jsonconfig.ValidateSavedJSON(data) != nil {
-		return v, errors.New("invalid receipt JSON")
-	}
-
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-
-	if dec.Decode(&v) != nil || v.Schema != receiptSchema || v.Adapter != report.RepositoryAdapter || v.Project == "" || len(v.ID) != 32 || v.ID+".receipt.json" != filepath.Base(path) {
+	err := readTrustedJSON(path, nil, 8192, &v)
+	if err != nil || v.Schema != receiptSchema || v.Adapter != report.RepositoryAdapter || v.Project == "" || len(v.ID) != 32 || v.ID+".receipt.json" != filepath.Base(path) {
 		return v, errors.New("invalid receipt identity")
 	}
 

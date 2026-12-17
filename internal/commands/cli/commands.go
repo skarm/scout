@@ -73,7 +73,7 @@ func routes() []command {
 	add("state history", "[flags]", repositoryHistory, standardFlags)
 	add("pack create", "[flags]", createRulepack, standardFlags)
 	group("pack", "import", repositoryPackCommand)
-	add("pack inspect", "[flags] FILE | --pack-store DIR [flags]", inspectPolicy, standardFlags)
+	add("pack inspect", "[flags] FILE | --pack-store FILE [flags]", inspectPolicy, standardFlags)
 	add("pack inspect --type rules", "[flags] FILE", inspectRulepack, standardFlags)
 	group("pack", "activate rollback update audit", managePack)
 	add("pack trial", "[flags]", trialPack, standardFlags)

@@ -161,3 +161,19 @@ options:
 		t.Fatalf("%s %v: %.500v", name, opts, err)
 	}
 }
+
+func TestCLIContractRepositoryReference(t *testing.T) {
+	catalog := commands(t.Context())
+	inline := regexp.MustCompile("`scout ([^`\n]+)`")
+	for _, file := range []string{"docs/reference/repository.md", "docs/reference/repository.ru.md"} {
+		refs := inline.FindAllStringSubmatch(string(contractFile(t, file)), -1)
+		if len(refs) == 0 {
+			t.Errorf("%s: missing command references", file)
+		}
+		for _, ref := range refs {
+			if _, ok := catalog[ref[1]]; !ok {
+				t.Errorf("%s: unknown command %s", file, ref[0])
+			}
+		}
+	}
+}

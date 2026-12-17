@@ -128,6 +128,20 @@ func TestRepositoryPackAdministration(t *testing.T) {
 	if json.Unmarshal(reportData, &d) != nil || d.Validate() != nil || d.Run.Plan.Repository.PackVersion != 3 {
 		t.Fatal("managed policy not bound")
 	}
+	raw, err := os.ReadFile(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range [][]byte{
+		bytes.Replace(raw, []byte("scout.repository-pack-store/v1"), []byte("unknown"), 1),
+		bytes.Replace(raw, []byte(`"current":{`), []byte(`"current":{"unknown":true,`), 1),
+		bytes.Replace(raw, []byte(`"audit":[{`), []byte(`"audit":[{"unknown":true,`), 1),
+	} {
+		writeOperatorFixture(t, store, invalid)
+		if len(get("audit", three, 2)) != 0 {
+			t.Fatal("published audit for invalid store")
+		}
+	}
 }
 
 func TestRepositoryPackTrialAndExceptions(t *testing.T) {

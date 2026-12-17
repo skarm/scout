@@ -15,7 +15,6 @@ import (
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/distribution/attestation"
 	"github.com/skarm/scout/internal/distribution/repopack"
-	"github.com/skarm/scout/internal/syntax/jsonconfig"
 )
 
 const (
@@ -50,8 +49,8 @@ type packStore struct {
 func readPackStore(path string, inputs []string) (packStore, error) {
 	var s packStore
 
-	data, err := readTrusted(path, inputs, storeLimit)
-	if err != nil || jsonconfig.ValidateSavedJSON(data) != nil || json.Unmarshal(data, &s) != nil || s.Schema != storeSchema || len(s.Events) == 0 || len(s.Events) > 4096 {
+	err := readTrustedJSON(path, inputs, storeLimit, &s)
+	if err != nil || s.Schema != storeSchema || len(s.Events) == 0 || len(s.Events) > 4096 {
 		return s, errors.New("invalid or missing operator package store")
 	}
 
@@ -112,12 +111,12 @@ func managePack(ctx context.Context, args []string, w, stderr io.Writer) int {
 	}
 
 	if args[0] == "audit" {
-		if _, err := c.load(ctx, nil); err != nil {
+		loaded, err := c.load(ctx, nil)
+		if err != nil {
 			return usageError(stderr, err.Error())
 		}
 
-		s, err := readPackStore(c.store, nil)
-		if err != nil || writeStructured(w, "json", s.Events) != nil {
+		if writeStructured(w, "json", loaded.events) != nil {
 			return 2
 		}
 

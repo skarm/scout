@@ -13,7 +13,7 @@ Usage:
   scout state history [flags]
   scout pack create [flags]
   scout pack import [flags]
-  scout pack inspect [flags] FILE | --pack-store DIR [flags]
+  scout pack inspect [flags] FILE | --pack-store FILE [flags]
   scout pack inspect --type rules [flags] FILE
   scout pack activate [flags]
   scout pack rollback [flags]

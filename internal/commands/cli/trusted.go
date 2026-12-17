@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"github.com/skarm/scout/fetch"
 	"github.com/skarm/scout/internal/capture/rootfs"
 	"github.com/skarm/scout/internal/commands/output"
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/osv"
 )
 
@@ -156,4 +159,20 @@ func readTrustedSized(reader io.Reader, size int64) ([]byte, error) {
 	tail, err := io.ReadAll(reader)
 
 	return append(data, tail...), err
+}
+
+func readTrustedJSON(name string, inputs []string, limit int, dst any) error {
+	data, err := readTrusted(name, inputs, limit)
+	if err != nil {
+		return err
+	}
+
+	if err := jsonconfig.ValidateSavedJSON(data); err != nil {
+		return err
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+
+	return dec.Decode(dst)
 }
