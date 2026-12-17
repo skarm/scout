@@ -96,7 +96,7 @@ func Parse(data []byte) (Record, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 
-	if decoder.Decode(&r) != nil || r.Schema != Schema || r.Project == "" || len(r.Project) > 128 || r.Adapter != report.RepositoryAdapter && r.Adapter != "static-worktree/3" && r.Adapter != "static-worktree/2" && r.Adapter != report.RepositoryVersion || r.Scope != "full" && r.Scope != "activation" || r.checksum() != r.Digest || r.Approved && !r.approvable() {
+	if decoder.Decode(&r) != nil || r.Schema != Schema || r.Project == "" || len(r.Project) > 128 || r.Adapter != report.RepositoryAdapter || r.Scope != "full" && r.Scope != "activation" || r.checksum() != r.Digest || r.Approved && !r.approvable() {
 		return Record{}, errors.New("invalid repository state or digest")
 	}
 

@@ -11,7 +11,7 @@ const (
 	// RepositoryVersion identifies the repository evidence schema.
 	RepositoryVersion = "scout.repository/v1"
 	// RepositoryAdapter identifies the static interpretation rules for compatible comparisons.
-	RepositoryAdapter = "static-worktree/4"
+	RepositoryAdapter = "static-worktree/5"
 )
 
 // RepositoryPlan describes the caller-selected static contract.

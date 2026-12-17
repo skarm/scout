@@ -665,6 +665,10 @@ func (s Settings) OptionSources(flags map[string]bool) map[string]string {
 		add(field, name, s.configured[name], false)
 	}
 
+	if flags["profile"] && s.Scanner.Profile != scout.Custom && !flags["checks"] {
+		sources["checks"] = "derived"
+	}
+
 	defaults := scout.DefaultOptions().Limits
 	b := s.Scanner.Limits
 	add("per_target_files", "per-target-files", l.MaxFiles != nil, b.Capture.MaxFiles != defaults.Capture.MaxFiles)

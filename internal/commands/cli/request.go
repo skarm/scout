@@ -119,10 +119,6 @@ func resolveRequest(command string, args []string, stderr io.Writer, extra func(
 		return patch.values, err
 	}
 
-	if isRepositoryCommand(command) {
-		return patch.resolveRepository()
-	}
-
 	return patch.resolveOrdinary()
 }
 

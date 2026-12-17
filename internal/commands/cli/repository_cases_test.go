@@ -275,3 +275,46 @@ func TestRepositoryScriptWorkingDirectories(t *testing.T) {
 		t.Fatal(changes)
 	}
 }
+
+func TestRepositoryOverrideIsLocalToCodexR07(t *testing.T) {
+	root := worktree(t, map[string]string{
+		"CLAUDE.md":          "@AGENTS.md\n",
+		"AGENTS.md":          "Run sh ./check.sh\n",
+		"AGENTS.override.md": "Replacement\n",
+		"check.sh":           "# inert\n",
+	})
+	a := staticReport(t, 1, root).Run.Targets[0].Analysis
+	seen := map[string]bool{}
+	for i, e := range a.Repository.Entries {
+		node := a.Components.Components[i]
+		if node.Path != "AGENTS.md" || e.Event != "model_request" {
+			continue
+		}
+		seen[node.Host] = true
+		if e.Review != (node.Host == report.HostClaudeCode) || (e.Condition == "overridden_in_directory") != (node.Host == report.HostCodex) {
+			t.Errorf("%s: %+v", node.Host, e)
+		}
+	}
+	if !seen[report.HostClaudeCode] || !seen[report.HostCodex] {
+		t.Fatalf("missing interpretation: %v", seen)
+	}
+}
+
+func TestRepositoryInheritedTaskDirectoryR05R09(t *testing.T) {
+	root := worktree(t, map[string]string{
+		".vscode/tasks.json": `{"options":{"cwd":"tools"},"tasks":[{"label":"build","command":"sh ./build.sh"}]}`,
+		"build.sh":           "# unrelated\n",
+	})
+	a := staticReport(t, 2, root).Run.Targets[0].Analysis
+	if len(a.Components.References) != 1 || a.Components.References[0].Status != report.ReferenceUnresolved {
+		t.Fatalf("missing inherited target: %+v", a.Components.References)
+	}
+	if err := os.Mkdir(filepath.Join(root, "tools"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeOperatorFixture(t, filepath.Join(root, "tools", "build.sh"), []byte("# implementation\n"))
+	a = staticReport(t, 0, root).Run.Targets[0].Analysis
+	if len(a.Components.Edges) != 1 || a.Components.Components[1].Path != "tools/build.sh" || a.Repository.Outside != 1 {
+		t.Fatalf("task graph: %+v", a.Components)
+	}
+}

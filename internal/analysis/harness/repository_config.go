@@ -1,11 +1,13 @@
 package harness
 
 import (
+	"cmp"
 	"net/url"
 	"path"
 	"strings"
 
 	"github.com/skarm/scout/internal/agentconfig"
+	"github.com/skarm/scout/internal/analysis/metadata"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/report"
 
@@ -108,6 +110,8 @@ func (f *repoFile) hooksConfig(hooks *jsonconfig.Node, disabled bool) {
 
 		for _, group := range event.Value.Elements {
 			handlers := []*jsonconfig.Node{group}
+			groupHash := ""
+
 			if nested := group.Get("hooks"); nested != nil {
 				if nested.Kind != jsonconfig.KindArray {
 					f.invalid("invalid_hook_group")
@@ -115,10 +119,20 @@ func (f *repoFile) hooksConfig(hooks *jsonconfig.Node, disabled bool) {
 				}
 
 				handlers = nested.Elements
+				// Hash group conditions once, excluding sibling handlers.
+				context := jsonconfig.Node{Kind: jsonconfig.KindObject}
+
+				for _, m := range group.Members {
+					if m.Key != "hooks" {
+						context.Members = append(context.Members, m)
+					}
+				}
+
+				groupHash = metadata.CanonicalHash(&context)
 			}
 
 			for _, h := range handlers {
-				f.hookHandler(h, event.Key, disabled)
+				f.hookHandler(h, event.Key, groupHash, disabled)
 			}
 		}
 	}
@@ -187,7 +201,7 @@ func (f *repoFile) workspaceTasks(root *jsonconfig.Node, base string) {
 	}
 
 	for _, t := range root.GetOrEmpty("tasks").Elements {
-		f.task(t, base)
+		f.task(t, root, base)
 	}
 }
 
@@ -221,7 +235,7 @@ func (f *repoFile) debugTasks(root *jsonconfig.Node, tasks string) {
 	}
 }
 
-func (f *repoFile) task(t *jsonconfig.Node, base string) {
+func (f *repoFile) task(t, defaults *jsonconfig.Node, base string) {
 	event, condition := "manual", "user_request"
 
 	runOn := t.Get("runOptions").Get("runOn")
@@ -276,37 +290,31 @@ func (f *repoFile) task(t *jsonconfig.Node, base string) {
 		f.gap(i, "task_command_missing")
 	}
 
-	f.taskCommands(t, base, i)
+	f.taskCommands(t, defaults, base, i)
 }
 
-func (f *repoFile) taskCommands(t *jsonconfig.Node, base string, i int) {
+func (f *repoFile) taskCommands(t, defaults *jsonconfig.Node, base string, i int) {
+	taskDir := t.Get("options").Get("cwd")
+	commonDir := defaults.Get("options").Get("cwd")
+
 	for _, platform := range []string{"", "windows", "linux", "osx"} {
-		v := t
+		var variant, platformDir *jsonconfig.Node
 		if platform != "" {
-			v = t.Get(platform)
-			if v == nil {
+			variant = t.Get(platform)
+
+			platformDir = defaults.Get(platform).Get("options").Get("cwd")
+			if variant == nil && (taskDir != nil || platformDir == nil) {
 				continue
 			}
 		}
 
-		cmd := v.Get("command")
-		if cmd == nil {
-			cmd = t.Get("command")
-		}
-
+		cmd := cmp.Or(variant.Get("command"), t.Get("command"))
 		if cmd == nil {
 			continue
 		}
 
-		args := v.Get("args")
-		if args == nil {
-			args = t.Get("args")
-		}
-
-		cwd := v.Get("options").Get("cwd")
-		if cwd == nil {
-			cwd = t.Get("options").Get("cwd")
-		}
+		args := cmp.Or(variant.Get("args"), t.Get("args"))
+		cwd := cmp.Or(variant.Get("options").Get("cwd"), taskDir, platformDir, commonDir)
 
 		dir := f.cwd(i, base, cwd)
 		if platform != "" {
@@ -419,7 +427,7 @@ func (f *repoFile) lifecycle(key string, v *jsonconfig.Node) {
 	}
 }
 
-func (f *repoFile) hookHandler(h *jsonconfig.Node, event string, disabled bool) {
+func (f *repoFile) hookHandler(h *jsonconfig.Node, event, groupHash string, disabled bool) {
 	condition := "event_and_client_trust"
 	if disabled || h.GetOrEmpty("disabled").Bool {
 		condition = "disabled"
@@ -435,6 +443,11 @@ func (f *repoFile) hookHandler(h *jsonconfig.Node, event string, disabled bool) 
 	}
 
 	i := f.entry(c, "hook", event, condition, condition != "disabled")
+	if i < 0 {
+		return
+	}
+
+	f.report.Entries[i].Fingerprint = identity(groupHash, metadata.CanonicalHash(h))
 	if c == nil || c.Kind != jsonconfig.KindString || h.Get("type") != nil && h.Get("type").String != "command" {
 		f.gap(i, "unsupported_hook")
 		return

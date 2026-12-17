@@ -359,6 +359,9 @@ func TestNamedProfilesReplaceConfiguredCustomChecks(t *testing.T) {
 			if string(r.settings.Scanner.Profile) != profile || r.settings.Scanner.Checks != nil {
 				t.Fatalf("requested %s, got %s with checks %+v", profile, r.settings.Scanner.Profile, r.settings.Scanner.Checks)
 			}
+			if got := r.settings.OptionSources(r.settingsFlags)["checks"]; got != "derived" {
+				t.Fatalf("checks source %q", got)
+			}
 			if StandardProfileAvailable() {
 				scanner, err := scout.New(context.Background(), r.settings.Scanner)
 				if err != nil {

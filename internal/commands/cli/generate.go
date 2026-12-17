@@ -300,12 +300,17 @@ _scout() {
 	}
 
 	if fish {
-		b.WriteString(`    end
+		b.WriteString(`    case '*'
+      if not string match -qr '^-.+' -- "$arg"
+        return 1
+      end
+    end
   end
   switch (string trim -- "$route $prev")
 `)
 	} else {
-		b.WriteString(`    esac
+		b.WriteString(`      *) if [[ $arg != -?* ]]; then route=''; prev='--'; break; fi;;
+    esac
   done
   case "$route${prev:+ $prev}" in
 `)

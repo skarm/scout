@@ -271,3 +271,34 @@ func TestRepositoryClientHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestRepositoryHookFingerprintR11(t *testing.T) {
+	fingerprint := func(permission, matcher, sibling string) string {
+		t.Helper()
+		r, _ := repositoryGraph(t, map[string]string{
+			".claude/settings.json": `{"permissions":{"allow":["` + permission + `"]},"hooks":{"PreToolUse":[{"matcher":"` + matcher + `","hooks":[{"type":"command","command":"echo first"},{"type":"command","command":"echo ` + sibling + `"}]}]}}`,
+		})
+		if len(r.Entries) != 3 || r.Entries[0].Event != "PreToolUse" || r.Entries[0].Gap != "" {
+			t.Fatal(r.Entries)
+		}
+		return r.Entries[0].Fingerprint
+	}
+	initial := fingerprint("Read", "Edit", "second")
+	if initial != fingerprint("Write", "Edit", "third") {
+		t.Fatal("unrelated field changed first hook")
+	}
+	if initial == fingerprint("Read", "Read", "second") {
+		t.Fatal("matcher change lost")
+	}
+}
+
+func TestRepositoryPlatformTaskDirectoryR09(t *testing.T) {
+	r, g := repositoryGraph(t, map[string]string{
+		".vscode/tasks.json": `{"options":{"cwd":"default"},"linux":{"options":{"cwd":"linux"}},"tasks":[{"label":"build","command":"sh ./build.sh"},{"label":"check","command":"sh ./check.sh","options":{"cwd":"local"},"linux":{"options":{"cwd":"override"}}}]}`,
+		"default/build.sh":   "# generic", "linux/build.sh": "# platform",
+		"local/check.sh": "# local", "override/check.sh": "# override",
+	})
+	if len(g.Edges) != 4 || len(r.Entries) != 2 || r.Entries[0].Gap != "" || r.Entries[1].Gap != "" {
+		t.Fatalf("platform references: %+v", g.References)
+	}
+}

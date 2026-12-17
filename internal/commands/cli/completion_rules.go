@@ -244,6 +244,17 @@ func (c catalog) filterChoices(b *strings.Builder, shell string) {
 
 func addMarkers(cases map[string][]string, o option, alias, want string) {
 	key := o.name
+	if alias == o.short && o.shortValue != "" {
+		switch want {
+		case "":
+			cases["@"+key] = append(cases["@"+key], alias)
+		case o.shortValue:
+			cases[key+"="+want] = append(cases[key+"="+want], alias)
+		}
+
+		return
+	}
+
 	if want == "" {
 		cases["@"+key] = append(cases["@"+key], alias+"=*")
 		if o.boolean {

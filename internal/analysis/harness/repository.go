@@ -340,7 +340,7 @@ func (b *RepositoryBuilder) overrides(files map[string]report.File) {
 		b.inherited(i, files)
 
 		n := &b.graph.Components[i]
-		if path.Base(n.Path) == "AGENTS.md" && files[path.Join(path.Dir(n.Path), "AGENTS.override.md")].Size > 0 {
+		if n.Host == report.HostCodex && path.Base(n.Path) == "AGENTS.md" && files[path.Join(path.Dir(n.Path), "AGENTS.override.md")].Size > 0 {
 			b.report.Entries[i].Condition = "overridden_in_directory"
 			n.Activation = "overridden_in_directory"
 			b.report.Entries[i].Review = false

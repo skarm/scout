@@ -150,7 +150,7 @@ function __scout_words
       set seen "$seen"'@extract-size|--extract-size|'
     case '--fail-on=*'
       set seen "$seen"'@fail-on|--fail-on|'
-    case '--files=*' '-A=*'
+    case '--files=*' '-A'
       set seen "$seen"'@files|--files|-A|'
     case '--fingerprint=*'
       set seen "$seen"'@fingerprint|--fingerprint|'
@@ -650,6 +650,10 @@ function __scout_words
       set route 'state inspect'
     case 'version'
       set route 'version'
+    case '*'
+      if not string match -qr '^-.+' -- "$arg"
+        return 1
+      end
     end
   end
   switch (string trim -- "$route $prev")

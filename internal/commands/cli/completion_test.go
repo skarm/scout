@@ -26,7 +26,11 @@ func TestCLIIntegrationCompletions(t *testing.T) {
 			}
 			script := filepath.Join("..", "..", "..", "completions", "scout."+shell.name)
 			for _, tc := range []struct{ args, include, exclude string }{
-				{"scan -RA", "--state", "--files"},
+				{"scan -RA", "--state", "--files -A"},
+				{"scan -R -A", "--state", "--files -A"},
+				{"scan project -R", "", "--state --repo --format"},
+				{"compare old", "", "--repo --format"},
+				{"scan -", "", "--repo --stdin"},
 				{"scan -EG", "--report", "--stdin --download-sha256"},
 				{"scan -f json", "-r --report", "--format"},
 				{"scan -r one", "--report", "--files"},

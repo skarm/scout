@@ -73,7 +73,7 @@ _scout() {
       --extract-objects=*) seen="${seen}@extract-objects|--extract-objects|";;
       --extract-size=*) seen="${seen}@extract-size|--extract-size|";;
       --fail-on=*) seen="${seen}@fail-on|--fail-on|";;
-      --files=*|-A=*) seen="${seen}@files|--files|-A|";;
+      --files=*|-A) seen="${seen}@files|--files|-A|";;
       --fingerprint=*) seen="${seen}@fingerprint|--fingerprint|";;
       --follow-external|--follow-external=*) seen="${seen}@follow-external|--follow-external|";;
       --format=*|-f=*) seen="${seen}@format|--format|-f|";;
@@ -324,6 +324,7 @@ _scout() {
     'state history') route='state history';;
     'state inspect') route='state inspect';;
     'version') route='version';;
+      *) if [[ $arg != -?* ]]; then route=''; prev='--'; break; fi;;
     esac
   done
   case "$route${prev:+ $prev}" in
