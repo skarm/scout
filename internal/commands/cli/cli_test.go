@@ -26,8 +26,6 @@ import (
 	"github.com/skarm/scout/internal/commands/cli"
 	"github.com/skarm/scout/internal/scantest"
 	scenario "github.com/skarm/scout/internal/scantest/scenarios"
-	"github.com/skarm/scout/internal/signatures"
-	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/osv"
 	"github.com/skarm/scout/report"
 )
@@ -66,7 +64,21 @@ func TestMachineOutputAndExitCodes(t *testing.T) {
 }
 
 func TestCLIErrors(t *testing.T) {
-	for _, args := range [][]string{nil, {"unknown"}, {"scan"}, {"scan", "--unknown"}, {"scan", "--format", "invalid", "."}, {"scan", "--timeout", "0s", "."}, {"scan", "--workers", "0", "."}, {"scan", "--fail-on", "invalid", "."}, {"scan", "--harness", "unknown", "."}, {"scan", "--format", "json", "--max-files", "-1", "."}, {"version", "unexpected"}} {
+	for _, args := range [][]string{
+		nil,
+		{"unknown"},
+		{"attestation"},
+		{"attestation", "unknown"},
+		{"scan"},
+		{"scan", "--unknown"},
+		{"scan", "--format", "invalid", "."},
+		{"scan", "--timeout", "0s", "."},
+		{"scan", "--workers", "0", "."},
+		{"scan", "--fail-on", "invalid", "."},
+		{"scan", "--harness", "unknown", "."},
+		{"scan", "--format", "json", "--max-files", "-1", "."},
+		{"version", "unexpected"},
+	} {
 		var out, errOut bytes.Buffer
 		if got := cli.Run(context.Background(), args, &out, &errOut); got != 2 || out.Len() != 0 || errOut.Len() == 0 {
 			t.Fatalf("args=%v code=%d stdoutBytes=%d stderr=%q", args, got, out.Len(), errOut.String())
@@ -87,6 +99,9 @@ func TestChecksNoneKeepsBuiltInFindings(t *testing.T) {
 	}
 
 	document := readCLIDocument(t, out.Bytes())
+	if plan := document.Run.Plan; plan.Name != "custom" || plan.RequestedProfile != "custom" {
+		t.Fatalf("unexpected plan: %s/%s", plan.Name, plan.RequestedProfile)
+	}
 	if len(document.Run.Targets[0].Analysis.Findings) == 0 {
 		t.Fatal("none disabled built-in findings")
 	}
@@ -380,13 +395,8 @@ type failWriter struct{}
 
 func requireNativeCLI(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"python", "yaml", "toml"} {
-		if !frontend.BackendFor(name).Available {
-			t.Skip("standard CLI profile requires native parser capabilities")
-		}
-	}
-	if !signatures.Backend().Available {
-		t.Skip("standard CLI profile requires native YARA-X")
+	if !cli.StandardProfileAvailable() {
+		t.Skip("standard CLI profile requires native parsers and YARA-X")
 	}
 }
 

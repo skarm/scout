@@ -575,14 +575,32 @@ func TestSnapshotLargeSupportedEnvironmentCanBeReopened(t *testing.T) {
 	if len(summary.Roots) != 1 || summary.Roots[0].Files != 2500 {
 		t.Fatal("snapshot contents lost")
 	}
-	// Compare shares capture counts between both versions; explicitly budget
-	// enough files for the pair instead of weakening the scanner's run limit.
+	// Both versions fit this explicit budget. Check that the run used it
+	// even when the defaults would also have allowed the comparison.
 	config := filepath.Join(t.TempDir(), "compare-config.json")
 	if err := os.WriteFile(config, []byte(`{"limits":{"files":8192,"entries":16384}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--config", config, "--output", filepath.Join(t.TempDir(), "comparison.json"))); code != 0 {
+	comparison := filepath.Join(t.TempDir(), "comparison.json")
+	if code, _ := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--config", config, "--output", comparison)); code != 0 {
 		t.Fatal("large snapshot cannot be compared", code)
+	}
+	file, err := os.Open(comparison)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var result struct {
+		Environment struct {
+			Run struct{ Plan report.InspectionPlan }
+		}
+	}
+	if err := json.NewDecoder(file).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	limits := result.Environment.Run.Plan.Limits
+	if limits == nil || limits.MaxCaptureFiles != 8192 || limits.MaxCaptureEntries != 16384 {
+		t.Fatalf("comparison lost configured capture budget: %+v", limits)
 	}
 }
 
@@ -801,7 +819,7 @@ func TestSnapshotSavedSourceReplacementDoesNotFollowNewSymlink(t *testing.T) {
 }
 
 func TestSnapshotStandardDependencyManifestLifecycle(t *testing.T) {
-	if !standardProfileAvailable() {
+	if !cli.StandardProfileAvailable() {
 		t.Skip("standard profile requires native parser and signature capabilities")
 	}
 	root := t.TempDir()

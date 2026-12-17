@@ -362,17 +362,39 @@ func TestReviewRejectsUnexpectedAWSFieldsBeforeLookup(t *testing.T) {
 }
 
 func TestInvalidDurationsProfilesAndPolicy(t *testing.T) {
+	// A valid control at the limit ensures that an unknown field or a
+	// missing service setting cannot make a duration test pass.
+	grants := config.Grants{Download: true, SourceUpload: true}
+	for _, tc := range []struct {
+		name, input, limit, over string
+	}{
+		{"scan", `{"execution":{"timeout":"VALUE"}}`, "10m", "11m"},
+		{"parser", `{"execution":{"parser_timeout":"VALUE"}}`, "10s", "11s"},
+		{"signatures", `{"signatures":{"timeout":"VALUE"}}`, "10s", "11s"},
+		{"download", `{"download":{"timeout":"VALUE"}}`, "2m", "3m"},
+		{"review", `{"review":{"provider":"chat-completions","endpoint":"https://example.invalid/review","model":"fixture","timeout":"VALUE"}}`, "2m", "3m"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parse := func(value string) error {
+				_, err := config.Parse([]byte(strings.Replace(tc.input, "VALUE", value, 1)), grants)
+				return err
+			}
+			if err := parse(tc.limit); err != nil {
+				t.Fatalf("limit %s: %v", tc.limit, err)
+			}
+			for _, value := range []string{"tomorrow", "0s", "-1s", tc.over} {
+				if err := parse(value); err == nil || !strings.Contains(err.Error(), "invalid config duration") {
+					t.Errorf("timeout %q: expected duration error, got %v", value, err)
+				}
+			}
+		})
+	}
+
 	for _, patch := range []string{
-		`"timeout":"tomorrow"`, `"timeout":"0s"`, `"timeout":"11m"`,
-		`"limits":{"analysis":{"parser_timeout":"11s"}}`, `"signatures":{"timeout":"11s"}`,
 		`"scan":{"harness":"unknown"}`, `"scan":{"profile":"unknown"}`, `"scan":{"profile":"custom"}`,
 		`"scan":{"checks":{"python":false}}`, `"policy":{"fail_on":"unknown"}`,
-		`"download":{"timeout":"3m"}`, `"review":{"provider":"chat-completions","timeout":"3m"}`,
 	} {
-		if _, err := parseResolved([]byte(`{`+patch+`}`), config.Grants{
-			Download:     true,
-			SourceUpload: true,
-		}, nil); err == nil {
+		if _, err := parseResolved([]byte(`{`+patch+`}`), grants, nil); err == nil {
 			t.Fatalf("bad option accepted: %s", patch)
 		}
 	}

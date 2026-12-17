@@ -17,8 +17,6 @@ import (
 	"time"
 
 	"github.com/skarm/scout"
-	"github.com/skarm/scout/internal/signatures"
-	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/syntax/mcpsnapshot"
 	"github.com/skarm/scout/mcp"
@@ -33,9 +31,6 @@ func TestMCPProfiles(t *testing.T) {
 			name = "implicit_default"
 		}
 		t.Run(name, func(t *testing.T) {
-			if profile != "custom" && (!frontend.BackendFor("python").Available || !signatures.Backend().Available) {
-				t.Skip("full profile requires native backends")
-			}
 			var out, diag bytes.Buffer
 			var args []string
 			if profile != "" {
@@ -44,7 +39,14 @@ func TestMCPProfiles(t *testing.T) {
 			if profile == "custom" {
 				args = append(args, "--checks", "none")
 			}
-			if code := serveMCP(context.Background(), args, io.NopCloser(strings.NewReader("")), &out, &diag); code != 0 {
+			code := serveMCP(t.Context(), args, io.NopCloser(strings.NewReader("")), &out, &diag)
+			if profile != "custom" && !StandardProfileAvailable() {
+				if code != 2 || out.Len() != 0 || !strings.Contains(diag.String(), "backend_unavailable") {
+					t.Fatalf("profile %q: code=%d stdout_bytes=%d diagnostics=%s", profile, code, out.Len(), &diag)
+				}
+				return
+			}
+			if code != 0 {
 				t.Fatalf("profile %q: code=%d diagnostics=%s", profile, code, &diag)
 			}
 		})

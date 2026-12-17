@@ -331,6 +331,16 @@ func TestFinalResolveRequiresDownloadGrantForEveryControl(t *testing.T) {
 	}
 }
 
+// StandardProfileAvailable reports whether this build can run all standard checks.
+func StandardProfileAvailable() bool {
+	for _, name := range []string{"python", "yaml", "toml"} {
+		if !frontend.BackendFor(name).Available {
+			return false
+		}
+	}
+	return signatures.Backend().Available
+}
+
 func TestNamedProfilesReplaceConfiguredCustomChecks(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "operator.json")
 	if err := os.WriteFile(config, []byte(`{"scan":{"profile":"custom","checks":{"patterns":false,"python":false,"yaml":false,"toml":false,"yara":false}}}`), 0o600); err != nil {
@@ -346,10 +356,10 @@ func TestNamedProfilesReplaceConfiguredCustomChecks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.settings.Scanner.Checks != nil {
-				t.Fatalf("named profile retained custom checks: %+v", r.settings.Scanner.Checks)
+			if string(r.settings.Scanner.Profile) != profile || r.settings.Scanner.Checks != nil {
+				t.Fatalf("requested %s, got %s with checks %+v", profile, r.settings.Scanner.Profile, r.settings.Scanner.Checks)
 			}
-			if frontend.BackendFor("python").Available && signatures.Backend().Available {
+			if StandardProfileAvailable() {
 				scanner, err := scout.New(context.Background(), r.settings.Scanner)
 				if err != nil {
 					t.Fatal(err)
@@ -508,7 +518,8 @@ func TestConfiguredReviewerTokenOverrideRetainsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.settings.Scanner.Review == nil || r.settings.Scanner.Review.Provider.Identity().Model != "test" || r.settings.Reviewer.Provider.MaxOutputTokens != 4096 {
+	if r.settings.Scanner.Review == nil || r.settings.Scanner.Review.Provider.Identity().Model != "test" || r.settings.Reviewer.Provider.MaxOutputTokens != 4096 ||
+		r.settings.Reviewer.Provider.Endpoint != "https://example.invalid/v1/chat/completions" {
 		t.Fatal("single budget override lost the configured reviewer")
 	}
 }

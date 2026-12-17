@@ -11,8 +11,6 @@ import (
 	"testing"
 
 	"github.com/skarm/scout/internal/commands/cli"
-	"github.com/skarm/scout/internal/signatures"
-	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/report"
 )
 
@@ -28,8 +26,18 @@ func TestProfilePreflightAndDowngradeRejection(t *testing.T) {
 	if !slices.Equal(profiles, []string{"standard", "review", "custom"}) {
 		t.Fatalf("unexpected profiles: %v", profiles)
 	}
+	config := filepath.Join(t.TempDir(), "operator.json")
+	if err := os.WriteFile(config, []byte(`{"scan":{"profile":"unknown"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errs.Reset()
+	if code := cli.Run(t.Context(), []string{"config", "validate", "--config", config}, &out, &errs); code != 2 || out.Len() != 0 || !strings.Contains(errs.String(), "unknown config profile") {
+		t.Fatalf("invalid config profile: code=%d stdout_bytes=%d diagnostics=%q", code, out.Len(), errs.String())
+	}
 	for _, args := range [][]string{
 		{"profiles", "invalid"},
+		{"scan", "--profile", "unknown", "--show-config"},
 		{"profiles", "standard", "review"},
 		{"scan", "--profile", "standard", "--checks", "python,yaml,toml,patterns", "does-not-exist"},
 		{"scan", "--profile", "standard", "--checks", "yaml,toml,yara,patterns", "does-not-exist"},
@@ -50,7 +58,7 @@ func TestProfileReportAcrossFormats(t *testing.T) {
 	if err := os.WriteFile(input, []byte("plain text"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	available := standardProfileAvailable()
+	available := cli.StandardProfileAvailable()
 	for _, format := range []string{"json", "sarif", "markdown", "text"} {
 		t.Run(format, func(t *testing.T) {
 			var out, errs bytes.Buffer
@@ -90,8 +98,4 @@ func TestProfileReportAcrossFormats(t *testing.T) {
 			}
 		})
 	}
-}
-
-func standardProfileAvailable() bool {
-	return frontend.BackendFor("python").Available && frontend.BackendFor("yaml").Available && frontend.BackendFor("toml").Available && signatures.Backend().Available
 }
