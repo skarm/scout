@@ -140,7 +140,7 @@ func changedKeys[T any](a, b map[string]T, equal func(T, T) bool) []string {
 // Each declaration is attributed to the first changed dependency in path order.
 func RepositoryChanges(before, after RepositoryIndex) *report.RepositoryDelta {
 	a, b := lookupRepository(before), lookupRepository(after)
-	d := &report.RepositoryDelta{Version: "repository-delta/v1"}
+	d := &report.RepositoryDelta{Version: report.RepositoryDeltaVersion}
 	d.Files = changedKeys(a.files, b.files, func(x, y report.File) bool { return x == y })
 	seen := map[string]bool{}
 	add := func(dec Declaration, kind, target string) {
@@ -254,8 +254,9 @@ func (b *builder) repository() {
 		return
 	}
 
-	b.delta.AlgorithmVersion = "7-repository"
 	delta := RepositoryChanges(IndexRepository(b.before), IndexRepository(b.after))
+	b.delta.AlgorithmVersion = delta.Version
+
 	changes := delta.Changes
 	delta.Changes = nil
 

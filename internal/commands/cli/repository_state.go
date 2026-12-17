@@ -235,6 +235,8 @@ type repositoryReceipt struct {
 	when     time.Time
 }
 
+const receiptSchema = "scout.repository-receipt/v1"
+
 func (r *request) saveRecords(ctx context.Context, d report.Document) error {
 	if r.repo.save == "" && r.repo.receipt == "" {
 		return nil
@@ -251,7 +253,7 @@ func (r *request) saveRecords(ctx context.Context, d report.Document) error {
 		return nil
 	}
 
-	receipt := repositoryReceipt{Adapter: record.Adapter, Schema: "scout.repository-receipt/v1", Project: r.repo.project, ID: r.repo.runID, Finished: time.Now().UTC().Format(time.RFC3339Nano), Contract: record.Plan, Policy: record.Policy, Rules: record.Engine.RulepackDigest, Snapshot: record.Snapshot, State: record.State, Decision: record.Decision, Reasons: record.Reasons}
+	receipt := repositoryReceipt{Adapter: record.Adapter, Schema: receiptSchema, Project: r.repo.project, ID: r.repo.runID, Finished: time.Now().UTC().Format(time.RFC3339Nano), Contract: record.Plan, Policy: record.Policy, Rules: record.Engine.RulepackDigest, Snapshot: record.Snapshot, State: record.State, Decision: record.Decision, Reasons: record.Reasons}
 	if repo := d.Run.Targets[0].Analysis.Repository; repo != nil {
 		receipt.Previous = repo.Previous
 	}
@@ -270,7 +272,7 @@ func readReceipt(path string) (repositoryReceipt, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 
-	if dec.Decode(&v) != nil || v.Schema != "scout.repository-receipt/v1" || v.Project == "" || len(v.ID) != 32 || v.ID+".receipt.json" != filepath.Base(path) {
+	if dec.Decode(&v) != nil || v.Schema != receiptSchema || v.Adapter != report.RepositoryAdapter || v.Project == "" || len(v.ID) != 32 || v.ID+".receipt.json" != filepath.Base(path) {
 		return v, errors.New("invalid receipt identity")
 	}
 

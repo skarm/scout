@@ -92,3 +92,37 @@ func TestRepositorySummaryBoundsAndEscaping(t *testing.T) {
 		}
 	}
 }
+
+func TestRepositoryVersionValidation(t *testing.T) {
+	plan := &RepositoryPlan{Version: RepositoryVersion, Adapter: RepositoryAdapter, Scope: "full"}
+	run := Run{Plan: InspectionPlan{Repository: plan}, Targets: []TargetResult{{State: RunIncomplete}}}
+	if err := validateRepository(run); err != nil {
+		t.Fatal(err)
+	}
+	plan.Adapter = ""
+	if validateRepository(run) == nil {
+		t.Fatal("missing adapter accepted on incomplete run")
+	}
+	plan.Adapter = RepositoryAdapter
+	a := &run.Targets[0].Analysis
+	a.Inspection.Repository = plan
+	a.Repository = &Repository{Scope: plan.Scope, Version: plan.Version, Changes: &RepositoryDelta{Version: "unknown"}}
+	if validateRepository(run) == nil {
+		t.Fatal("unknown saved-state delta accepted")
+	}
+	a.Repository.Changes.Version = RepositoryDeltaVersion
+	run.Operation = CompareOperation
+	run.Comparison = &UpdateDelta{AlgorithmVersion: RepositoryDeltaVersion, Repository: &RepositoryDelta{Version: RepositoryDeltaVersion}}
+	if err := validateRepository(run); err != nil {
+		t.Fatal(err)
+	}
+	run.Comparison.AlgorithmVersion = "unknown"
+	if validateRepository(run) == nil {
+		t.Fatal("unknown comparison algorithm accepted")
+	}
+	run.Comparison.AlgorithmVersion = RepositoryDeltaVersion
+	run.Comparison.Repository.Version = ""
+	if validateRepository(run) == nil {
+		t.Fatal("missing comparison version accepted")
+	}
+}

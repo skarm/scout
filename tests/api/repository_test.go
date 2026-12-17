@@ -131,7 +131,7 @@ func TestRepositoryScannerIsolation(t *testing.T) {
 				t.Error("shared plan changed")
 			}
 			if i == 2 && !errors.Is(err, scout.ErrIncomplete) {
-				t.Error("legacy loader gap lost")
+				t.Error("plugin loader gap lost")
 			}
 		})
 	}

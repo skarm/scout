@@ -131,7 +131,7 @@ func TestRepositoryPackAdministration(t *testing.T) {
 }
 
 func TestRepositoryPackTrialAndExceptions(t *testing.T) {
-	tree := worktree(t, map[string]string{"README.md": "plain\n", "helper.txt": "v1"})
+	tree := worktree(t, map[string]string{"README.md": "plain\n", "helper.txt": "initial"})
 	args := make([]string, 0, 12)
 	args = append(args, "scan", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--format", "json", "--project-id", "demo")
 	raw := repositoryCLI(t, 0, append(args, tree)...)
@@ -179,7 +179,7 @@ func TestRepositoryPackTrialAndExceptions(t *testing.T) {
 		}
 	}
 	repositoryCLI(t, 1, append(other, tree)...)
-	writeOperatorFixture(t, filepath.Join(tree, "helper.txt"), []byte("v2"))
+	writeOperatorFixture(t, filepath.Join(tree, "helper.txt"), []byte("changed"))
 	repositoryCLI(t, 1, append(flags, tree)...)
 	conflict := v
 	duplicate := v.Exceptions[0]

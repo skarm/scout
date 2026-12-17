@@ -130,7 +130,7 @@ func decisionReason(code string) string {
 	case "repository_approval_mismatch":
 		return "This evaluation lacks the matching approved repository state"
 	case "incompatible_package_approval":
-		return "Legacy package approvals do not authorize a worktree"
+		return "Package approvals do not authorize a worktree"
 	case "policy_allowed":
 		return "The selected work completed and the evaluated policy allows admission within that scope"
 	case "finding_threshold", "severity_threshold":

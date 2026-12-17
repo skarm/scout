@@ -11,13 +11,15 @@ const (
 	// RepositoryVersion identifies the repository evidence schema.
 	RepositoryVersion = "scout.repository/v1"
 	// RepositoryAdapter identifies the static interpretation rules for compatible comparisons.
-	RepositoryAdapter = "static-worktree/5"
+	RepositoryAdapter = "static-worktree/1"
+	// RepositoryDeltaVersion identifies the repository comparison contract.
+	RepositoryDeltaVersion = "repository-delta/v1"
 )
 
 // RepositoryPlan describes the caller-selected static contract.
 type RepositoryPlan struct {
 	// Adapter pins the static interpretation rules.
-	Adapter string `json:"adapter,omitempty"`
+	Adapter string `json:"adapter"`
 	// Publisher names the organization issuing the optional package.
 	Publisher string `json:"publisher,omitempty"`
 	// PackVersion is the pinned package revision.
@@ -166,6 +168,10 @@ type RepositoryChange struct {
 
 func validateRepository(run Run) error {
 	plan := run.Plan.Repository
+	if plan != nil && (plan.Adapter != RepositoryAdapter || plan.Version != RepositoryVersion) {
+		return errors.New("unknown repository contract")
+	}
+
 	for _, t := range run.Targets {
 		a := t.Analysis
 		if plan == nil {
@@ -181,7 +187,7 @@ func validateRepository(run Run) error {
 		}
 
 		r := a.Repository
-		if a.Inspection.Repository == nil || *a.Inspection.Repository != *plan || r == nil || r.Scope != plan.Scope || r.Version != RepositoryVersion || plan.Adapter != RepositoryAdapter || plan.Version != r.Version || (r.Scope != "full" && r.Scope != "activation") {
+		if a.Inspection.Repository == nil || *a.Inspection.Repository != *plan || r == nil || r.Scope != plan.Scope || plan.Version != r.Version || r.Changes != nil && r.Changes.Version != RepositoryDeltaVersion || (r.Scope != "full" && r.Scope != "activation") {
 			return errors.New("repository contract mismatch")
 		}
 
@@ -192,8 +198,21 @@ func validateRepository(run Run) error {
 		}
 	}
 
-	if plan != nil && run.Operation == CompareOperation && run.State == RunComplete && run.Comparison.Repository == nil {
-		return errors.New("missing repository comparison")
+	return validateRepositoryComparison(run)
+}
+
+func validateRepositoryComparison(run Run) error {
+	c := run.Comparison
+	if c == nil || c.Repository == nil {
+		if run.Plan.Repository != nil && run.Operation == CompareOperation && run.State == RunComplete {
+			return errors.New("missing repository comparison")
+		}
+
+		return nil
+	}
+
+	if run.Plan.Repository == nil || c.Repository.Version != RepositoryDeltaVersion || c.AlgorithmVersion != RepositoryDeltaVersion {
+		return errors.New("invalid repository comparison contract")
 	}
 
 	return nil

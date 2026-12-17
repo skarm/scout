@@ -107,6 +107,9 @@ func TestRepositoryFormattingDelta(t *testing.T) {
 		t.Fatal(err)
 	}
 	delta := d.Run.Comparison.Repository
+	if delta.Version != "repository-delta/v1" || d.Run.Comparison.AlgorithmVersion != delta.Version {
+		t.Fatalf("comparison version %q, repository delta %q", d.Run.Comparison.AlgorithmVersion, delta.Version)
+	}
 	if len(delta.Files) != 1 || len(delta.Changes) != 0 {
 		t.Fatal(delta)
 	}

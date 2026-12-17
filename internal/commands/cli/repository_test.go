@@ -202,12 +202,19 @@ func TestRepositoryHistoryRejectsInvalidReceipts(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	args := []string{"history", "--project-id", "demo", "--history-dir", dir}
 	path := filepath.Join(dir, id+".receipt.json")
-	valid := `{"schema":"scout.repository-receipt/v1","project":"demo","id":"` + id + `","finished":"2026-01-01T00:00:00Z","state":"complete","decision":"allow"}`
+	valid := `{"schema":"scout.repository-receipt/v1","adapter":"static-worktree/1","project":"demo","id":"` + id + `","finished":"2026-01-01T00:00:00Z","state":"complete","decision":"allow"}`
 	writeOperatorFixture(t, path, []byte(valid))
 	if !bytes.Contains(repositoryCLI(t, 0, args...), []byte(id)) {
 		t.Fatal("valid receipt missing")
 	}
-	for _, data := range []string{"{", strings.Replace(valid, id, strings.Repeat("b", 32), 1), strings.Replace(valid, "complete", "incomplete", 1), strings.Replace(valid, "allow", "unknown", 1)} {
+	for _, data := range []string{
+		"{",
+		strings.Replace(valid, `"adapter":"static-worktree/1",`, "", 1),
+		strings.Replace(valid, report.RepositoryAdapter, "unknown", 1),
+		strings.Replace(valid, id, strings.Repeat("b", 32), 1),
+		strings.Replace(valid, "complete", "incomplete", 1),
+		strings.Replace(valid, "allow", "unknown", 1),
+	} {
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -248,7 +248,7 @@ func trialPack(ctx context.Context, args []string, w, stderr io.Writer) int {
 	}
 
 	// Full worktree reports include per-file outcomes and can exceed the
-	// legacy policy shadow limit even under the default file budget.
+	// policy shadow limit even under the default file budget.
 	const maxRepositoryTrialBytes = 256 << 20
 
 	d, err := readPolicyReport(*saved, maxRepositoryTrialBytes, jsonconfig.ValidateRepositoryReportJSON)
