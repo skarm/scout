@@ -68,8 +68,8 @@ Scout заново проверит дерево и атомарно запиш�
 ## Подписанные локальные пакеты
 
 ```sh
-scout pack inspect "$PACK" --pack-key "$KEY" --pack-publisher team \
-  --pack-version 3 --pack-sha256 "$PAYLOAD_SHA256"
+scout pack inspect --pack-key "$KEY" --pack-publisher team \
+  --pack-version 3 --pack-sha256 "$PAYLOAD_SHA256" -- "$PACK"
 scout pack import --output "$STATE_DIR/team-3.json" --pack "$PACK" \
   --pack-key "$KEY" --pack-publisher team --pack-version 3 --pack-sha256 "$PAYLOAD_SHA256"
 ```

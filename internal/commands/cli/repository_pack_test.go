@@ -206,16 +206,19 @@ func TestRepositoryPackTrialAndExceptions(t *testing.T) {
 	repositoryCLI(t, 2, inspectPackArgs(signedRepositoryPack(t, t.TempDir(), v))...)
 }
 
-func inspectPackArgs(pins []string) []string { return append([]string{"pack", "inspect"}, pins[1:]...) }
+func inspectPackArgs(pins []string) []string {
+	args := append([]string{"pack", "inspect"}, pins[2:]...)
+	return append(args, pins[1])
+}
 
 func TestRepositorySignatureBoundariesR15(t *testing.T) {
 	v := repopack.Pack{Schema: "scout.repository-pack/v1", Version: 1, Publisher: "test", Published: time.Now().Unix() - 10, Expires: time.Now().Unix() + 120}
 	pins := signedRepositoryPack(t, t.TempDir(), v)
 	other := signedBy(t, t.TempDir(), v, 19)
 	call := inspectPackArgs(pins)
-	badKey := inspectPackArgs(pins)
-	badKey[4] = other[3]
-	repositoryCLI(t, 2, badKey...)
+	badKey := append([]string(nil), pins...)
+	badKey[3] = other[3]
+	repositoryCLI(t, 2, inspectPackArgs(badKey)...)
 	raw, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)

@@ -192,9 +192,5 @@ func groupHelp(name string, out, diag io.Writer) int {
 }
 
 func inspectPolicy(ctx context.Context, args []string, out, diag io.Writer) int {
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		args = append(append([]string{}, args[1:]...), "--", args[0])
-	}
-
 	return repositoryPackCommand(ctx, append([]string{"inspect"}, args...), out, diag)
 }

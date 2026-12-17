@@ -98,10 +98,6 @@ func checkDocumentedOptions(t *testing.T, schema *jsonschema.Schema, c catalog, 
 		r = maps.Clone(repo)
 		maps.Copy(r, c[name])
 	}
-	// Pack inspection allows the file before its verification options.
-	if name == "pack inspect" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
-		rest = rest[1:]
-	}
 	tokens, err := r.tokens(rest)
 	if err != nil {
 		t.Fatal(err)

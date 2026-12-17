@@ -104,7 +104,12 @@ func TestRepositoryUnifiedPolicy(t *testing.T) {
 		t.Fatal("named policy changed report")
 	}
 	unifiedCLI(t, 2, append(args, "-c", file, "--policy", "team", "--pack", pins[1], tree)...)
-	unifiedCLI(t, 0, append([]string{"pack", "inspect", pins[1]}, pins[2:]...)...)
+	inspect := append([]string{"pack", "inspect"}, pins[2:]...)
+	inspected := unifiedCLI(t, 0, append(inspect, "--", pins[1])...)
+	var pack repopack.Pack
+	if err := json.Unmarshal(inspected, &pack); err != nil || pack.Publisher != "test" || pack.Version != 1 {
+		t.Fatalf("unexpected inspected package: %s", inspected)
+	}
 }
 
 func TestRepositoryUnifiedValidation(t *testing.T) {
