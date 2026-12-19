@@ -299,6 +299,10 @@ func executeRequest(ctx context.Context, r request, targets []scout.Target, oper
 		return displayConfig(ctx, r, stdout, stderr)
 	}
 
+	if err := r.loadTrusted(ctx); err != nil {
+		return usageError(stderr, err.Error())
+	}
+
 	outputs, err := r.outputs(true)
 	if err != nil {
 		return usageError(stderr, err.Error())
@@ -308,10 +312,6 @@ func executeRequest(ctx context.Context, r request, targets []scout.Target, oper
 		if err = r.prepareRecord(outputs); err != nil {
 			return usageError(stderr, err.Error())
 		}
-	}
-
-	if err = r.loadTrusted(ctx); err != nil {
-		return usageError(stderr, err.Error())
 	}
 
 	gate, err := policy.New(r.settings.Policy)

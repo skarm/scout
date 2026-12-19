@@ -42,7 +42,7 @@ func (b *Batch) check(ctx context.Context, inventory report.Artifact, spellings 
 	}
 
 	unit := c.unit
-	if len(unit.View.Text()) > maxExampleBytes || unit.Status == "budget_exceeded" {
+	if len(unit.View.Text()) > maxExampleBytes || unit.Status == report.UnitBudgetExceeded {
 		result.Reason = report.WorkflowLimit
 		return result, true
 	}

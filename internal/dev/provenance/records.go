@@ -1,7 +1,6 @@
 package provenance
 
 import (
-	"bufio"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -14,12 +13,6 @@ import (
 	"strings"
 
 	"github.com/skarm/scout/internal/dev/replaywire"
-)
-
-const (
-	maxRecordBytes        = 64 << 20
-	maxDecodedBytes int64 = 1 << 30
-	maxRecords            = 65536
 )
 
 type Observation struct {
@@ -81,17 +74,13 @@ func scanArtifactEvidence(reader io.Reader, gzipInput bool, accept func([]byte) 
 }
 
 func scanEvidence(reader io.Reader, accept func([]byte) error) (string, error) {
-	limited := &io.LimitedReader{R: reader, N: maxDecodedBytes + 1}
 	hash := sha256.New()
-	lines := bufio.NewScanner(io.TeeReader(limited, hash))
-
-	const initialRecordBufferBytes = 64 << 10
-	lines.Buffer(make([]byte, initialRecordBufferBytes), maxRecordBytes+1)
+	lines := replaywire.NewJSONLScanner(io.TeeReader(reader, hash))
 
 	count := 0
 	for lines.Scan() {
 		count++
-		if count > maxRecords {
+		if count > replaywire.MaxRecords {
 			return "", errors.New("evidence record count limit")
 		}
 
@@ -102,10 +91,6 @@ func scanEvidence(reader io.Reader, accept func([]byte) error) (string, error) {
 
 	if err := lines.Err(); err != nil {
 		return "", err
-	}
-
-	if limited.N <= 0 {
-		return "", errors.New("decoded evidence byte limit")
 	}
 
 	return hex.EncodeToString(hash.Sum(nil)), nil

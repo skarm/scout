@@ -459,3 +459,14 @@ func gateApprovals(t *testing.T, run report.Run, approved bool) baseline.Documen
 }
 
 func gateTime() time.Time { return time.Date(2026, time.October, 27, 0, 0, 0, 0, time.UTC) }
+
+func TestPolicyConfiguredWireIdentity(t *testing.T) {
+	approvals := &baseline.Document{Version: 1, EngineVersion: "fixture", Profile: "standard", Entries: []baseline.Entry{}}
+	pin := strings.Repeat("a", 64)
+	g := newGate(t, policy.Options{ID: "custom", FailAt: report.High, Approvals: approvals, ApprovedSnapshotSHA256: pin, AllowGlobs: true, ReviewBelowThreshold: true, Scope: policy.SelectedScope, RepositoryPack: "pack", BlockRepositoryMatches: true, ActivationChangesOnly: true})
+	identity := `{"version":"gate-v1","options":{"id":"custom","fail_at":"high","approvals":{"version":1,"engine_version":"fixture","profile":"standard","entries":[]},"approved_snapshot_sha256":"` + pin + `","allow_globs":true,"review_below_threshold":true,"scope":"selected","repository_pack":"pack","block_repository_matches":true,"activation_changes_only":true}}`
+	digest := sha256.Sum256([]byte(identity))
+	if g.Digest() != "sha256:"+hex.EncodeToString(digest[:]) {
+		t.Fatalf("configured policy identity changed: %s", g.Digest())
+	}
+}

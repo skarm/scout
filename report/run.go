@@ -42,6 +42,13 @@ const (
 	CompareOperation Operation = "compare"
 )
 
+const (
+	// TargetRoleBefore identifies the reference target of a comparison.
+	TargetRoleBefore = "before"
+	// TargetRoleAfter identifies the candidate target of a comparison.
+	TargetRoleAfter = "after"
+)
+
 // EngineIdentity identifies the Scout build and selected rulepack.
 type EngineIdentity struct {
 	// Version records the Scout module version or explicit build override.

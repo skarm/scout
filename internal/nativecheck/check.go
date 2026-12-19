@@ -66,13 +66,19 @@ func Run(ctx context.Context) Report {
 }
 
 func (s *nativeSuite) add(id, backend string, available bool, fn func() bool) {
-	c := Check{ID: id, Backend: backend, Status: report.OutcomeFailed, Reason: "unexpected_result"}
+	const (
+		reasonUnexpectedResult = "unexpected_result"
+		reasonContextDone      = "context_done"
+		reasonEngineNotLinked  = "engine_not_linked"
+	)
+
+	c := Check{ID: id, Backend: backend, Status: report.OutcomeFailed, Reason: reasonUnexpectedResult}
 
 	switch {
 	case s.ctx.Err() != nil:
-		c.Status, c.Reason = report.OutcomeCancelled, "context_done"
+		c.Status, c.Reason = report.OutcomeCancelled, reasonContextDone
 	case !available:
-		c.Status, c.Reason = nativecontract.StatusUnavailable, "engine_not_linked"
+		c.Status, c.Reason = nativecontract.StatusUnavailable, reasonEngineNotLinked
 	default:
 		if guarded(fn) {
 			c.Status, c.Reason = nativecontract.StatusPassed, ""

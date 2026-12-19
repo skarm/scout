@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+const topicReasonPrefix = "knowledge:"
+
 //nolint:gochecknoglobals // Immutable lookup data shared by concurrent scans; initialized once to avoid rebuilding it per input.
 var curated = loadCurated()
 
@@ -156,11 +158,11 @@ func ReviewTopics() []ReviewTopic {
 // TopicForReason resolves only compiled topic identities. A model can select a
 // lens, but cannot supply its guidance, source URLs or an upstream rule identity.
 func TopicForReason(reason string) (ReviewTopic, bool) {
-	if !strings.HasPrefix(reason, "knowledge:") {
+	if !strings.HasPrefix(reason, topicReasonPrefix) {
 		return ReviewTopic{}, false
 	}
 
-	id := strings.TrimPrefix(reason, "knowledge:")
+	id := strings.TrimPrefix(reason, topicReasonPrefix)
 	for _, topic := range curated.topics {
 		if topic.ID == id {
 			return cloneTopic(topic), true
@@ -174,7 +176,7 @@ func TopicForReason(reason string) (ReviewTopic, bool) {
 func ReviewReasons() []string {
 	out := make([]string, 0, len(curated.topics))
 	for _, topic := range curated.topics {
-		out = append(out, "knowledge:"+topic.ID)
+		out = append(out, topicReasonPrefix+topic.ID)
 	}
 
 	return out

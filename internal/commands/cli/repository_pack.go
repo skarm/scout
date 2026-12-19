@@ -225,12 +225,12 @@ func writeNewRepositoryFile(ctx context.Context, dest string, inputs []string, d
 		return errors.New("expected a new operator file path")
 	}
 
-	lock, err := output.Validate(name+".lock", inputs)
+	lock, err := output.Validate(name+repositoryLockSuffix, inputs)
 	if err != nil {
 		return err
 	}
 
-	if err = os.Mkdir(lock, 0o700); err != nil {
+	if err = os.Mkdir(lock, repositoryLockMode); err != nil {
 		return errors.New("destination locked")
 	}
 	defer func() { _ = os.Remove(lock) }()

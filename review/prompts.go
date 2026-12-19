@@ -34,7 +34,7 @@ func PromptForRequest(ctx context.Context, payload []byte) (string, error) {
 
 	identity := make(map[string]string, 4)
 
-	for _, field := range []string{fieldSchemaVersion, "prompt_version", "mode", "prompt_sha256"} {
+	for _, field := range []string{fieldSchemaVersion, fieldPromptVersion, fieldMode, fieldPromptSHA256} {
 		value, ok := root.Get(field).Text()
 		if !ok {
 			return "", transportError(codeRequestPromptIdentity)
@@ -43,12 +43,12 @@ func PromptForRequest(ctx context.Context, payload []byte) (string, error) {
 		identity[field] = value
 	}
 
-	if identity[fieldSchemaVersion] != ProtocolVersion || identity["prompt_version"] != PromptVersion {
+	if identity[fieldSchemaVersion] != ProtocolVersion || identity[fieldPromptVersion] != PromptVersion {
 		return "", transportError(codeRequestPromptIdentity)
 	}
 
-	p, e := knowledge.Prompt(identity["mode"])
-	if e != nil || PromptDigest(p) != identity["prompt_sha256"] {
+	p, e := knowledge.Prompt(identity[fieldMode])
+	if e != nil || PromptDigest(p) != identity[fieldPromptSHA256] {
 		return "", transportError(codeRequestPromptIdentity)
 	}
 

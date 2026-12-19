@@ -110,7 +110,9 @@ func LowerHex(s string, size int) bool {
 // suffixes made of ASCII letters, digits, dots and hyphens. This preserves the
 // scanner's lexical grammar; it deliberately does not enforce full SemVer.
 func Version(s string) bool {
-	for part := range 3 {
+	const versionParts = 3
+
+	for part := range versionParts {
 		end := 0
 		for end < len(s) && s[end] >= '0' && s[end] <= '9' {
 			end++
@@ -121,7 +123,7 @@ func Version(s string) bool {
 		}
 
 		s = s[end:]
-		if part < 2 {
+		if part < versionParts-1 {
 			if len(s) == 0 || s[0] != '.' {
 				return false
 			}

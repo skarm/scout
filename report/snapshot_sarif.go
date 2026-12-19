@@ -8,10 +8,7 @@ import (
 	"strings"
 )
 
-const (
-	sarifFindingPersistent = "persistent"
-	snapshotURIBaseID      = "SCOUTROOT"
-)
+const snapshotURIBaseID = "SCOUTROOT"
 
 const (
 	// SnapshotChangeAdded marks a root present only in the candidate snapshot.
@@ -72,7 +69,7 @@ func WriteSnapshotComparisonSARIF(w io.Writer, roots []SnapshotSARIFRoot, proper
 			item.Properties["snapshotRootID"] = root.ID
 			item.Properties["snapshotRootChange"] = root.Change
 
-			if root.Change == SnapshotChangeRemoved || target.Role == "before" {
+			if root.Change == SnapshotChangeRemoved || target.Role == TargetRoleBefore {
 				item.Properties["snapshotSide"] = "reference"
 				applySnapshotURIBase(&item, root.BeforePath, target.Analysis.Artifact.SourceKind)
 				summary.Reference = append(summary.Reference, item)
@@ -124,7 +121,7 @@ func applySnapshotFindingChanges(results *[]result, rootChange string, delta *Up
 			case rootChange == SnapshotChangeAdded:
 				change = UpdateIntroduced
 			case delta != nil && delta.Completeness == Complete:
-				change = sarifFindingPersistent
+				change = UpdatePersistent
 			default:
 				change = UpdateUnverified
 			}
@@ -134,7 +131,7 @@ func applySnapshotFindingChanges(results *[]result, rootChange string, delta *Up
 		switch change {
 		case UpdateIntroduced:
 			item.BaselineState = "new"
-		case sarifFindingPersistent:
+		case UpdatePersistent:
 			item.BaselineState = "unchanged"
 		case UpdateRelocated, UpdateContextChanged:
 			item.BaselineState = "updated"

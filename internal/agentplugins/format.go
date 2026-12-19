@@ -115,7 +115,9 @@ func validAuthor(n *jsonconfig.Node) bool {
 }
 
 func validName(name string) bool {
-	if len(name) == 0 || len(name) > 64 || !nameEnd(name[0]) || !nameEnd(name[len(name)-1]) ||
+	const maxNameBytes = 64
+
+	if len(name) == 0 || len(name) > maxNameBytes || !nameEnd(name[0]) || !nameEnd(name[len(name)-1]) ||
 		strings.Contains(name, "--") || strings.Contains(name, "..") {
 		return false
 	}

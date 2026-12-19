@@ -92,7 +92,9 @@ func (s *Scanner) executeWithin(ctx context.Context, targets []Target, operation
 	targetErr := inspectionErrors(outcomes)
 
 	if joint {
-		observations := environment.Build(call, surfaces, run.Targets, s.options.Limits.Retention.MaxFindings, s.options.Limits.Analysis.MaxOperations/8)
+		const environmentBudgetDivisor = 8
+
+		observations := environment.Build(call, surfaces, run.Targets, s.options.Limits.Retention.MaxFindings, s.options.Limits.Analysis.MaxOperations/environmentBudgetDivisor)
 
 		run.Environment = &observations
 		if observations.Completeness != report.Complete {
@@ -197,9 +199,9 @@ func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operatio
 				result, outcome := s.scanTarget(ctx, targets[i], i, options, slots, surface)
 				if operation == report.CompareOperation {
 					if i == 0 {
-						result.Role = "before"
+						result.Role = report.TargetRoleBefore
 					} else {
-						result.Role = "after"
+						result.Role = report.TargetRoleAfter
 					}
 				}
 

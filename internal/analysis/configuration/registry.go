@@ -7,6 +7,7 @@ package configuration
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"strings"
 	"unicode"
@@ -176,7 +177,7 @@ func (a registryCheck) inspectRegistryPackages(record *jsonconfig.Node, operatio
 
 		valid := specificRegistryVersion(kind, value)
 		if a.id == ruleMCPPackageSHA256 {
-			valid = textmatch.LowerHex(value, 64)
+			valid = textmatch.LowerHex(value, sha256.Size*2)
 		}
 
 		if !valid {

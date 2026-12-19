@@ -15,11 +15,14 @@ import (
 )
 
 const (
-	tarBlockBytes      = 512
-	tarTypeflagOffset  = 156
-	tarBlockPadding    = tarBlockBytes - 1
-	maxMemberPathBytes = 1024
-	maxMemberPathDepth = 32
+	executableModeMask        = 0o111
+	reasonObjectByteLimit     = "object_byte_limit"
+	codeExtractionObjectLimit = "extraction_object_limit"
+	tarBlockBytes             = 512
+	tarTypeflagOffset         = 156
+	tarBlockPadding           = tarBlockBytes - 1
+	maxMemberPathBytes        = 1024
+	maxMemberPathDepth        = 32
 )
 
 // contextByteReader preserves exact gzip member boundaries while making reads
@@ -82,8 +85,8 @@ func extractZIPMember(o *operation, entry *zip.File) error {
 			size = int64(entry.UncompressedSize64)
 		}
 
-		o.skipMember(entry.Name, "object_byte_limit", size)
-		o.issue("extraction_object_limit", "An archive member exceeds the per-object budget; its prefix is not analyzed as a complete member.")
+		o.skipMember(entry.Name, reasonObjectByteLimit, size)
+		o.issue(codeExtractionObjectLimit, "An archive member exceeds the per-object budget; its prefix is not analyzed as a complete member.")
 		o.b.result.Report.Steps[o.step].Status = report.OutcomePartial
 
 		return nil
@@ -98,7 +101,7 @@ func extractZIPMember(o *operation, entry *zip.File) error {
 		return e
 	}
 
-	e = o.emit(entry.Name, r, int64(entry.UncompressedSize64), entry.Mode()&0o111 != 0, nil)
+	e = o.emit(entry.Name, r, int64(entry.UncompressedSize64), entry.Mode()&executableModeMask != 0, nil)
 	closeErr := r.Close()
 
 	if e != nil {
@@ -372,14 +375,14 @@ func emitTARMember(o *operation, tr *tar.Reader, hdr *tar.Header, name string, a
 	}
 
 	if hdr.Size > o.b.limits.MaxObjectBytes {
-		o.skipMember(name, "object_byte_limit", hdr.Size)
-		o.issue("extraction_object_limit", "A TAR member exceeds the object budget; its prefix is not accepted.")
+		o.skipMember(name, reasonObjectByteLimit, hdr.Size)
+		o.issue(codeExtractionObjectLimit, "A TAR member exceeds the object budget; its prefix is not accepted.")
 		o.b.result.Report.Steps[o.step].Status = report.OutcomePartial
 
 		return nil
 	}
 
-	return o.emit(name, tr, hdr.Size, hdr.Mode&0o111 != 0, &report.ByteRange{
+	return o.emit(name, tr, hdr.Size, hdr.Mode&executableModeMask != 0, &report.ByteRange{
 		Start: at + tarBlockBytes,
 		End:   at + tarBlockBytes + int(hdr.Size),
 	})

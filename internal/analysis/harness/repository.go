@@ -16,7 +16,6 @@ import (
 
 const (
 	componentDeclaration          = "component"
-	componentTask                 = "task"
 	componentPermissions          = "permissions"
 	componentServer               = "server"
 	componentStep                 = "step"
@@ -29,7 +28,6 @@ const (
 	componentScript               = "script"
 	componentContainer            = "container"
 	componentHost                 = "host"
-	componentLocalFile            = "local_file"
 )
 
 // RepositoryBuilder collects static declarations before binding local references.
@@ -187,7 +185,7 @@ func (f *repoFile) entry(n *jsonconfig.Node, kind, event, condition string, revi
 	}
 
 	i := f.span(start, end, kind, event, condition, review, gap)
-	if i >= 0 && n != nil && (kind == componentTask || kind == componentPermissions || kind == componentServer || kind == componentStep || kind == componentJob || kind == componentWorkflow) {
+	if i >= 0 && n != nil && (kind == report.ComponentTask || kind == componentPermissions || kind == componentServer || kind == componentStep || kind == componentJob || kind == componentWorkflow) {
 		f.report.Entries[i].Fingerprint = metadata.CanonicalHash(n)
 	}
 
@@ -306,7 +304,7 @@ func (b *RepositoryBuilder) bindLinks(files map[string]report.File) {
 		}
 
 		to := nodes[l.name]
-		if l.role == "depends_on" {
+		if l.role == report.RelationDependsOn {
 			if k, ok := b.labels[l.name]; ok && k >= 0 {
 				to = b.graph.Components[k].ID
 			}
@@ -318,7 +316,7 @@ func (b *RepositoryBuilder) bindLinks(files map[string]report.File) {
 			to = identity("file", m.Path, m.SHA256)
 			nodes[m.Path] = to
 			src := &report.SourceRef{Path: m.Path, SHA256: m.SHA256, ByteEnd: int(m.Size), SpanSHA256: m.SHA256}
-			b.graph.Components = append(b.graph.Components, report.Component{ID: to, Path: m.Path, Source: src, Kind: componentLocalFile, Host: "worktree", Activation: "referenced"})
+			b.graph.Components = append(b.graph.Components, report.Component{ID: to, Path: m.Path, Source: src, Kind: report.ComponentLocalFile, Host: "worktree", Activation: "referenced"})
 		}
 
 		id := identity(from.ID, to, l.role, strconv.Itoa(j))
@@ -341,7 +339,7 @@ func (b *RepositoryBuilder) bindLinks(files map[string]report.File) {
 
 func unresolvedLinkReason(role, captureReason string) string {
 	switch {
-	case role == "depends_on":
+	case role == report.RelationDependsOn:
 		return "task_missing_or_ambiguous"
 	case captureReason != "":
 		return captureReason
@@ -397,7 +395,7 @@ func (b *RepositoryBuilder) dependencyCycles() {
 		var edge dependency
 
 		switch e.Relation {
-		case "depends_on":
+		case report.RelationDependsOn:
 			edge = dependency{e.From, e.From, e.To, "task_cycle"}
 		case "import", "uses", "script_import", "script_call":
 			edge = dependency{e.From, paths[e.From], paths[e.To], "dependency_cycle"}

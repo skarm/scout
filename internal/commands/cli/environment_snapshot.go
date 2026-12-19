@@ -57,12 +57,12 @@ func executeEnvironmentSnapshot(ctx context.Context, mode string, r request, sna
 		return usageError(stderr, err.Error())
 	}
 
-	checkpointOutput, outputs, err := r.snapshotDestinations(mode, snapshotPath)
-	if err != nil {
+	if err := r.loadTrusted(ctx); err != nil {
 		return usageError(stderr, err.Error())
 	}
 
-	if err = r.loadTrusted(ctx); err != nil {
+	checkpointOutput, outputs, err := r.snapshotDestinations(mode, snapshotPath)
+	if err != nil {
 		return usageError(stderr, err.Error())
 	}
 

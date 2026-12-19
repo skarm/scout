@@ -85,8 +85,16 @@ func RequirementLines(text string) iter.Seq2[source.Span, string] {
 		body := strings.TrimPrefix(text, "\ufeff")
 
 		offset := len(text) - len(body)
-		for line := range strings.Lines(body) {
-			end := offset + len(line)
+		for offset < len(text) {
+			end := len(text)
+			if i := strings.IndexAny(text[offset:], "\r\n"); i >= 0 {
+				end = offset + i + 1
+				if text[end-1] == '\r' && end < len(text) && text[end] == '\n' {
+					end++
+				}
+			}
+
+			line := text[offset:end]
 			if !yield(source.Span{Start: offset, End: end}, strings.TrimSpace(line)) {
 				return
 			}

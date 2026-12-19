@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/skarm/scout/internal/capture/rootfs"
 	"github.com/skarm/scout/report"
 )
 
@@ -44,12 +45,7 @@ func environmentRoots(ctx context.Context, targets []Target) bool {
 			return true // Execution retains a cancelled run without capturing bytes.
 		}
 
-		absolute, err := filepath.Abs(target.name)
-		if err != nil {
-			return false
-		}
-
-		resolved, err := filepath.EvalSymlinks(absolute)
+		resolved, err := rootfs.Resolve(target.name)
 		if err != nil {
 			return false
 		}

@@ -153,7 +153,7 @@ func prettyFindingsSummary(run Run) string {
 	counts := make(map[Severity]int)
 
 	for _, target := range run.Targets {
-		if run.Operation == CompareOperation && target.Role != "after" {
+		if run.Operation == CompareOperation && target.Role != TargetRoleAfter {
 			continue
 		}
 

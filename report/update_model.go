@@ -120,6 +120,10 @@ type DependencyChange struct {
 const (
 	// UpdateIntroduced identifies a newly observed finding or capability.
 	UpdateIntroduced = "introduced"
+	// UpdateNotObserved marks a previous observation absent from the candidate.
+	UpdateNotObserved = "not_observed"
+	// UpdatePersistent labels observations retained on both sides in comparison output.
+	UpdatePersistent = "persistent"
 	// UpdateUnverified indicates that coverage is insufficient to classify a difference.
 	UpdateUnverified = "unverified"
 	// UpdateRelocated identifies a finding that moved within its source.

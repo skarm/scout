@@ -46,7 +46,7 @@ const (
 	codeGitResourceLimits  = "git_resource_limits_unavailable"
 )
 
-func fetchGitTree(ctx context.Context, target Target, o Options) ([]byte, string, error) {
+func fetchGitTree(ctx context.Context, target Target, o Options, bodyBytes *int64) ([]byte, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
 
@@ -66,7 +66,7 @@ func fetchGitTree(ctx context.Context, target Target, o Options) ([]byte, string
 		return nil, target.Revision, gitFailure(ctx, codeGitWorkspaceFailed)
 	}
 
-	if err := repo.download(ctx, target, o); err != nil {
+	if err := repo.download(ctx, target, o, bodyBytes); err != nil {
 		return nil, target.Revision, err
 	}
 
@@ -127,7 +127,7 @@ func (r gitWorkspace) command(ctx context.Context, args ...string) *exec.Cmd {
 	return command
 }
 
-func (r gitWorkspace) download(ctx context.Context, target Target, o Options) error {
+func (r gitWorkspace) download(ctx context.Context, target Target, o Options, bodyBytes *int64) error {
 	remote, err := url.Parse(target.URL)
 	if err != nil {
 		return fail(codeInvalidGITURL)
@@ -163,6 +163,11 @@ func (r gitWorkspace) download(ctx context.Context, target Target, o Options) er
 		_ = server.Close()
 
 		<-stopped
+
+		// Serve may return while a handler is still reading the upstream body.
+		proxy.mu.Lock()
+		*bodyBytes = o.MaxBytes - proxy.remaining
+		proxy.mu.Unlock()
 	}()
 
 	local := "http://" + listener.Addr().String() + proxy.route
@@ -311,15 +316,15 @@ func (p *gitHTTPBridge) forward(r *http.Request, suffix, mimeType string) ([]byt
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, p.remaining+1))
+	p.remaining -= int64(len(data))
+
 	if err != nil {
 		return nil, gitFailure(r.Context(), codeBodyReadFailed)
 	}
 
-	if int64(len(data)) > p.remaining {
+	if p.remaining < 0 {
 		return nil, fail(codeByteLimit)
 	}
-
-	p.remaining -= int64(len(data))
 
 	return data, nil
 }

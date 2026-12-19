@@ -33,6 +33,8 @@ const (
 	FencedCode   = "fenced-code"
 )
 
+const codePreparationCancelled = "preparation_cancelled"
+
 const legacyWorkflowComment = "<!-- scout:check-workflow -->"
 
 type Block struct {
@@ -155,7 +157,7 @@ func parseRange(ctx context.Context, original string, span source.Span, inspectH
 
 func prepareMarkdown(ctx context.Context, original string, span source.Span, inspectHTML bool) (*preparation, ast.Node, string) {
 	if ctx == nil || ctx.Err() != nil {
-		return nil, nil, "preparation_cancelled"
+		return nil, nil, codePreparationCancelled
 	}
 
 	if span.Start < 0 || span.End < span.Start || span.End > len(original) || span.End-span.Start > MaxSourceBytes {
@@ -224,7 +226,7 @@ func (p *preparation) parse() (root ast.Node, failure string) {
 
 func (p *preparation) check(depth int) {
 	if p.ctx.Err() != nil {
-		panic(stopped{code: "preparation_cancelled"})
+		panic(stopped{code: codePreparationCancelled})
 	}
 
 	p.operations++

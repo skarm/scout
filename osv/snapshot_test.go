@@ -3,7 +3,9 @@ package osv_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -197,14 +199,21 @@ func TestOnlineDetailsFollowVersionAndSurviveCacheExport(t *testing.T) {
 
 func snapshotZIP(t *testing.T, id, record string) osv.SnapshotArchive {
 	t.Helper()
+	return snapshotRecords(t, [2]string{id, record})
+}
+
+func snapshotRecords(t *testing.T, records ...[2]string) osv.SnapshotArchive {
+	t.Helper()
 	var data bytes.Buffer
 	writer := zip.NewWriter(&data)
-	member, err := writer.Create(id + ".json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.WriteString(member, record); err != nil {
-		t.Fatal(err)
+	for _, pair := range records {
+		member, err := writer.Create(pair[0] + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(member, pair[1]); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
@@ -217,5 +226,81 @@ func snapshotDependency(id, ecosystem, name, version string) report.Dependency {
 	return report.Dependency{
 		ID: id, Ecosystem: ecosystem, Module: name, DeclaredVersion: version,
 		VersionSemantics: report.VersionExactLockfile,
+	}
+}
+
+func TestSnapshotMissingEcosystemPreservesPositiveAndMarksGap(t *testing.T) {
+	const record = `{"id":"NPM-test","affected":[{"package":{"ecosystem":"npm","name":"a"},"versions":["1.0.0"]},{"package":{"name":"b"},"versions":["1.0.0"]}]}`
+	db, err := osv.LoadSnapshot(t.Context(), map[string]osv.SnapshotArchive{report.EcosystemNPM: snapshotZIP(t, "NPM-test", record)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := osv.DefaultOptions()
+	o.Enabled, o.Snapshot = true, db
+	result, err := osv.Check(t.Context(), report.DependencyReport{Declarations: []report.Dependency{
+		snapshotDependency("a", report.EcosystemNPM, "a", "1.0.0"),
+		snapshotDependency("b", report.EcosystemNPM, "b", "1.0.0"),
+	}}, o, time.Now())
+	if err != nil || result.Completeness != report.Partial || len(result.Matches) != 1 || result.Matches[0].ID != "NPM-test" || len(result.Queries) != 2 || result.Queries[1].Status != "snapshot_incomplete" {
+		t.Fatalf("unexpected mixed snapshot result: %+v, %v", result, err)
+	}
+}
+
+func TestSnapshotRejectsAmbiguousRecordsAndKeepsOtherMatches(t *testing.T) {
+	const good = `{"id":"NPM-good","affected":[{"package":{"ecosystem":"npm","name":"good"},"versions":["1.0.0"]}]}`
+	for _, record := range []string{
+		`{"id":"NPM-bad","affected":[],"affected":[{"package":{"ecosystem":"npm","name":"bad"},"versions":["1.0.0"]}]}`,
+		`{"id":"NPM-bad","affected":[{"package":{"ecosystem":"npm","name":"first","Name":"bad"},"versions":["1.0.0"]}]}`,
+		`{"id":"NPM-bad","affected":[{"package":{"ecosystem":"npm","name":"bad"},"versions":[],"versi\u006fns":["1.0.0"]}]}`,
+	} {
+		archive := snapshotRecords(t, [2]string{"NPM-bad", record}, [2]string{"NPM-good", good})
+		db, err := osv.LoadSnapshot(t.Context(), map[string]osv.SnapshotArchive{report.EcosystemNPM: archive})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := osv.DefaultOptions()
+		o.Enabled, o.Snapshot = true, db
+		result, err := osv.Check(t.Context(), report.DependencyReport{Declarations: []report.Dependency{
+			snapshotDependency("bad", report.EcosystemNPM, "bad", "1.0.0"),
+			snapshotDependency("good", report.EcosystemNPM, "good", "1.0.0"),
+		}}, o, time.Now())
+		if err != nil || result.Completeness != report.Partial || len(result.Snapshots) != 1 || result.Snapshots[0].Complete ||
+			len(result.Queries) != 2 || result.Queries[0].Status != "snapshot_incomplete" ||
+			len(result.Matches) != 1 || result.Matches[0].ID != "NPM-good" {
+			t.Fatalf("ambiguous record %s produced %+v, %v", record, result, err)
+		}
+	}
+}
+
+type cancelMemberReader struct {
+	io.ReaderAt
+	offset int64
+	cancel context.CancelFunc
+}
+
+func (r cancelMemberReader) ReadAt(p []byte, offset int64) (int, error) {
+	if offset == r.offset {
+		r.cancel()
+		return 0, context.Canceled
+	}
+	return r.ReaderAt.ReadAt(p, offset)
+}
+
+func TestSnapshotCancellationDuringLastMember(t *testing.T) {
+	archive := snapshotZIP(t, "NPM-test", `{"id":"NPM-test","affected":[{"package":{"ecosystem":"npm","name":"a"},"versions":["1.0.0"]}]}`)
+	tree, err := zip.NewReader(archive.Reader, archive.Size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offset, err := tree.File[0].DataOffset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	archive.Reader = cancelMemberReader{archive.Reader, offset, cancel}
+	db, err := osv.LoadSnapshot(ctx, map[string]osv.SnapshotArchive{report.EcosystemNPM: archive})
+	if db != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("snapshot returned=%t, error=%v", db != nil, err)
 	}
 }

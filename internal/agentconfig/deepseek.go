@@ -10,12 +10,13 @@ import (
 )
 
 const (
-	DeepSeekMCP     = "mcp-server"
-	DeepSeekPlugin  = "plugin"
-	DeepSeekInclude = "include"
-	DeepSeekInvalid = "invalid"
-	deepSeekManager = "@deepseek-ai/dsh-mcp-manager"
-	deepSeekClient  = "@deepseek-ai/dsh-mcp-client"
+	DeepSeekMCP        = "mcp-server"
+	DeepSeekPlugin     = "plugin"
+	DeepSeekInclude    = "include"
+	DeepSeekInvalid    = "invalid"
+	deepSeekPackageKey = "dsh"
+	deepSeekManager    = "@deepseek-ai/dsh-mcp-manager"
+	deepSeekClient     = "@deepseek-ai/dsh-mcp-client"
 )
 
 var dshServerName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
@@ -31,7 +32,7 @@ type DeepSeekDeclaration struct {
 // An insert is an entry list; config is only traversed as rows for Cordis groups.
 func DeepSeekRows(root *jsonconfig.Node) iter.Seq[DeepSeekDeclaration] {
 	return func(yield func(DeepSeekDeclaration) bool) {
-		deepSeekRows(root, "", "unknown", yield)
+		deepSeekRows(root, "", StateUnknown, yield)
 	}
 }
 
@@ -91,19 +92,19 @@ func deepSeekRow(row *jsonconfig.Node, key, inherited string, yield func(DeepSee
 }
 
 func deepSeekRowState(row *jsonconfig.Node, inherited string) string {
-	if inherited == "disabled" {
+	if inherited == StateDisabled {
 		return inherited
 	}
 
 	if disabled := row.Get("disabled"); disabled != nil && disabled.Kind == jsonconfig.KindBool {
 		if disabled.Bool {
-			return "disabled"
+			return StateDisabled
 		}
 
-		return "enabled"
+		return StateEnabled
 	}
 
-	return "unknown"
+	return StateUnknown
 }
 
 func deepSeekServers(servers *jsonconfig.Node, key, state string, yield func(DeepSeekDeclaration) bool) bool {
@@ -123,10 +124,10 @@ func deepSeekServers(servers *jsonconfig.Node, key, state string, yield func(Dee
 		enabled := member.Value.Get("enabled")
 
 		local := state
-		if state != "disabled" && enabled != nil && enabled.Kind == jsonconfig.KindBool {
-			local = "enabled"
+		if state != StateDisabled && enabled != nil && enabled.Kind == jsonconfig.KindBool {
+			local = StateEnabled
 			if !enabled.Bool {
-				local = "disabled"
+				local = StateDisabled
 			}
 		}
 
@@ -157,14 +158,14 @@ func deepSeekServer(name, key, state string, config *jsonconfig.Node, yield func
 
 // DeepSeekManifest distinguishes DSH package metadata from ordinary npm files.
 func DeepSeekManifest(root *jsonconfig.Node) bool {
-	dsh := root.Get("dsh")
+	dsh := root.Get(deepSeekPackageKey)
 	return dsh.Get("profile") != nil || dsh.Get("bundle") != nil
 }
 
 func DeepSeekBundles(root *jsonconfig.Node) *jsonconfig.Node {
-	return root.Get("dsh").Get("profile").Get("bundles")
+	return root.Get(deepSeekPackageKey).Get("profile").Get("bundles")
 }
 
 func DeepSeekPatchDeclarations(root *jsonconfig.Node) *jsonconfig.Node {
-	return root.Get("dsh").Get("bundle").Get("patch")
+	return root.Get(deepSeekPackageKey).Get("bundle").Get("patch")
 }

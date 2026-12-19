@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/skarm/scout/internal/capture/rootfs"
 )
 
 const (
@@ -202,7 +204,7 @@ func selectionPaths(values []string, boundRoots map[string]string) ([]string, er
 			return nil, errors.New("discovery path filters require nonempty bounded paths")
 		}
 
-		absolute, err := filepath.Abs(name)
+		absolute, err := rootfs.AbsoluteTarget(name)
 		if err != nil {
 			return nil, err
 		}
@@ -247,12 +249,17 @@ func resolvePath(name string) (string, error) {
 			return "", err
 		}
 
-		parent := filepath.Dir(name)
-		if parent == name {
+		// Dir would clean a link/.. pair in the still unresolved prefix.
+		parent, base := filepath.Split(name)
+		if base == ".." || base == "" || parent == "" {
 			return "", err
 		}
 
-		tail = append(tail, filepath.Base(name))
+		if len(parent) > len(filepath.VolumeName(parent))+1 {
+			parent = parent[:len(parent)-1]
+		}
+
+		tail = append(tail, base)
 		name = parent
 	}
 }

@@ -97,11 +97,13 @@
       "type": "string"
     },
     "candidate": {
-      "description": "compare with a second saved environment snapshot",
+      "description": "compare with a second saved environment snapshot (nonempty)",
+      "minLength": 1,
       "type": "string"
     },
     "candidate.2": {
-      "description": "reviewed candidate outside project",
+      "description": "reviewed candidate outside project (nonempty)",
+      "minLength": 1,
       "type": "string"
     },
     "changes": {

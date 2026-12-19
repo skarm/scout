@@ -310,8 +310,23 @@ func TestAdvisoryCoverageCountsDeclarationsAndFiles(t *testing.T) {
 func TestCachedAdvisoriesParticipateInComparison(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Minute)
 	for _, version := range []int{1, 2} {
-		for _, direction := range []string{"introduced", "not_observed", "gap"} {
-			t.Run(string(rune('0'+version))+"/"+direction, func(t *testing.T) {
+		const clean = "sample==1.2.2\n"
+		const vulnerable = "sample==1.2.3\nsample==1.2.3\n"
+		const empty = "# no dependencies\n"
+		const unsupported = "--unsupported-option\n"
+		for _, tc := range []struct {
+			name, before, after, want string
+		}{
+			{"introduced", clean, vulnerable, report.UpdateIntroduced},
+			{"not_observed", vulnerable, clean, "not_observed"},
+			{"empty-before", empty, vulnerable, report.UpdateIntroduced},
+			{"empty-after", vulnerable, empty, "not_observed"},
+			{"gap", clean + "other==2.0.0\n", vulnerable, report.UpdateUnverified},
+			{"partial-before", clean + unsupported, vulnerable, report.UpdateUnverified},
+			{"partial-after", vulnerable, clean + unsupported, report.UpdateUnverified},
+			{"partial-empty", vulnerable, unsupported, report.UpdateUnverified},
+		} {
+			t.Run(string(rune('0'+version))+"/"+tc.name, func(t *testing.T) {
 				advisory := osv.ID{ID: "GHSA-fixture"}
 				if version == 2 {
 					advisory = osv.ID{ID: "MAL-fixture", Kind: report.AdvisoryMaliciousPackage, Modified: at.Add(-time.Hour).Format(time.RFC3339), Source: report.AdvisorySource{Name: "operator-intel", URL: "https://example.invalid/MAL-fixture", Revision: "snapshot-1"}}
@@ -330,30 +345,24 @@ func TestCachedAdvisoriesParticipateInComparison(t *testing.T) {
 					t.Fatal(err)
 				}
 				before, after := t.TempDir(), t.TempDir()
-				old, next := "sample==1.2.2\n", "sample==1.2.3\nsample==1.2.3\n"
-				switch direction {
-				case "not_observed":
-					old, next = next, old
-				case "gap":
-					old += "other==2.0.0\n"
-				}
-				scenario.WriteFile(t, before, "requirements-dev.txt", old)
-				scenario.WriteFile(t, after, "requirements-dev.txt", next)
+				scenario.WriteFile(t, before, "requirements-dev.txt", tc.before)
+				scenario.WriteFile(t, after, "requirements-dev.txt", tc.after)
 				result, err := scanner.Compare(t.Context(), before, after, scantest.DefaultCompareOptions())
-				if direction == "gap" {
+				if result.Run.Comparison == nil {
+					t.Fatalf("no comparison returned: %v", err)
+				}
+				if tc.want == report.UpdateUnverified {
 					if !errors.Is(err, scantest.ErrIncomplete) || result.Run.State != report.RunIncomplete || result.Run.Comparison.Completeness != report.Partial {
 						t.Fatalf("comparison hid a coordinate gap: %+v error=%v", result.Run.Comparison, err)
 					}
-					return
-				}
-				if err != nil || result.Run.State != report.RunComplete || result.Run.Comparison.Completeness != report.Complete {
+				} else if err != nil || result.Run.State != report.RunComplete || result.Run.Comparison.Completeness != report.Complete {
 					t.Fatalf("complete cache answers treated as unchecked: %+v error=%v", result.Run.Comparison, err)
 				}
 				if len(result.Run.Comparison.Findings) != 2 {
 					t.Fatalf("duplicate source observations were collapsed: %+v", result.Run.Comparison.Findings)
 				}
 				for _, change := range result.Run.Comparison.Findings {
-					if change.Change != direction {
+					if change.Change != tc.want {
 						t.Fatalf("unexpected cached advisory delta: %+v", change)
 					}
 				}

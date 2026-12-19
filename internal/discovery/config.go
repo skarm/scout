@@ -407,9 +407,9 @@ func pointer(value string) string {
 }
 
 const (
-	stateEnabled  = "enabled"
-	stateDisabled = "disabled"
-	stateUnknown  = "unknown"
+	stateEnabled  = agentconfig.StateEnabled
+	stateDisabled = agentconfig.StateDisabled
+	stateUnknown  = agentconfig.StateUnknown
 )
 
 func declaredState(value bool) string {

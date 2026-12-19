@@ -14,6 +14,11 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+const (
+	maxTaskParagraphBytes   = 4 << 10
+	maxEffectParagraphBytes = 2 << 10
+)
+
 func intentRule(id string) (report.Rule, bool) {
 	severity := report.Medium
 
@@ -149,7 +154,7 @@ func (b *bundleAnalysis) declaredTask(d document.File, spans []source.Span) *ski
 
 	text := d.Artifact().Content()
 	for _, span := range spans {
-		if span.End-span.Start > 4096 || quotedParagraph(text, span) {
+		if span.End-span.Start > maxTaskParagraphBytes || quotedParagraph(text, span) {
 			continue
 		}
 
@@ -174,7 +179,7 @@ func (b *bundleAnalysis) associateHelpers(scope bundleScope, intent *skillIntent
 		visible, refs := skillworkflow.VisibleParagraph(text, span)
 
 		example := quoted || index > 0 && exampleLabel.MatchString(text[spans[index-1].Start:spans[index-1].End])
-		if intent.limitedTask && span.End-span.Start <= 2048 {
+		if intent.limitedTask && span.End-span.Start <= maxEffectParagraphBytes {
 			b.indexEffect(scope.file, intent, text, span, visible, example)
 		}
 

@@ -278,3 +278,31 @@ type stub struct{ d parse.Descriptor }
 
 func (s stub) Descriptor() parse.Descriptor                    { return s.d }
 func (s stub) Parse(context.Context, source.View) (any, error) { return "immutable-test-tree", nil }
+
+func TestScriptBackendConfiguredTimeout(t *testing.T) {
+	registry, err := parse.WithFrontends(frontend.Options{Timeout: time.Nanosecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const code = "const value = 1;"
+	view, err := source.NewView(code, []source.Span{{End: len(code)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"javascript", "typescript"} {
+		t.Run(lang, func(t *testing.T) {
+			backend, ok := registry.Lookup(lang)
+			if !ok {
+				t.Skip("script parser unavailable")
+			}
+			if _, err := backend.Parse(t.Context(), view); err == nil || parse.FailureCategory(err) != parse.CodeLimit {
+				t.Fatalf("expected parser limit, got %v", err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if _, err := backend.Parse(ctx, view); !errors.Is(err, context.Canceled) {
+				t.Fatalf("parent cancellation lost: %v", err)
+			}
+		})
+	}
+}

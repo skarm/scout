@@ -147,7 +147,9 @@ func (f *repoFile) uses(n *jsonconfig.Node, condition string) {
 			event = "external_tag"
 		}
 
-		if _, err := hex.DecodeString(rev); err == nil && len(rev) == 40 {
+		const fullCommitHexLength = 40
+
+		if _, err := hex.DecodeString(rev); err == nil && len(rev) == fullCommitHexLength {
 			event = "external_commit"
 		}
 	}
@@ -268,6 +270,8 @@ func (f *repoFile) actionFacts(i int, n *jsonconfig.Node) {
 // Recognize a small condition grammar without expanding expressions or
 // storing identifiers and literal operands.
 func supportedCondition(s string) bool {
+	const maxConditionBytes = 2 << 10
+
 	s = strings.TrimSpace(s)
 	if strings.HasPrefix(s, "${{") {
 		if !strings.HasSuffix(s, "}}") {
@@ -277,7 +281,7 @@ func supportedCondition(s string) bool {
 		s = strings.TrimSpace(s[3 : len(s)-2])
 	}
 
-	if s == "" || len(s) > 2048 {
+	if s == "" || len(s) > maxConditionBytes {
 		return false
 	}
 

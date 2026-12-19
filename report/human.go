@@ -36,7 +36,7 @@ func humanTargets(run Run) []TargetResult {
 	}
 
 	targets := append([]TargetResult(nil), run.Targets...)
-	sort.SliceStable(targets, func(i, j int) bool { return targets[i].Role == "after" && targets[j].Role != "after" })
+	sort.SliceStable(targets, func(i, j int) bool { return targets[i].Role == TargetRoleAfter && targets[j].Role != TargetRoleAfter })
 
 	return targets
 }
@@ -71,7 +71,7 @@ func humanSummary(out *bytes.Buffer, document Document, md bool) {
 
 	for _, target := range document.Run.Targets {
 		counts[target.State]++
-		if document.Operation != CompareOperation || target.Role == "after" {
+		if document.Operation != CompareOperation || target.Role == TargetRoleAfter {
 			for _, finding := range target.Analysis.Findings {
 				retained++
 

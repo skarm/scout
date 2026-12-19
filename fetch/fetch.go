@@ -205,7 +205,7 @@ func Get(ctx context.Context, raw string, o Options) (Payload, error) {
 		Status:            report.OutcomeFailed,
 	}
 	if target.Kind == KindGitTree {
-		data, revision, err := fetchGitTree(ctx, target, o)
+		data, revision, err := fetchGitTree(ctx, target, o, &out.BodyBytes)
 
 		out.Source.Revision = revision
 		if err != nil {

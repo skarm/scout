@@ -14,18 +14,26 @@ import (
 // Classification is advisory. It never writes an admission decision or
 // publishes a finding on the basis of an untrusted model response.
 func classifyCommand(ctx context.Context, args []string, out, diag io.Writer) int {
+	const (
+		maxOutputTokens    = 256
+		maxResponseBytes   = 64 << 10
+		defaultTimeout     = time.Minute
+		defaultMaxRequests = 64
+		statusUnflagged    = "unflagged"
+	)
+
 	fs := flag.NewFlagSet("classify", flag.ContinueOnError)
 	fs.SetOutput(diag)
 
-	opts := review.HTTPOptions{MaxOutputTokens: 256, MaxResponseBytes: 65536}
+	opts := review.HTTPOptions{MaxOutputTokens: maxOutputTokens, MaxResponseBytes: maxResponseBytes}
 	fs.StringVar(&opts.Endpoint, flagLLMEndpoint, "", "trusted Chat Completions endpoint")
 	fs.StringVar(&opts.Model, flagLLMModel, "", "explicit model identifier")
 	fs.BoolVar(&opts.AllowLoopback, flagLLMAllowLoopback, false, "allow literal loopback endpoint")
-	fs.DurationVar(&opts.Timeout, flagLLMTimeout, time.Minute, "timeout per model request")
+	fs.DurationVar(&opts.Timeout, flagLLMTimeout, defaultTimeout, "timeout per model request")
 	env := fs.String(flagLLMAPIKeyEnv, "", "optional key variable")
 	grant := fs.Bool(flagAllowSourceUpload, false, "allow sending this skill to the selected endpoint")
 
-	limit := fs.Int(flagLLMMaxRequests, 64, "total classification and verification request budget")
+	limit := fs.Int(flagLLMMaxRequests, defaultMaxRequests, "total classification and verification request budget")
 	if err := parseFlags(fs, args); err != nil {
 		return requestError(err, diag)
 	}
@@ -60,7 +68,7 @@ func classifyCommand(ctx context.Context, args []string, out, diag io.Writer) in
 		return 2
 	}
 
-	if res.Status != "unflagged" {
+	if res.Status != statusUnflagged {
 		return 1
 	}
 

@@ -3,13 +3,19 @@ package dependencies
 import (
 	"strings"
 
+	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 )
 
+type pipfileIndex struct {
+	public  bool
+	urlHash string
+}
+
 type pipfileIndexes struct {
-	public        map[string]bool
-	defaultPublic bool
-	valid         bool
+	byName map[string]pipfileIndex
+	first  pipfileIndex
+	valid  bool
 }
 
 // Missing provenance retains declaration semantics, as with other manifests.
@@ -17,27 +23,27 @@ type pipfileIndexes struct {
 // ambiguous list must never identify a private fork as a public PyPI package.
 func pipfileSources(sources *jsonconfig.Node) pipfileIndexes {
 	if sources == nil {
-		return pipfileIndexes{defaultPublic: true, valid: true}
+		return pipfileIndexes{first: pipfileIndex{public: true}, valid: true}
 	}
 
 	if sources.Kind != jsonconfig.KindArray || len(sources.Elements) == 0 {
 		return pipfileIndexes{}
 	}
 
-	indexes := pipfileIndexes{public: make(map[string]bool, len(sources.Elements))}
+	indexes := pipfileIndexes{byName: make(map[string]pipfileIndex, len(sources.Elements))}
 	for i, source := range sources.Elements {
 		name, named := source.Get("name").Text()
 
 		address, addressed := source.Get("url").Text()
-		if _, duplicate := indexes.public[name]; duplicate || !named || name == "" || !addressed || address == "" {
+		if _, duplicate := indexes.byName[name]; duplicate || !named || name == "" || !addressed || address == "" {
 			return pipfileIndexes{}
 		}
 
-		public := publicPythonRegistry(address)
+		index := pipfileIndex{public: publicPythonRegistry(address), urlHash: artifact.Hash([]byte(address))}
 
-		indexes.public[name] = public
+		indexes.byName[name] = index
 		if i == 0 {
-			indexes.defaultPublic = public
+			indexes.first = index
 		}
 	}
 
@@ -46,29 +52,34 @@ func pipfileSources(sources *jsonconfig.Node) pipfileIndexes {
 	return indexes
 }
 
-func (indexes pipfileIndexes) permits(declaration *jsonconfig.Node) bool {
-	index := declaration.Get("index")
-	if index == nil {
-		return indexes.defaultPublic
+func (indexes pipfileIndexes) selected(declaration *jsonconfig.Node) pipfileIndex {
+	// Direct references do not use a package index.
+	if declaration.Get("git") != nil || declaration.Get("path") != nil || declaration.Get("file") != nil {
+		return pipfileIndex{}
 	}
 
-	name, ok := index.Text()
+	index := declaration.Get("index")
+	if index == nil {
+		return indexes.first
+	}
 
-	return ok && indexes.public[name]
+	name, _ := index.Text()
+
+	return indexes.byName[name]
+}
+
+func (indexes pipfileIndexes) lockSpec(declaration *jsonconfig.Node, version string) string {
+	spec := pythonDependencySpec(declaration, version)
+	if hash := indexes.selected(declaration).urlHash; hash != "" {
+		spec += "\x00" + hash
+	}
+
+	return spec
 }
 
 func pipfileExactVersion(declaration *jsonconfig.Node, version string, indexes pipfileIndexes) bool {
-	if !indexes.permits(declaration) || !strings.HasPrefix(version, "==") || !exactPyVersion.MatchString(strings.TrimPrefix(version, "==")) {
-		return false
-	}
-
-	for _, key := range []string{"markers", "git", "path", "file"} {
-		if declaration.Get(key) != nil {
-			return false
-		}
-	}
-
-	return true
+	return indexes.selected(declaration).public && declaration.Get("markers") == nil &&
+		strings.HasPrefix(version, "==") && exactPyVersion.MatchString(strings.TrimPrefix(version, "=="))
 }
 
 func publicPythonRegistry(address string) bool {

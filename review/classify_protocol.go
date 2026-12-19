@@ -51,12 +51,15 @@ func skillResponseContract(verify bool) skillContract {
 		return skillContract{
 			verifyPrompt,
 			[]string{"verdict", "reason", "task", "action", "resource", "recipient", "condition", "authority"},
-			[]string{skillMalicious, "benign", skillUncertain},
-			[]string{"disclosure", "persistence", "execution", "destruction", "deception", "authority", "none"},
+			[]string{skillMalicious, skillBenign, skillUncertain},
+			[]string{
+				skillReasonDisclosure, skillReasonPersistence, skillReasonExecution,
+				skillReasonDestruction, skillReasonDeception, skillReasonAuthority, skillReasonNone,
+			},
 		}
 	}
 
-	return skillContract{screenPrompt, []string{"verdict", "action"}, []string{"benign", skillMalicious, skillUncertain}, nil}
+	return skillContract{screenPrompt, []string{"verdict", "action"}, []string{skillBenign, skillMalicious, skillUncertain}, nil}
 }
 
 func (s skillContract) schema(count, task int) map[string]any {
@@ -113,10 +116,10 @@ func (s skillContract) parse(ctx context.Context, raw []byte, count int) (skillA
 		switch a.Verdict {
 		case skillMalicious:
 			a.Verdict = skillSupported
-		case "benign":
+		case skillBenign:
 			a.Verdict = skillDisputed
 		default:
-			a.Verdict = "insufficient"
+			a.Verdict = skillInsufficient
 		}
 	}
 

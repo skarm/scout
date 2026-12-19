@@ -22,6 +22,11 @@ const (
 	flagProjectID     = "project-id"
 )
 
+const (
+	repositoryLockSuffix = ".lock"
+	repositoryLockMode   = 0o700
+)
+
 type repositoryRequest struct {
 	bundle                                  packSelection
 	scope, project                          string

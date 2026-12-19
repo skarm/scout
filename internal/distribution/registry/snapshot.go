@@ -74,7 +74,12 @@ func EncodeSnapshot(s Snapshot) ([]byte, error) {
 		return nil, err
 	}
 
-	size := len(header) - 1 + len(`,"servers":[]}`) + 1 + max(0, len(s.Servers)-1)
+	const (
+		serversPrefix  = `,"` + fieldServers + `":[`
+		snapshotSuffix = "]}\n"
+	)
+
+	size := len(header) - 1 + len(serversPrefix) + len(snapshotSuffix) + max(0, len(s.Servers)-1)
 
 	for _, raw := range s.Servers {
 		if len(raw) > jsonconfig.MaxBytes || !json.Valid(raw) {
@@ -89,7 +94,7 @@ func EncodeSnapshot(s Snapshot) ([]byte, error) {
 
 	out := make([]byte, 0, size)
 	out = append(out, header[:len(header)-1]...)
-	out = append(out, `,"servers":[`...)
+	out = append(out, serversPrefix...)
 
 	for i, raw := range s.Servers {
 		if i != 0 {
@@ -99,5 +104,5 @@ func EncodeSnapshot(s Snapshot) ([]byte, error) {
 		out = append(out, raw...)
 	}
 
-	return append(out, ']', '}', '\n'), nil
+	return append(out, snapshotSuffix...), nil
 }

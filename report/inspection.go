@@ -6,6 +6,8 @@ const (
 	UnitParsedLimited = "parsed_limited"
 	// UnitParseError means the selected input did not satisfy the parser grammar.
 	UnitParseError = "parse_error"
+	// UnitBudgetExceeded means a resource limit prevented parsing the unit.
+	UnitBudgetExceeded = "budget_exceeded"
 )
 
 // InspectionPlan describes selection and compiled availability before execution.

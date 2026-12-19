@@ -22,7 +22,7 @@ func (t *tree) openClawState(base string) {
 	local := *t
 	local.scope, local.project = scopeProject, t.absolute(workspace)
 	local.skills(path.Join(workspace, "skills"))
-	local.skills(path.Join(workspace, ".agents/skills"))
+	local.skills(path.Join(workspace, sharedSkillsPath))
 	local.openClawHooks(path.Join(workspace, "hooks"))
 	local.openClawPackages(path.Join(workspace, artifact.OpenClawDirectory, "extensions"))
 }

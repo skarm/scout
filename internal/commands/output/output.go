@@ -12,6 +12,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/skarm/scout/internal/capture/rootfs"
 )
 
 // CreateNew publishes trusted generated content without consulting a scan input.
@@ -97,17 +99,11 @@ func resolveDestination(destination string) (string, error) {
 		return "", errors.New("explicit destination required")
 	}
 
-	absolute, err := filepath.Abs(destination)
-	if err != nil {
-		return "", err
-	}
-
-	parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
+	name, err := rootfs.ResolveParent(destination)
 	if err != nil {
 		return "", fmt.Errorf("resolve existing report directory: %w", err)
 	}
 
-	name := filepath.Join(parent, filepath.Base(absolute))
 	if _, err := os.Lstat(name); err == nil {
 		return "", fmt.Errorf("report already exists: %w", os.ErrExist)
 	} else if !errors.Is(err, os.ErrNotExist) {

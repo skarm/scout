@@ -533,3 +533,28 @@ func verifyEnvironmentEvidence(t *testing.T, run report.Run, evidence report.Env
 	}
 	t.Fatal("evidence target is missing")
 }
+
+func TestEnvironmentChecksPhysicalParentAfterSymlink(t *testing.T) {
+	if filepath.Separator != '/' {
+		t.Skip("Unix parent traversal")
+	}
+	dir := t.TempDir()
+	environmentFile(t, dir, "actual/child/a.txt", "child")
+	environmentFile(t, dir, "actual/project/sub/a.txt", "actual")
+	environmentFile(t, dir, "project/a.txt", "different")
+	alias := filepath.Join(dir, "link")
+	if err := os.Symlink(filepath.Join(dir, "actual", "child"), alias); err != nil {
+		t.Skip(err)
+	}
+	s := testScanner(t, basicOptions())
+	target := scout.Path(alias + "/../project")
+	for _, overlap := range []string{"actual/project", "actual/project/sub", "actual"} {
+		pair := []scout.Target{target, scout.Path(filepath.Join(dir, overlap))}
+		if r, err := s.ScanEnvironment(t.Context(), pair); !errors.Is(err, scout.ErrInvalidInput) || r.Digest != "" {
+			t.Errorf("overlap with %s admitted: %v", overlap, err)
+		}
+	}
+	if _, err := s.ScanEnvironment(t.Context(), []scout.Target{target, scout.Path(filepath.Join(dir, "project"))}); err != nil {
+		t.Errorf("independent roots rejected: %v", err)
+	}
+}

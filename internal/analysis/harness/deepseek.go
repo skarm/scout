@@ -163,7 +163,7 @@ func (p *plugin) deepSeekCordis(e *entry) {
 		}
 
 		activation := p.activation
-		if row.State == "disabled" {
+		if row.State == agentconfig.StateDisabled {
 			activation = activationInactiveForProfile
 		}
 

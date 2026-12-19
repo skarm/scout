@@ -8,6 +8,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/language"
 
 	"github.com/skarm/scout/internal/analysis/document"
+	"github.com/skarm/scout/internal/analysis/metadata"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/report"
 )
@@ -216,8 +217,18 @@ func (c *tomlCollector) poetryDependencies(table poetryDependencyTable, sources 
 			c.partial = true
 		}
 
-		c.add(member.Key, version, kind, member.Value, declaration{section: "poetry.dependencies", group: table.group, spec: version})
+		c.add(member.Key, version, kind, member.Value, declaration{section: "poetry.dependencies", group: table.group, spec: pythonDependencySpec(member.Value, version)})
 	}
+}
+
+// Structured declarations can change their source or conditions without
+// changing the version eligible for advisory lookup. Keep source URLs private.
+func pythonDependencySpec(n *jsonconfig.Node, version string) string {
+	if n.Kind == jsonconfig.KindString {
+		return version
+	}
+
+	return "structured\x00" + metadata.CanonicalHash(n)
 }
 
 func poetryVersion(n *jsonconfig.Node, publicIndex bool) string {
@@ -309,7 +320,7 @@ func (c *tomlCollector) pipfile(root *jsonconfig.Node) {
 				c.partial = true
 			}
 
-			c.add(member.Key, version, kind, member.Value, declaration{section: "pipfile", group: group.Key, spec: version})
+			c.add(member.Key, version, kind, member.Value, declaration{section: "pipfile", group: group.Key, spec: pythonDependencySpec(member.Value, version)})
 		}
 	}
 }
@@ -331,13 +342,20 @@ func (c *tomlCollector) lock(root *jsonconfig.Node, name string) {
 		}
 
 		kind := report.VersionUnresolved
-		if versionOK && pythonRegistrySource(pkg.Get("source"), name) && exactPyVersion.MatchString(version) {
+
+		source := pkg.Get("source")
+		if versionOK && pythonRegistrySource(source, name) && exactPyVersion.MatchString(version) {
 			kind = report.VersionExactLockfile
 		} else {
 			c.partial = true
 		}
 
-		c.add(pn, version, kind, pkg, declaration{section: "package", spec: version, indirect: true})
+		spec := version
+		if source != nil {
+			spec += "\x00" + metadata.CanonicalHash(source)
+		}
+
+		c.add(pn, version, kind, pkg, declaration{section: "package", spec: spec, indirect: true})
 	}
 }
 

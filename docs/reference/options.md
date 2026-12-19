@@ -1789,7 +1789,7 @@ Usage of snapshot compare:
   --baseline, -b STRING
       operator approvals FILE outside inputs (default: unset)
   --candidate STRING
-      compare with a second saved environment snapshot (default: unset)
+      compare with a second saved environment snapshot (nonempty) (default: unset)
   --checks STRING
       optional LIST: python,yaml,toml,yara,patterns or none (default: python,yaml,toml,yara,patterns)
   --config, -c STRING
@@ -2104,7 +2104,7 @@ Usage of snapshot inspect:
 
 Usage of state approve:
   --candidate STRING
-      reviewed candidate outside project (default: unset)
+      reviewed candidate outside project (nonempty) (default: unset)
   --checks STRING
       optional LIST: python,yaml,toml,yara,patterns or none (default: python,yaml,toml,yara,patterns)
   --config, -c STRING

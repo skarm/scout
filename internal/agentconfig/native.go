@@ -13,6 +13,13 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+// Declaration states describe literal settings, independent of activation.
+const (
+	StateEnabled  = "enabled"
+	StateDisabled = "disabled"
+	StateUnknown  = "unknown"
+)
+
 const (
 	CursorDirectory             = ".cursor"
 	CopilotDirectory            = ".copilot"

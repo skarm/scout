@@ -36,6 +36,9 @@ const (
 	TaskStaticDeclaration = "static_declaration"
 )
 
+// RelationDependsOn connects a repository task to another task it requires.
+const RelationDependsOn = "depends_on"
+
 // RepositoryPlan describes the caller-selected static contract.
 type RepositoryPlan struct {
 	// Adapter pins the static interpretation rules.

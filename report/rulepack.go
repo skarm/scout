@@ -9,6 +9,15 @@ import (
 // detector code and compiled YARA binaries are not loaded through this contract.
 const RulepackABI = "scout.yara-source/v1"
 
+const (
+	// MaxRulepackIDBytes bounds the operator-supplied rulepack identifier.
+	MaxRulepackIDBytes = 160
+	// MaxRulepackVersionBytes bounds the rulepack version token.
+	MaxRulepackVersionBytes = 64
+	// MaxRulepackSourceBytes bounds additional YARA source before compilation.
+	MaxRulepackSourceBytes = 256 << 10
+)
+
 // RulepackIdentity pins the exact operator-selected artifact and its rule source.
 // A hash establishes byte identity, not publisher authentication.
 type RulepackIdentity struct {
@@ -22,7 +31,7 @@ type RulepackIdentity struct {
 // Validate checks the supported contract and bounded metadata without loading
 // rules, opening files or contacting an update service.
 func (p RulepackIdentity) Validate() error {
-	if p.ABI != RulepackABI || !advisoryToken(p.ID, 160, "._:/-") || !advisoryToken(p.Version, 64, "._+-") ||
+	if p.ABI != RulepackABI || !advisoryToken(p.ID, MaxRulepackIDBytes, "._:/-") || !advisoryToken(p.Version, MaxRulepackVersionBytes, "._+-") ||
 		!validSHA256(p.SHA256) || !validSHA256(p.RulesSHA256) {
 		return errors.New("invalid rulepack identity or unsupported ABI")
 	}

@@ -14,6 +14,7 @@ import (
 	"strconv"
 
 	"github.com/skarm/scout/internal/capture/envsnapshot"
+	"github.com/skarm/scout/internal/capture/rootfs"
 	"github.com/skarm/scout/internal/discovery"
 	"github.com/skarm/scout/internal/envcompare"
 	"github.com/skarm/scout/report"
@@ -237,7 +238,7 @@ func discoveredRoots(paths []string) (map[string]string, error) {
 	inputs := map[string]string{}
 
 	for _, path := range paths {
-		absolute, err := filepath.Abs(path)
+		absolute, err := rootfs.AbsoluteTarget(path)
 		if err != nil {
 			return nil, err
 		}
@@ -322,7 +323,7 @@ func savedDiscoveryArguments(a discoveryArguments) ([]string, error) {
 			return nil
 		}
 
-		absolute, err := filepath.Abs(path)
+		absolute, err := rootfs.AbsoluteTarget(path)
 		if err != nil {
 			return err
 		}

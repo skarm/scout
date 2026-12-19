@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,8 @@ import (
 	"github.com/skarm/scout/report"
 )
 
-func TestOSVSnapshotCLIUsesCapturedGoVendorVersion(t *testing.T) {
+func goSnapshotFixture(t *testing.T) (string, string, []byte) {
+	t.Helper()
 	root := t.TempDir()
 	snapshots := filepath.Join(root, "snapshots")
 	target := filepath.Join(root, "target")
@@ -46,6 +48,11 @@ func TestOSVSnapshotCLIUsesCapturedGoVendorVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	return snapshots, target, archive.Bytes()
+}
+
+func TestOSVSnapshotCLIUsesCapturedGoVendorVersion(t *testing.T) {
+	snapshots, target, _ := goSnapshotFixture(t)
 	t.Run("snapshot loading respects an expired deadline", func(t *testing.T) {
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 		defer cancel()
@@ -75,4 +82,32 @@ func TestOSVSnapshotCLIUsesCapturedGoVendorVersion(t *testing.T) {
 		}
 	}
 	t.Fatalf("advisory severity or source evidence missing: %+v", analysis.Findings)
+}
+
+func TestOSVSnapshotProtectsLinkedEcosystemArchive(t *testing.T) {
+	snapshots, target, archive := goSnapshotFixture(t)
+	ecosystem := filepath.Join(snapshots, "Go")
+	external := filepath.Join(filepath.Dir(snapshots), "external")
+	if err := os.Rename(ecosystem, external); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(external, ecosystem); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	zipPath := filepath.Join(external, "all.zip")
+	args := []string{"scan", "--profile", "custom", "--checks", "none", "--osv-snapshot-dir", snapshots, "--format", "json"}
+	raw := unifiedCLI(t, 0, slices.Concat(args, []string{target})...)
+	if len(readCLIDocument(t, raw).Run.Targets[0].Analysis.Vulnerabilities.Matches) != 1 {
+		t.Fatal("linked snapshot was not loaded")
+	}
+	for _, flags := range [][]string{{"--output", zipPath}, {"--report", "json=" + zipPath}} {
+		call := slices.Concat(args, flags, []string{target})
+		code, out, diag := runRegressionCLI(t, call...)
+		if code != 2 || len(out) != 0 || !strings.Contains(diag, "report must not replace") {
+			t.Fatalf("archive destination %v: exit %d, output %d, diagnostic %q", flags, code, len(out), diag)
+		}
+		if got, err := os.ReadFile(zipPath); err != nil || !bytes.Equal(got, archive) {
+			t.Fatalf("snapshot archive changed: %v", err)
+		}
+	}
 }

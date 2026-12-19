@@ -12,12 +12,7 @@ import (
 // the same no-follow, nonblocking opens as capture, so a FIFO cannot block
 // before callers can inspect the file type or observe cancellation.
 func openInputFile(name string) (*os.File, error) {
-	absolute, err := filepath.Abs(name)
-	if err != nil {
-		return nil, errors.New("invalid input path")
-	}
-
-	absolute, err = filepath.EvalSymlinks(absolute)
+	absolute, err := rootfs.Resolve(name)
 	if err != nil {
 		return nil, errors.New("cannot resolve input")
 	}

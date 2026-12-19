@@ -63,6 +63,7 @@ func (f File) WithGeneratedName() File { f.generatedName = true; return f }
 
 // Snapshot exposes immutable strings and defensive copies of slices.
 type Snapshot struct {
+	entriesVisited int
 	// emptyDirectories preserve lexical path facts outside the file digest.
 	emptyDirectories []string
 	// files retains captured immutable files in stable path order.
@@ -132,13 +133,22 @@ func New(kind string, files []File, skipped []report.File, diagnostics []report.
 	}
 
 	return Snapshot{
-		files: files, inventory: inventory, diagnostics: diagnostics,
+		files: files, inventory: inventory, diagnostics: diagnostics, entriesVisited: len(inventory),
 		complete: complete, kind: kind, digest: hex.EncodeToString(h.Sum(nil)),
 	}
 }
 
 // Files returns a detached slice of captured files in stable path order.
 func (s Snapshot) Files() []File { return append([]File(nil), s.files...) }
+
+// EntriesVisited counts inventory visits, including directories without file records.
+func (s Snapshot) EntriesVisited() int { return s.entriesVisited }
+
+// WithEntriesVisited retains acquisition work outside the file inventory digest.
+func (s Snapshot) WithEntriesVisited(count int) Snapshot {
+	s.entriesVisited = max(count, len(s.inventory))
+	return s
+}
 
 // WithEmptyDirectories attaches observed empty directory leaves without
 // changing the file inventory or its content identity.

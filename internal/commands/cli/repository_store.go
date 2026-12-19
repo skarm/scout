@@ -173,8 +173,8 @@ func (c *storeCommand) change(ctx context.Context, op string) error {
 		return errors.New("invalid package store path")
 	}
 
-	lock, err := output.Validate(name+".lock", inputs)
-	if err != nil || os.Mkdir(lock, 0o700) != nil {
+	lock, err := output.Validate(name+repositoryLockSuffix, inputs)
+	if err != nil || os.Mkdir(lock, repositoryLockMode) != nil {
 		return errors.New("operator package store locked")
 	}
 

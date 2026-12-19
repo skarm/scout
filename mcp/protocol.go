@@ -27,17 +27,18 @@ type toolCall struct {
 }
 
 const (
-	jsonRPCVersion    = "2.0"
-	methodInitialize  = "initialize"
-	methodCallTool    = "tools/call"
-	toolScanSkill     = "scan_skill"
-	toolCompareSkills = "compare_skills"
-	rpcParseError     = -32700
-	rpcInvalidRequest = -32600
-	rpcMethodNotFound = -32601
-	rpcInvalidParams  = -32602
-	rpcServerError    = -32000
-	rpcNotInitialized = -32002
+	jsonRPCVersion        = "2.0"
+	methodInitialize      = "initialize"
+	methodCallTool        = "tools/call"
+	toolScanSkill         = "scan_skill"
+	toolCompareSkills     = "compare_skills"
+	rpcParseError         = -32700
+	rpcInvalidRequest     = -32600
+	rpcMethodNotFound     = -32601
+	rpcInvalidParams      = -32602
+	rpcServerError        = -32000
+	rpcNotInitialized     = -32002
+	messageNotInitialized = "Initialization must complete before tool operations"
 )
 
 const (
@@ -70,7 +71,7 @@ func (s *Server) dispatch(ctx context.Context, sess *session, r request) *respon
 	}
 
 	if !sessionReady(sess) {
-		return rpcFailure(r.ID, rpcNotInitialized, "Initialization must complete before tool operations")
+		return rpcFailure(r.ID, rpcNotInitialized, messageNotInitialized)
 	}
 
 	switch r.Method {
@@ -128,7 +129,7 @@ func (s *Server) initialize(sess *session, r request) *response {
 
 func (s *Server) prepareCall(ctx context.Context, sess *session, r request) (toolCall, context.Context, func(), *response) {
 	if !sessionReady(sess) {
-		return toolCall{}, nil, nil, rpcFailure(r.ID, rpcNotInitialized, "Initialization must complete before tool operations")
+		return toolCall{}, nil, nil, rpcFailure(r.ID, rpcNotInitialized, messageNotInitialized)
 	}
 
 	var params struct {

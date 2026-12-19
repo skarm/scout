@@ -10,7 +10,9 @@ import (
 )
 
 const (
-	maxAdvisoryURLBytes = 2048
+	maxAdvisoryURLBytes        = 2048
+	maxAdvisorySourceNameBytes = 160
+	maxAdvisoryRevisionBytes   = 256
 	// MaxAdvisoryCoordinateBytes bounds each advisory package name and version.
 	MaxAdvisoryCoordinateBytes = 256
 	advisoryVulnerability      = "vulnerability"
@@ -42,7 +44,7 @@ func (v Vulnerability) ValidateMetadata() error {
 }
 
 func (s AdvisorySource) valid() bool {
-	if !advisoryToken(s.Name, 160, "._:-") || !advisoryToken(s.Revision, 256, "._:+/@-") || len(s.URL) > maxAdvisoryURLBytes {
+	if !advisoryToken(s.Name, maxAdvisorySourceNameBytes, "._:-") || !advisoryToken(s.Revision, maxAdvisoryRevisionBytes, "._:+/@-") || len(s.URL) > maxAdvisoryURLBytes {
 		return false
 	}
 

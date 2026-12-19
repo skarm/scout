@@ -321,7 +321,7 @@ func (b *Batch) helper(inventory report.Artifact, spellings *pathSpellings, root
 		}
 	}
 
-	if ctxInput.unit.Status == "budget_exceeded" {
+	if ctxInput.unit.Status == report.UnitBudgetExceeded {
 		return input{}, report.WorkflowLimit
 	}
 

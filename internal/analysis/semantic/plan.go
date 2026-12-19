@@ -26,6 +26,11 @@ const (
 	excerptBytes                  = 768
 )
 
+const (
+	gapPlanningCancelled                = "planning_cancelled"
+	gapToolConsistencyPlanningCancelled = "tool_consistency_planning_cancelled"
+)
+
 type work struct {
 	request  review.Request
 	raw      []byte
@@ -207,7 +212,7 @@ func (p *planner) planDiscovery(f artifact.File) {
 
 	for start := 0; start < len(text); {
 		if p.ctx.Err() != nil {
-			p.gap("planning_cancelled", m.Path, start, len(text), "", "")
+			p.gap(gapPlanningCancelled, m.Path, start, len(text), "", "")
 			break
 		}
 
@@ -269,7 +274,7 @@ func (p *planner) planPluginIntents() {
 
 func (p *planner) planPluginIntent(plugin report.PluginInterpretation) {
 	if p.ctx.Err() != nil {
-		p.gap("planning_cancelled", "", 0, 0, "", plugin.ID)
+		p.gap(gapPlanningCancelled, "", 0, 0, "", plugin.ID)
 		return
 	}
 
@@ -324,7 +329,7 @@ func (p *planner) planSkillIntents(addresses map[string]toolAddress) {
 func (p *planner) planAssessment(finding report.Finding) {
 	o := p.options
 	if p.ctx.Err() != nil {
-		p.gap("planning_cancelled", finding.Location.Path, 0, 0, finding.ID, "")
+		p.gap(gapPlanningCancelled, finding.Location.Path, 0, 0, finding.ID, "")
 		return
 	}
 

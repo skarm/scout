@@ -3,6 +3,7 @@ package parse
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/skarm/scout/internal/buildinfo"
 	"github.com/skarm/scout/internal/syntax/language"
@@ -14,14 +15,17 @@ import (
 const scriptAdapterVersion = "1"
 
 type (
-	scriptBackend struct{ language string }
-	sqlBackend    struct{}
+	scriptBackend struct {
+		language string
+		timeout  time.Duration
+	}
+	sqlBackend struct{}
 )
 
-func languageBackends() []Backend {
+func languageBackends(timeout time.Duration) []Backend {
 	out := []Backend{goBackend{}, shellBackend{}, jsonBackend{}, goModBackend{}, sqlBackend{}}
 	if scriptsyntax.Available() {
-		out = append(out, scriptBackend{language: language.JavaScript}, scriptBackend{language: language.TypeScript})
+		out = append(out, scriptBackend{language: language.JavaScript, timeout: timeout}, scriptBackend{language: language.TypeScript, timeout: timeout})
 	}
 
 	return out
@@ -40,7 +44,7 @@ func (b scriptBackend) Descriptor() Descriptor {
 }
 
 func (b scriptBackend) Parse(ctx context.Context, v source.View) (any, error) {
-	tree, err := scriptsyntax.Parse(ctx, b.language, v.Text())
+	tree, err := scriptsyntax.ParseWithTimeout(ctx, b.language, v.Text(), b.timeout)
 	if errors.Is(err, scriptsyntax.ErrLimit) {
 		err = &Failure{Category: CodeLimit}
 	}

@@ -27,8 +27,12 @@ const (
 )
 
 const (
-	maxGitTreeBytes = 4 << 20
-	maxGitFiles     = 16384
+	gitModeRegular        = "100644"
+	gitModeExecutable     = "100755"
+	gitObjectBlob         = "blob"
+	maxGitObjectTypeBytes = 16
+	maxGitTreeBytes       = 4 << 20
+	maxGitFiles           = 16384
 )
 
 type gitFile struct {
@@ -51,7 +55,7 @@ func (b *gitBuffer) Write(data []byte) (int, error) {
 
 func (r gitWorkspace) archive(ctx context.Context, revision string, limit int64) ([]byte, error) {
 	// Verify the pinned object is itself a commit, without peeling a tag.
-	typeOutput := &gitBuffer{limit: 16}
+	typeOutput := &gitBuffer{limit: maxGitObjectTypeBytes}
 	command := r.command(ctx, "cat-file", "-t", revision)
 
 	command.Stdout = typeOutput
@@ -114,11 +118,11 @@ func parseGitTree(listing string) ([]gitFile, error) {
 		}
 
 		mode := fs.FileMode(0o644)
-		if fields[0] == "100755" {
+		if fields[0] == gitModeExecutable {
 			mode = 0o755
 		}
 
-		if fields[1] != "blob" || fields[0] != "100644" && fields[0] != "100755" {
+		if fields[1] != gitObjectBlob || fields[0] != gitModeRegular && fields[0] != gitModeExecutable {
 			return nil, fail(codeGITUnsupportedTreeEntry)
 		}
 
@@ -222,7 +226,7 @@ func readGitBlobHeader(output *bufio.Reader, id string) (int64, error) {
 	header, err := output.ReadSlice('\n')
 
 	fields := strings.Fields(string(header))
-	if err != nil || len(fields) != 3 || fields[0] != id || fields[1] != "blob" {
+	if err != nil || len(fields) != 3 || fields[0] != id || fields[1] != gitObjectBlob {
 		return 0, fail(codeGITInvalidBlob)
 	}
 

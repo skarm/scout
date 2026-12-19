@@ -19,7 +19,13 @@ import (
 )
 
 const (
-	statusLimit           = "limit"
+	statusLimit             = "limit"
+	statusDenied            = "denied"
+	statusNamespaceConflict = "namespace_conflict"
+	statusArchiveSizeLimit  = "archive_size_limit"
+)
+
+const (
 	maxExternalDepth      = 8
 	maxExternalRequests   = 64
 	maxExternalBytes      = 32 << 20
@@ -56,7 +62,7 @@ type traversal struct {
 	allowed               map[string]bool
 	seen                  map[string]string
 	rootBytes, downloaded int64
-	requests              int
+	requests, entries     int
 }
 
 func (o Options) Validate(loopback bool) error {
@@ -112,7 +118,8 @@ func Expand(ctx context.Context, snapshot artifact.Snapshot, o Options, download
 		})
 	}
 
-	result := artifact.New(snapshot.Metadata().SourceKind+"+external", t.files, t.skipped, t.diagnostics, snapshot.Complete() && closure.Complete)
+	result := artifact.New(snapshot.Metadata().SourceKind+"+external", t.files, t.skipped, t.diagnostics, snapshot.Complete() && closure.Complete).
+		WithEntriesVisited(t.entries)
 
 	return result, closure, ctx.Err()
 }
@@ -125,6 +132,7 @@ func newTraversal(ctx context.Context, snapshot artifact.Snapshot, o Options, do
 		limits:      limits,
 		report:      closure,
 		files:       snapshot.Files(),
+		entries:     snapshot.EntriesVisited(),
 		diagnostics: snapshot.Diagnostics(),
 		names:       map[string]bool{},
 		allowed:     map[string]bool{},
@@ -188,7 +196,7 @@ func (t *traversal) inspect(item queued) {
 			},
 			URLSHA256: artifact.Hash([]byte(raw)),
 			Depth:     item.depth + 1,
-			Status:    "denied",
+			Status:    statusDenied,
 		}
 		t.follow(raw, u, item.depth, &ref)
 
@@ -212,7 +220,7 @@ func (t *traversal) follow(raw string, u *url.URL, depth int, ref *report.Extern
 		return
 	}
 
-	if depth >= t.options.MaxDepth || t.requests >= t.options.MaxRequests || len(t.files) >= t.limits.MaxFiles || len(t.files)+len(t.skipped) >= t.limits.MaxEntries {
+	if depth >= t.options.MaxDepth || t.requests >= t.options.MaxRequests || len(t.files) >= t.limits.MaxFiles || t.entries >= t.limits.MaxEntries {
 		ref.Status = statusLimit
 		return
 	}
@@ -239,7 +247,7 @@ func (t *traversal) follow(raw string, u *url.URL, depth int, ref *report.Extern
 	}
 
 	if int64(len(payload.Data)) > t.limits.MaxArchiveBytes && filetype.Inspect(payload.Name, string(payload.Data), false).Category == "archive" {
-		ref.Status = "archive_size_limit"
+		ref.Status = statusArchiveSizeLimit
 		return
 	}
 
@@ -254,12 +262,13 @@ func (t *traversal) publish(raw string, payload fetch.Payload, ref *report.Exter
 	}
 
 	if t.names[name] {
-		ref.Status = "namespace_conflict"
+		ref.Status = statusNamespaceConflict
 		return
 	}
 
 	file := artifact.NewFile(name, payload.Data, false).WithGeneratedName()
 	t.files = append(t.files, file)
+	t.entries++
 	t.queue = append(t.queue, queued{file: file, depth: ref.Depth})
 	t.names[name] = true
 	t.seen[raw] = name

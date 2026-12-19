@@ -141,16 +141,16 @@ func compareRelationships(before, after *report.Document, old, current map[strin
 
 		switch {
 		case bok && aok:
-			change.Change = "persistent"
+			change.Change = report.UpdatePersistent
 			delta.Persistent++
 		case aok && environmentComplete(before):
-			change.Change = "introduced"
+			change.Change = report.UpdateIntroduced
 			delta.Introduced++
 		case bok && environmentComplete(after):
-			change.Change = "not_observed"
+			change.Change = report.UpdateNotObserved
 			delta.NotObserved++
 		default:
-			change.Change = "unverified"
+			change.Change = report.UpdateUnverified
 			delta.Unverified++
 		}
 

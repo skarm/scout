@@ -20,11 +20,17 @@ import (
 
 const (
 	directoryReadBatchSize = 64
+	executableModeMask     = 0o111
 )
 
 const (
-	codeFileCountLimit    = "file_count_limit"
-	messageFileCountLimit = "File count budget exhausted; remaining file contents were not captured."
+	codeFileSizeLimit       = "file_size_limit"
+	messageFileSizeLimit    = "File exceeds the per-file budget; no prefix was scanned."
+	codeArchiveSizeLimit    = "archive_size_limit"
+	messageArchiveSizeLimit = "Source archive exceeds the archive byte budget; no prefix was scanned."
+	codeFileUnreadable      = "file_unreadable"
+	codeFileCountLimit      = "file_count_limit"
+	messageFileCountLimit   = "File count budget exhausted; remaining file contents were not captured."
 )
 
 var errEmpty = errors.New("input contains no files")
@@ -117,7 +123,7 @@ func readFile(ctx context.Context, target string, info os.FileInfo, limits repor
 		}
 		// Preserve the exact container, including metadata and padding. Member
 		// extraction is a separate, bounded stage shared with nested archives.
-		return artifact.New("file", []artifact.File{artifact.NewFile(name, data, info.Mode()&0o111 != 0)}, nil, nil, true), nil
+		return artifact.New("file", []artifact.File{artifact.NewFile(name, data, info.Mode()&executableModeMask != 0)}, nil, nil, true), nil
 	}
 
 	b := newBuilder(limits)
@@ -128,7 +134,7 @@ func readFile(ctx context.Context, target string, info os.FileInfo, limits repor
 	}
 
 	if info.Size() > limits.MaxFileBytes {
-		b.skip(name, "file", "file_size_limit", "File exceeds the per-file budget; no prefix was scanned.", info.Size())
+		b.skip(name, "file", codeFileSizeLimit, messageFileSizeLimit, info.Size())
 		return b.snapshot("file"), nil
 	}
 
@@ -137,18 +143,19 @@ func readFile(ctx context.Context, target string, info os.FileInfo, limits repor
 		return artifact.Snapshot{}, err
 	}
 
-	if int64(len(data)) > limits.MaxArchiveBytes && filetype.Inspect(name, string(data), info.Mode()&0o111 != 0).Category == "archive" {
-		b.skip(name, "file", "archive_size_limit", "Source archive exceeds the archive byte budget; no prefix was scanned.", info.Size())
+	if int64(len(data)) > limits.MaxArchiveBytes && filetype.Inspect(name, string(data), info.Mode()&executableModeMask != 0).Category == "archive" {
+		b.skip(name, "file", codeArchiveSizeLimit, messageArchiveSizeLimit, info.Size())
 		return b.snapshot("file"), nil
 	}
 
-	b.files = append(b.files, artifact.NewFile(name, data, info.Mode()&0o111 != 0))
+	b.files = append(b.files, artifact.NewFile(name, data, info.Mode()&executableModeMask != 0))
 
 	return b.snapshot("file"), nil
 }
 
 func (b *builder) snapshot(kind string) artifact.Snapshot {
-	return artifact.New(kind, b.files, b.skipped, b.diagnostics, b.complete).WithEmptyDirectories(b.emptyDirectories)
+	return artifact.New(kind, b.files, b.skipped, b.diagnostics, b.complete).
+		WithEntriesVisited(b.entries).WithEmptyDirectories(b.emptyDirectories)
 }
 
 func (b *builder) issue(code, path, message string) {
@@ -179,7 +186,7 @@ func (b *builder) countEntry(name string) bool {
 func (b *builder) captureFile(ctx context.Context, root *rootfs.Root, name string) {
 	f, err := root.Open(name)
 	if err != nil {
-		b.skip(name, "file", "file_unreadable", "File could not be opened safely.", -1)
+		b.skip(name, "file", codeFileUnreadable, "File could not be opened safely.", -1)
 		return
 	}
 	defer func() { _ = f.Close() }()
@@ -190,7 +197,7 @@ func (b *builder) captureFile(ctx context.Context, root *rootfs.Root, name strin
 func (b *builder) captureOpenFile(ctx context.Context, f *os.File, name string) {
 	before, err := f.Stat()
 	if err != nil {
-		b.skip(name, "file", "file_unreadable", "File metadata could not be read.", -1)
+		b.skip(name, "file", codeFileUnreadable, "File metadata could not be read.", -1)
 		return
 	}
 
@@ -224,12 +231,12 @@ func (b *builder) captureOpenFile(ctx context.Context, f *os.File, name string) 
 		return
 	}
 
-	b.addFileData(name, data, before.Mode()&0o111 != 0)
+	b.addFileData(name, data, before.Mode()&executableModeMask != 0)
 }
 
 func (b *builder) addFileData(name string, data []byte, executable bool) {
 	if int64(len(data)) > b.limits.MaxArchiveBytes && filetype.Inspect(name, string(data), executable).Category == "archive" {
-		b.skip(name, "file", "archive_size_limit", "Source archive exceeds the archive byte budget; no prefix was scanned.", int64(len(data)))
+		b.skip(name, "file", codeArchiveSizeLimit, messageArchiveSizeLimit, int64(len(data)))
 		return
 	}
 
@@ -239,7 +246,7 @@ func (b *builder) addFileData(name string, data []byte, executable bool) {
 func (b *builder) fileBudget(size int64) (int64, string, string) {
 	budget := min(b.limits.MaxFileBytes, b.limits.MaxTotalBytes-b.consumed)
 	if size > b.limits.MaxFileBytes {
-		return budget, "file_size_limit", "File exceeds the per-file budget; no prefix was scanned."
+		return budget, codeFileSizeLimit, messageFileSizeLimit
 	}
 
 	if size > budget {
@@ -452,13 +459,18 @@ func readSelectedFile(ctx context.Context, target string, info os.FileInfo, maxB
 		return nil, errors.New("input exceeds byte budget")
 	}
 
-	root, err := rootfs.Open(filepath.Dir(target))
+	// Split without cleaning the path inspected by Lstat. Dir would
+	// discard symlink/.. pairs before the parent directory is opened.
+	parent, base := filepath.Split(target)
+
+	root, err := rootfs.Open(rootfs.CleanTarget(parent))
 	if err != nil {
 		return nil, fmt.Errorf("open input parent: %w", err)
 	}
+
 	defer func() { _ = root.Close() }()
 
-	f, err := root.Open(filepath.Base(target))
+	f, err := root.Open(base)
 	if err != nil {
 		return nil, fmt.Errorf("open input: %w", err)
 	}

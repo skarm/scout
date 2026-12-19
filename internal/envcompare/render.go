@@ -184,7 +184,7 @@ func (r Comparison) writeRootSummary(b *bytes.Buffer, format report.Format) {
 
 func (r Comparison) writeRelationshipSummary(b *bytes.Buffer, format report.Format) {
 	for _, change := range r.Relationships.Changes {
-		if change.Change == "persistent" {
+		if change.Change == report.UpdatePersistent {
 			continue
 		}
 

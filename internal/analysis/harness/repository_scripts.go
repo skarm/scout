@@ -11,6 +11,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/scriptsyntax"
 	"github.com/skarm/scout/internal/syntax/shellsyntax"
 	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/report"
 )
 
 // Physical bytes and syntax trees are shared. Interpretation also depends on
@@ -64,7 +65,7 @@ func (b *RepositoryBuilder) Add(d document.File, inventory []string) []string {
 
 	names := make([]string, 0, len(b.links)-start)
 	for _, link := range b.links[start:] {
-		if link.role != "depends_on" {
+		if link.role != report.RelationDependsOn {
 			names = append(names, link.name)
 		}
 	}

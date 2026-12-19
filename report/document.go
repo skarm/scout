@@ -249,7 +249,7 @@ func documentText(out *bytes.Buffer, document Document, md bool) error {
 			delta = document.Run.Comparison.Repository
 		}
 
-		if t.Role != "before" {
+		if t.Role != TargetRoleBefore {
 			writeRepository(out, t.Analysis, delta, md)
 		}
 	}

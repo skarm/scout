@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+
+	"github.com/skarm/scout/internal/capture/rootfs"
 )
 
 // RootBinding records the selected path and its resolved filesystem location.
@@ -20,7 +22,7 @@ type RootBinding struct {
 func (o *Options) PinRoots(saved []RootBinding, extra ...string) ([]RootBinding, error) {
 	projects := make([]string, 0, len(o.Projects))
 	for _, name := range o.Projects {
-		absolute, err := filepath.Abs(name)
+		absolute, err := rootfs.AbsoluteTarget(name)
 		if err != nil {
 			return nil, err
 		}
@@ -46,7 +48,7 @@ func (o *Options) PinRoots(saved []RootBinding, extra ...string) ([]RootBinding,
 
 	bindings := make([]RootBinding, 0, len(paths))
 	for _, name := range paths {
-		absolute, err := filepath.Abs(name)
+		absolute, err := rootfs.AbsoluteTarget(name)
 		if err != nil {
 			return nil, err
 		}

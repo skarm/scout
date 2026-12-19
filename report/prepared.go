@@ -84,7 +84,7 @@ func (p PreparedDocument) ValidComparisonRoles() bool {
 
 	targets := p.document.Run.Targets
 
-	return len(targets) == 2 && targets[0].Role == "before" && targets[1].Role == "after"
+	return len(targets) == 2 && targets[0].Role == TargetRoleBefore && targets[1].Role == TargetRoleAfter
 }
 
 // Write renders the prepared snapshot in format. An invalid zero value,

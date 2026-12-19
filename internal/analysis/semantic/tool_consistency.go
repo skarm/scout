@@ -51,7 +51,7 @@ func (p *planner) planToolConsistency(addresses map[string]toolAddress) {
 
 	for _, name := range names {
 		if p.ctx.Err() != nil {
-			p.gap("tool_consistency_planning_cancelled", name, 0, 0, "", "")
+			p.gap(gapToolConsistencyPlanningCancelled, name, 0, 0, "", "")
 			return
 		}
 
@@ -64,7 +64,7 @@ func (p *planner) toolScopes(addresses map[string]toolAddress) ([]toolScope, boo
 
 	for name, addr := range addresses {
 		if p.ctx.Err() != nil {
-			p.gap("tool_consistency_planning_cancelled", name, 0, 0, "", "")
+			p.gap(gapToolConsistencyPlanningCancelled, name, 0, 0, "", "")
 			return nil, false
 		}
 
@@ -175,7 +175,7 @@ func (p *planner) planCodeConsistency(name string, addr toolAddress, scopes tool
 	chunk := p.options.ChunkBytes - len(decl.Content())
 	for start := 0; start < len(f.Content()); {
 		if p.ctx.Err() != nil {
-			p.gap("tool_consistency_planning_cancelled", name, start, len(f.Content()), "", "")
+			p.gap(gapToolConsistencyPlanningCancelled, name, start, len(f.Content()), "", "")
 			break
 		}
 

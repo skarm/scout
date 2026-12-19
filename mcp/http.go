@@ -22,7 +22,9 @@ const (
 	headerOrigin             = "Origin"
 	headerAllow              = "Allow"
 	httpEndpoint             = "/mcp"
-	httpAllowedMethods       = "POST, DELETE"
+	httpAllowedMethods       = http.MethodPost + ", " + http.MethodDelete
+	messageUnknownSession    = "unknown session"
+	messageSessionIDRequired = "session ID required"
 
 	maxHTTPSessions     = 32
 	httpSessionLifetime = 15 * time.Minute
@@ -64,7 +66,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case http.MethodGet:
 		if id != "" && s.lookupHTTPSession(id) == nil {
-			http.Error(w, "unknown session", http.StatusNotFound)
+			http.Error(w, messageUnknownSession, http.StatusNotFound)
 			return
 		}
 	}
@@ -78,7 +80,7 @@ func (s *Server) postHTTP(w http.ResponseWriter, r *http.Request, id string) {
 	if id != "" {
 		sess = s.lookupHTTPSession(id)
 		if sess == nil {
-			http.Error(w, "unknown session", http.StatusNotFound)
+			http.Error(w, messageUnknownSession, http.StatusNotFound)
 			return
 		}
 	}
@@ -97,7 +99,7 @@ func (s *Server) postHTTP(w http.ResponseWriter, r *http.Request, id string) {
 		}
 
 		if req.Method != methodInitialize || len(req.ID) == 0 {
-			http.Error(w, "session ID required", http.StatusBadRequest)
+			http.Error(w, messageSessionIDRequired, http.StatusBadRequest)
 			return
 		}
 
@@ -207,7 +209,7 @@ func (s *Server) authorizeHTTP(r *http.Request) (int, string) {
 
 func (s *Server) deleteHTTP(w http.ResponseWriter, id string) {
 	if id == "" {
-		http.Error(w, "session ID required", http.StatusBadRequest)
+		http.Error(w, messageSessionIDRequired, http.StatusBadRequest)
 		return
 	}
 
@@ -218,7 +220,7 @@ func (s *Server) deleteHTTP(w http.ResponseWriter, id string) {
 	s.mu.Unlock()
 
 	if sess == nil {
-		http.Error(w, "unknown session", http.StatusNotFound)
+		http.Error(w, messageUnknownSession, http.StatusNotFound)
 		return
 	}
 

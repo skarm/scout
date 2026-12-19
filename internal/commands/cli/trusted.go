@@ -25,7 +25,12 @@ const (
 // Reject files inside either input, symlinks and special files. The parent
 // directory is trusted operator configuration, not an artifact sandbox.
 func readTrusted(name string, inputs []string, limit int) ([]byte, error) {
-	f, size, err := openTrusted(name, inputs, int64(limit))
+	absolute, err := rootfs.ResolveParent(name)
+	if err != nil {
+		return nil, err
+	}
+
+	f, size, err := openResolvedTrusted(absolute, inputs, int64(limit))
 	if err != nil {
 		return nil, err
 	}
@@ -39,26 +44,14 @@ func readTrusted(name string, inputs []string, limit int) ([]byte, error) {
 	return data, err
 }
 
-func openTrusted(name string, inputs []string, limit int64) (*os.File, int64, error) {
-	absolute, err := filepath.Abs(name)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
-	if err != nil {
-		return nil, 0, err
-	}
-
-	absolute = filepath.Join(parent, filepath.Base(absolute))
-
+func openResolvedTrusted(absolute string, inputs []string, limit int64) (*os.File, int64, error) {
 	for _, input := range inputs {
 		if err := trustedInputBoundary(absolute, input); err != nil {
 			return nil, 0, err
 		}
 	}
 
-	root, err := rootfs.Open(parent)
+	root, err := rootfs.Open(filepath.Dir(absolute))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -109,10 +102,22 @@ func (r *request) loadTrustedSnapshot(ctx context.Context, inputs []string) erro
 		}
 	}()
 
-	for _, ecosystem := range osv.SnapshotEcosystems() {
-		name := filepath.Join(r.settings.OSVSnapshotDir, ecosystem, "all.zip")
+	dir, err := rootfs.Resolve(r.settings.OSVSnapshotDir)
+	if err != nil {
+		return errors.New("cannot resolve OSV snapshot directory")
+	}
 
-		f, size, err := openTrusted(name, inputs, osv.MaxSnapshotBytes)
+	for _, ecosystem := range osv.SnapshotEcosystems() {
+		name, err := rootfs.ResolveParent(filepath.Join(dir, ecosystem, "all.zip"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+
+		if err != nil {
+			return errors.New("cannot resolve " + ecosystem + " OSV snapshot")
+		}
+
+		f, size, err := openResolvedTrusted(name, inputs, osv.MaxSnapshotBytes)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -121,6 +126,8 @@ func (r *request) loadTrustedSnapshot(ctx context.Context, inputs []string) erro
 			return errors.New("cannot read " + ecosystem + " OSV snapshot")
 		}
 
+		// An ecosystem directory can link outside the snapshot directory.
+		r.publicationInputs = append(r.publicationInputs, name)
 		files = append(files, f)
 		archives[ecosystem] = osv.SnapshotArchive{Reader: f, Size: size}
 	}

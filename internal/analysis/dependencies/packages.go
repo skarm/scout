@@ -197,7 +197,7 @@ func manifestTree(doc document.File, language string) (document.Unit, *jsonconfi
 		return unit, nil, unit.Status
 	}
 
-	return document.Unit{}, nil, "unsupported"
+	return document.Unit{}, nil, report.OutcomeUnsupported
 }
 
 func collectJSONDeclarations(ctx context.Context, name string, root *jsonconfig.Node, text string, add dependencyAdder) bool {
@@ -278,7 +278,10 @@ func collectPipfileLock(ctx context.Context, root *jsonconfig.Node, add dependen
 			v, ok := m.Value.Get("version").Text()
 			if !ok {
 				partial = true
-				continue
+
+				if m.Value.Get("git") == nil && m.Value.Get("path") == nil && m.Value.Get("file") == nil {
+					continue
+				}
 			}
 
 			kind := report.VersionUnresolved
@@ -288,7 +291,9 @@ func collectPipfileLock(ctx context.Context, root *jsonconfig.Node, add dependen
 				kind = report.VersionExactLockfile
 			}
 
-			add(report.EcosystemPyPI, normalizePyPIName(m.Key), v, kind, m.Value, declaration{section: "pipfile-lock", group: category.Key, spec: v})
+			add(report.EcosystemPyPI, normalizePyPIName(m.Key), v, kind, m.Value, declaration{
+				section: "pipfile-lock", group: category.Key, spec: indexes.lockSpec(m.Value, v),
+			})
 		}
 	}
 
@@ -347,7 +352,7 @@ func collectNPMPackages(ctx context.Context, n *jsonconfig.Node, add dependencyA
 			relation = "indirect"
 		}
 
-		add(report.EcosystemNPM, pkg, v, kind, m.Value, declaration{section: "packages", group: m.Key, spec: v, directness: relation})
+		add(report.EcosystemNPM, pkg, v, kind, m.Value, declaration{section: "packages", group: m.Key, spec: npmLockSpec(v, m.Value), directness: relation})
 	}
 
 	return partial
@@ -410,7 +415,7 @@ func collectNPMLockV1(ctx context.Context, n *jsonconfig.Node, depth int, add de
 			relation = "indirect"
 		}
 
-		add(report.EcosystemNPM, member.Key, version, kind, member.Value, declaration{section: "dependencies", spec: version, directness: relation})
+		add(report.EcosystemNPM, member.Key, version, kind, member.Value, declaration{section: "dependencies", spec: npmLockSpec(version, member.Value), directness: relation})
 
 		if collectNPMLockV1(ctx, member.Value.Get("dependencies"), depth+1, add) {
 			partial = true
@@ -525,6 +530,16 @@ func trustedNPMResolution(n *jsonconfig.Node) bool {
 	u, e := url.Parse(s)
 
 	return e == nil && u.Scheme == "https" && u.Host == "registry.npmjs.org" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
+// Only the package's own resolution belongs in its fingerprint. In v1 a
+// package entry can also contain the entire subtree of nested dependencies.
+func npmLockSpec(version string, entry *jsonconfig.Node) string {
+	if resolved, ok := entry.Get("resolved").Text(); ok {
+		return version + "\x00" + artifact.Hash([]byte(resolved))
+	}
+
+	return version
 }
 
 func npmLockSemantics(version string, resolved *jsonconfig.Node) string {

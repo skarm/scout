@@ -211,3 +211,31 @@ func TestCaptureRejectsCaseAliasOfAncestor(t *testing.T) {
 		}
 	}
 }
+
+func TestCaptureResolvesParentAfterSymlink(t *testing.T) {
+	if filepath.Separator != '/' {
+		t.Skip("Unix parent traversal")
+	}
+	dir := t.TempDir()
+	child := filepath.Join(dir, "actual", "child")
+	if err := os.MkdirAll(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "link")
+	if err := os.Symlink(child, alias); err != nil {
+		t.Skip(err)
+	}
+	for _, name := range []string{"actual/notes.txt", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := envsnapshot.Capture(t.Context(), map[string]string{"root": alias + "/../notes.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(dir, "actual", "notes.txt"))
+	if err != nil || s.Roots[0].Source != want || string(s.Roots[0].Entries[0].Data) != "actual/notes.txt" {
+		t.Fatalf("captured wrong root: %+v, %v", s.Roots, err)
+	}
+}

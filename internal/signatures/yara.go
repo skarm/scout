@@ -111,7 +111,7 @@ const (
 	// MaxTimeout is the longest supported deadline for one signature scan.
 	MaxTimeout = 10 * time.Second
 	// MaxExtraRuleBytes bounds extra signature rule text.
-	MaxExtraRuleBytes = 256 << 10
+	MaxExtraRuleBytes = scanreport.MaxRulepackSourceBytes
 )
 
 func DefaultOptions() Options {

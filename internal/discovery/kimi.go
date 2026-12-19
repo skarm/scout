@@ -26,7 +26,7 @@ func (t *tree) kimiUser(base string) {
 }
 
 func (t *tree) kimiProject(base string) {
-	t.geminiContext(path.Join(base, "AGENTS.md"))
+	t.geminiContext(path.Join(base, agentsInstructions))
 	t.mcpFile(path.Join(base, artifact.KimiMCP))
 	t.instructions(path.Join(base, "agents"), kindAgent)
 	t.kimiSkills(path.Join(base, "skills"))
@@ -42,7 +42,7 @@ func (t *tree) kimiProjectInstructions(file string) {
 }
 
 func (t *tree) kimiInstructions(base string) {
-	upper := path.Join(base, "AGENTS.md")
+	upper := path.Join(base, agentsInstructions)
 	if data := t.read(upper, false); len(strings.TrimSpace(string(data))) != 0 {
 		t.component(kindRule, path.Base(upper), upper, upper, "", stateUnknown)
 	} else {

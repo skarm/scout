@@ -37,7 +37,7 @@ func WithFrontends(o frontend.Options) (Registry, error) {
 		return Registry{}, err
 	}
 
-	backends := languageBackends()
+	backends := languageBackends(o.Timeout)
 
 	for _, item := range []struct {
 		language string
@@ -62,7 +62,7 @@ func (b embeddedBackend) Descriptor() Descriptor {
 		ID:        backend.Name,
 		Language:  b.lang,
 		Version:   backend.Version + "-adapter-v" + frontend.AdapterVersion,
-		UnitBytes: MaxUnitBytes,
+		UnitBytes: frontend.MaxBytes,
 		ScanBytes: MaxScanBytes,
 	}
 }

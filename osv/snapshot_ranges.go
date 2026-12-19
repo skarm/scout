@@ -10,6 +10,16 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+const (
+	rangeSemver       = "SEMVER"
+	rangeEcosystem    = "ECOSYSTEM"
+	rangeGit          = "GIT"
+	eventIntroduced   = "introduced"
+	eventFixed        = "fixed"
+	eventLastAffected = "last_affected"
+	eventLimit        = "limit"
+)
+
 type affectedRange struct {
 	Type   string              `json:"type"`
 	Events []map[string]string `json:"events"`
@@ -54,14 +64,14 @@ func matchesSnapshotVersion(versions []string, ranges []affectedRange, ecosystem
 		complete = complete && ok
 	}
 
-	hasVersionData := len(versions) != 0 || slices.ContainsFunc(ranges, func(r affectedRange) bool { return r.Type == "SEMVER" || r.Type == "ECOSYSTEM" })
+	hasVersionData := len(versions) != 0 || slices.ContainsFunc(ranges, func(r affectedRange) bool { return r.Type == rangeSemver || r.Type == rangeEcosystem })
 	for _, r := range ranges {
-		if r.Type == "GIT" && hasVersionData {
+		if r.Type == rangeGit && hasVersionData {
 			continue // Git ranges supplement a published-version list or range.
 		}
 
 		mode, target := ecosystem, version
-		if r.Type == "SEMVER" && ecosystem == report.EcosystemPyPI {
+		if r.Type == rangeSemver && ecosystem == report.EcosystemPyPI {
 			mode = report.EcosystemNPM
 
 			parsed, ok := parseSnapshotVersion(mode, raw)
@@ -91,7 +101,7 @@ type rangeEvent struct {
 }
 
 func (a affectedRange) contains(ecosystem string, target snapshotVersion) (bool, bool) {
-	if a.Type != "SEMVER" && a.Type != "ECOSYSTEM" {
+	if a.Type != rangeSemver && a.Type != rangeEcosystem {
 		return false, false
 	}
 
@@ -114,12 +124,12 @@ func (a affectedRange) timeline(ecosystem string, target snapshotVersion) ([]ran
 		}
 
 		for kind, version := range item {
-			if kind == "limit" && version == "*" {
+			if kind == eventLimit && version == "*" {
 				hasLimit, beforeLimit = true, true
 				continue
 			}
 
-			if kind == "introduced" && version == "0" {
+			if kind == eventIntroduced && version == "0" {
 				introduced = true
 
 				events = append(events, rangeEvent{kind: kind, first: true})
@@ -133,10 +143,10 @@ func (a affectedRange) timeline(ecosystem string, target snapshotVersion) ([]ran
 			}
 
 			switch kind {
-			case "limit":
+			case eventLimit:
 				hasLimit, beforeLimit = true, beforeLimit || target.compare(bound) < 0
-			case "introduced", "fixed", "last_affected":
-				introduced = introduced || kind == "introduced"
+			case eventIntroduced, eventFixed, eventLastAffected:
+				introduced = introduced || kind == eventIntroduced
 				events = append(events, rangeEvent{version: bound, kind: kind})
 			default:
 				return nil, false, false
@@ -172,11 +182,11 @@ func affectedByTimeline(events []rangeEvent, target snapshotVersion) bool {
 
 		order := target.compare(event.version)
 		switch event.kind {
-		case "introduced":
+		case eventIntroduced:
 			hit = hit || order >= 0
-		case "fixed":
+		case eventFixed:
 			hit = hit && order < 0
-		case "last_affected":
+		case eventLastAffected:
 			hit = hit && order <= 0
 		}
 	}

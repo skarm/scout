@@ -12,7 +12,7 @@ import (
 func Capabilities() []report.ParserCapability {
 	var out []report.ParserCapability
 
-	for _, b := range languageBackends() {
+	for _, b := range languageBackends(frontend.DefaultOptions().Timeout) {
 		d := b.Descriptor()
 		out = append(out, report.ParserCapability{Format: d.Language, Name: d.ID, Version: d.Version, Available: true})
 	}

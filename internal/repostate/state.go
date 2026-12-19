@@ -42,7 +42,7 @@ func hash(v any) string {
 	data, _ := json.Marshal(v)
 	sum := sha256.Sum256(data)
 
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return report.SHA256DigestPrefix + hex.EncodeToString(sum[:])
 }
 
 func (r Record) checksum() string {

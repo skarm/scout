@@ -4,12 +4,12 @@ package mcp
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/skarm/scout"
+	"github.com/skarm/scout/internal/capture/rootfs"
 	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/policy"
 )
@@ -127,7 +127,7 @@ func authorizedTargets(targets map[string]string) (map[string]string, error) {
 			return nil, errors.New("invalid authorized MCP target")
 		}
 
-		abs, err := filepath.Abs(p)
+		abs, err := rootfs.AbsoluteTarget(p)
 		if err != nil {
 			return nil, errors.New("invalid target path")
 		}

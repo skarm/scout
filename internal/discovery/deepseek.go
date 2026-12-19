@@ -14,7 +14,7 @@ import (
 
 func (t *tree) deepSeekShared(base string) {
 	t.deepSeekSkills(path.Join(base, "skills"))
-	t.geminiContext(path.Join(base, "AGENTS.md"))
+	t.geminiContext(path.Join(base, agentsInstructions))
 }
 
 func (t *tree) deepSeekHome(base string) {

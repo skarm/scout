@@ -22,7 +22,7 @@ func SharedRepositoryTargets(g ComponentGraph) []RepositoryGroup {
 	var out []RepositoryGroup
 
 	for _, n := range g.Components {
-		if parents := incoming[n.ID]; n.Kind == "local_file" && len(parents) > 1 {
+		if parents := incoming[n.ID]; n.Kind == ComponentLocalFile && len(parents) > 1 {
 			out = append(out, RepositoryGroup{n.ID, parents})
 		}
 	}
@@ -77,7 +77,7 @@ func validateReferenceTasks(a Analysis, nodes map[string]Component) error {
 
 	for _, ref := range a.Components.References {
 		from, to := nodes[ref.ComponentID], nodes[ref.TargetID]
-		if from.Kind == "local_file" || ref.Kind == "depends_on" && to.Kind != "task" || ref.Kind != "depends_on" && to.Kind != "local_file" {
+		if from.Kind == ComponentLocalFile || ref.Kind == RelationDependsOn && to.Kind != ComponentTask || ref.Kind != RelationDependsOn && to.Kind != ComponentLocalFile {
 			return errors.New("invalid repository reference endpoints")
 		}
 
@@ -105,7 +105,7 @@ func validateReferenceTasks(a Analysis, nodes map[string]Component) error {
 	fileCount := 0
 
 	for _, n := range nodes {
-		if n.Kind != "local_file" {
+		if n.Kind != ComponentLocalFile {
 			continue
 		}
 
@@ -147,7 +147,7 @@ func validateStaticDeclarations(a Analysis, nodes map[string]Component) error {
 
 	for _, e := range a.Repository.Entries {
 		n, t := nodes[e.ID], versions[e.ID]
-		if n.Kind == "local_file" || t.Path != n.Path || n.Source == nil || t.InputSHA256 != n.Source.SHA256 || e.Condition != n.Activation || keys[e.Key] || e.Event == "" {
+		if n.Kind == ComponentLocalFile || t.Path != n.Path || n.Source == nil || t.InputSHA256 != n.Source.SHA256 || e.Condition != n.Activation || keys[e.Key] || e.Event == "" {
 			return errors.New("inconsistent static declaration")
 		}
 

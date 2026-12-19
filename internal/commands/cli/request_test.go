@@ -551,3 +551,46 @@ type brokenMCPInput struct{}
 func (brokenMCPInput) Read([]byte) (int, error) { return 0, errors.New("fixture input failed") }
 
 func (brokenMCPInput) Close() error { return nil }
+
+func TestTrustedConfigUsesLiteralParent(t *testing.T) {
+	if filepath.Separator != '/' {
+		t.Skip("Unix parent traversal")
+	}
+	dir := t.TempDir()
+	child := filepath.Join(dir, "actual", "child")
+	if err := os.MkdirAll(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "link")
+	if err := os.Symlink(child, alias); err != nil {
+		t.Skip(err)
+	}
+	config := alias + "/../cfg.json"
+	decoy := filepath.Join(dir, "cfg.json")
+	if err := os.WriteFile(decoy, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(input, []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := append([]string{"scan"}, reducedCommandFlags()...)
+	args = append(args, "--config", config, "--output", decoy, "--format", "json", input)
+	if code := Run(t.Context(), args, io.Discard, io.Discard); code != 2 {
+		t.Errorf("missing config accepted, exit=%d", code)
+	}
+	if b, err := os.ReadFile(decoy); err != nil || string(b) != "{}" {
+		t.Fatal("unrelated file overwritten", err)
+	}
+	actual := filepath.Join(dir, "actual", "cfg.json")
+	const data = "{ }\n"
+	if err := os.WriteFile(actual, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := readTrusted(config, nil, 1024); err != nil || string(b) != data {
+		t.Fatalf("config=%q err=%v", b, err)
+	}
+	if _, err := readTrusted(config, []string{actual}, 1024); err == nil {
+		t.Fatal("accepted protected input as configuration")
+	}
+}

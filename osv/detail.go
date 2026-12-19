@@ -20,6 +20,12 @@ import (
 )
 
 const (
+	cvssTypeV2 = "CVSS_V2"
+	cvssTypeV3 = "CVSS_V3"
+	cvssTypeV4 = "CVSS_V4"
+)
+
+const (
 	maxDetailAliases = 32
 	maxDetailSummary = 512
 )
@@ -135,7 +141,7 @@ func highestSeverity(vectors []severityVector, labels ...string) report.Severity
 
 	for _, vector := range vectors {
 		if score, ok := cvssScore(vector); ok {
-			severity := severityFromScore(score, vector.Type == "CVSS_V2")
+			severity := severityFromScore(score, vector.Type == cvssTypeV2)
 			if severity.Rank() > worst.Rank() {
 				worst = severity
 			}
@@ -167,22 +173,22 @@ func cvssScore(v severityVector) (float64, bool) {
 	}
 
 	switch {
-	case v.Type == "CVSS_V2":
+	case v.Type == cvssTypeV2:
 		parsed, err := cvss20.ParseVector(strings.Trim(strings.TrimPrefix(v.Score, "CVSS:2.0/"), "()"))
 		if err == nil {
 			return parsed.BaseScore(), true
 		}
-	case v.Type == "CVSS_V3" && strings.HasPrefix(v.Score, "CVSS:3.0/"):
+	case v.Type == cvssTypeV3 && strings.HasPrefix(v.Score, "CVSS:3.0/"):
 		parsed, err := cvss30.ParseVector(v.Score)
 		if err == nil {
 			return parsed.BaseScore(), true
 		}
-	case v.Type == "CVSS_V3":
+	case v.Type == cvssTypeV3:
 		parsed, err := cvss31.ParseVector(v.Score)
 		if err == nil {
 			return parsed.BaseScore(), true
 		}
-	case v.Type == "CVSS_V4":
+	case v.Type == cvssTypeV4:
 		parsed, err := cvss40.ParseVector(v.Score)
 		if err == nil {
 			return parsed.Score(), true

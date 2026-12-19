@@ -69,7 +69,7 @@ func (b *builder) captureGitFile(ctx context.Context, file *zip.File, treeBytes 
 	}
 
 	b.consumed += int64(len(data))
-	b.addFileData(file.Name, data, file.Mode()&0o111 != 0)
+	b.addFileData(file.Name, data, file.Mode()&executableModeMask != 0)
 
 	return nil
 }

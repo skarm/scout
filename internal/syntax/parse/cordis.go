@@ -22,7 +22,7 @@ func (cordisYAMLBackend) Descriptor() Descriptor {
 func (cordisYAMLBackend) Parse(ctx context.Context, view source.View) (any, error) {
 	root, err := jsonconfig.ParseCordisYAML(ctx, view.Text())
 	if err != nil {
-		if failure, ok := errors.AsType[*jsonconfig.Error](err); ok && strings.HasSuffix(failure.Code, "_limit") {
+		if failure, ok := errors.AsType[*jsonconfig.Error](err); ok && strings.HasSuffix(failure.Code, limitCodeSuffix) {
 			return nil, &Failure{Category: CodeLimit}
 		}
 

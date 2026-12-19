@@ -45,7 +45,7 @@ func (b *builder) open(base, agent, scope string, required bool, visit func(*tre
 		return
 	}
 
-	absolute, err := filepath.Abs(base)
+	absolute, err := rootfs.AbsoluteTarget(base)
 	if err != nil {
 		b.issue(codeInvalidRoot, base)
 		return

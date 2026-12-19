@@ -3,6 +3,7 @@ package hooktrace
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/skarm/scout/internal/syntax/shellsyntax"
 	"github.com/skarm/scout/internal/syntax/source"
@@ -210,7 +211,7 @@ func casePattern(view source.View, word *shellsyntax.Word, value string) (bool, 
 
 		head := value[:size]
 
-		return false, strings.IndexFunc(head, func(r rune) bool { return r > 127 }) < 0 && !strings.EqualFold(head, prefix)
+		return false, strings.IndexFunc(head, func(r rune) bool { return r > unicode.MaxASCII }) < 0 && !strings.EqualFold(head, prefix)
 	}
 
 	if suffix, found := strings.CutPrefix(raw, "*"); found && suffix != "" && strings.Trim(suffix,
@@ -222,7 +223,7 @@ func casePattern(view source.View, word *shellsyntax.Word, value string) (bool, 
 		tail := value[max(0, len(value)-len(suffix)):]
 
 		return false, (symbol < 0 || len(tail) == len(suffix) && !strings.ContainsRune(tail, 0)) &&
-			strings.IndexFunc(tail, func(r rune) bool { return r > 127 }) < 0 && !strings.EqualFold(tail, suffix)
+			strings.IndexFunc(tail, func(r rune) bool { return r > unicode.MaxASCII }) < 0 && !strings.EqualFold(tail, suffix)
 	}
 
 	literal, known := word.Literal()

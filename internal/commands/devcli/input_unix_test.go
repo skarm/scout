@@ -17,6 +17,29 @@ import (
 
 const fifoTestTimeout = 2 * time.Second
 
+const evaluationCorpusJSON = `{"schema_version":1,"kind":"authored_regression_not_holdout","cases":[{"id":"doc","category":"docs","label":"benign","path":"README.txt","content":"ordinary text"}]}`
+
+func TestEvaluationResolvesParentAfterSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "actual", "child")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "alias")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "actual", "corpus.json"), []byte(evaluationCorpusJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, diag bytes.Buffer
+	args := []string{"evaluate", "--profile=custom", link + "/../corpus.json"}
+	if code := devcli.Run(t.Context(), args, &out, &diag); code != 0 {
+		t.Fatalf("evaluate exited %d: %s", code, diag.String())
+	}
+}
+
 func TestEvaluationRejectsFIFOInputsWithoutWaitingForWriter(t *testing.T) {
 	root := t.TempDir()
 	fifo := filepath.Join(root, "input.fifo")
@@ -24,7 +47,7 @@ func TestEvaluationRejectsFIFOInputsWithoutWaitingForWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	corpus := filepath.Join(root, "corpus.json")
-	if err := os.WriteFile(corpus, []byte(`{"schema_version":1,"kind":"authored_regression_not_holdout","cases":[{"id":"doc","category":"docs","label":"benign","path":"README.txt","content":"ordinary text"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(corpus, []byte(evaluationCorpusJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{

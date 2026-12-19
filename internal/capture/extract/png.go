@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	pngHeaderDataBytes    = 13
 	pngInflateBufferBytes = 2048
 	pngChunkOverheadBytes = 12
 	maxPNGKeywordBytes    = 79
@@ -126,7 +127,7 @@ func readPNGChunk(data string, at int, first bool) (pngChunk, error) {
 		return pngChunk{}, errFormat
 	}
 
-	if first && (typ != "IHDR" || size != 13) {
+	if first && (typ != "IHDR" || size != pngHeaderDataBytes) {
 		return pngChunk{}, errFormat
 	}
 

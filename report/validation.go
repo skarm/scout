@@ -116,6 +116,8 @@ const (
 	ComponentHookConfig = "hook_config"
 	ComponentMCPConfig  = "mcp_config"
 	ComponentSkill      = "skill"
+	ComponentTask       = "task"
+	ComponentLocalFile  = "local_file"
 )
 
 // Component records a source-bound plugin declaration and its inferred

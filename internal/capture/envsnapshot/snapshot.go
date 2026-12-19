@@ -121,6 +121,7 @@ func (e *CaptureError) Unwrap() error { return e.cause }
 const (
 	codeCaptureCancelled = "capture_cancelled"
 	codeResolveRoot      = "resolve_root"
+	codeNonregularEntry  = "nonregular_entry"
 	codeInspectEntry     = "inspect_entry"
 	codeEntryLimit       = "entry_limit"
 	messageEntryLimit    = "snapshot entry limit exceeded"
@@ -162,12 +163,7 @@ func Capture(ctx context.Context, inputs map[string]string) (Snapshot, error) {
 			return s, atPath(codeCaptureCancelled, id, inputs[id], err)
 		}
 
-		source, err := filepath.Abs(inputs[id])
-		if err != nil {
-			return s, atPath(codeResolveRoot, id, inputs[id], err)
-		}
-
-		source, err = filepath.EvalSymlinks(source)
+		source, err := rootfs.Resolve(inputs[id])
 		if err != nil {
 			return s, atPath(codeResolveRoot, id, inputs[id], err)
 		}
@@ -178,7 +174,7 @@ func Capture(ctx context.Context, inputs map[string]string) (Snapshot, error) {
 		}
 
 		if !info.IsDir() && !info.Mode().IsRegular() {
-			return s, atPath("nonregular_entry", id, source, errors.New("root must be a regular file or directory"))
+			return s, atPath(codeNonregularEntry, id, source, errors.New("root must be a regular file or directory"))
 		}
 
 		candidate := captureRoot{path: source, info: info}
@@ -295,7 +291,7 @@ func validateCapturePath(id, path, name string) error {
 func captureFile(f *os.File, info os.FileInfo, name string, r *Root, total *int) error {
 	path := r.entryPath(name)
 	if !info.Mode().IsRegular() {
-		return atPath("nonregular_entry", r.ID, path, errors.New("expected a regular file"))
+		return atPath(codeNonregularEntry, r.ID, path, errors.New("expected a regular file"))
 	}
 
 	checkSize := func(size int64) error {

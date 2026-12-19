@@ -645,17 +645,33 @@ func TestHookFileGlobDispatchTracesCapturedFiles(t *testing.T) {
   [ -f "$file" ] && bash "$file" || true
 done
 `
-	_, _, hooks := inspectShellHook(t, `bash "${CLAUDE_PLUGIN_ROOT}/start.sh"`, "bash", handler, true,
-		artifact.NewFile("p/emitters/first", []byte("[ \"${OPT_IN:-0}\" = 1 ] || exit 0\nprintf first\n"), true),
-		artifact.NewFile("p/emitters/second.sh", []byte("if ls -1 items 2>/dev/null | grep -q .; then exit 0; fi\nprintf second\n"), true),
-		artifact.NewFile("p/emitters/nested/ignored", []byte("printf ignored\n"), true),
-	)
-	targets := make([]string, 0, len(hooks.Paths))
-	for _, p := range hooks.Paths {
-		targets = append(targets, p.Target)
-	}
-	if len(hooks.Diagnostics) != 0 || !slices.Equal(targets, []string{"p/start.sh", "p/emitters/first", "p/emitters/second.sh"}) {
-		t.Fatalf("unexpected glob paths or gaps: %+v", hooks)
+	for _, tc := range []struct {
+		name, options string
+		expand        bool
+	}{
+		{"default", "", true},
+		{"disabled", "set -f\n", false},
+		{"named", "set -o noglob\n", false},
+		{"restored", "set -f\nset +f\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, hooks := inspectShellHook(t, `bash "${CLAUDE_PLUGIN_ROOT}/start.sh"`, "bash", tc.options+handler, true,
+				artifact.NewFile("p/emitters/first", []byte("[ \"${OPT_IN:-0}\" = 1 ] || exit 0\nprintf first\n"), true),
+				artifact.NewFile("p/emitters/second.sh", []byte("if ls -1 items 2>/dev/null | grep -q .; then exit 0; fi\nprintf second\n"), true),
+				artifact.NewFile("p/emitters/nested/ignored", []byte("printf ignored\n"), true),
+			)
+			targets := make([]string, 0, len(hooks.Paths))
+			for _, p := range hooks.Paths {
+				targets = append(targets, p.Target)
+			}
+			want := []string{"p/start.sh"}
+			if tc.expand {
+				want = append(want, "p/emitters/first", "p/emitters/second.sh")
+			}
+			if len(hooks.Diagnostics) != 0 || !slices.Equal(targets, want) {
+				t.Fatalf("unexpected glob paths or gaps: %+v", hooks)
+			}
+		})
 	}
 }
 

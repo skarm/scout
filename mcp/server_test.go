@@ -1161,3 +1161,38 @@ func (r cancelOnRead) Read(data []byte) (int, error) {
 	return n, err
 }
 func (cancelOnRead) Close() error { return nil }
+
+func TestNamedTargetsPreserveSymlinkParents(t *testing.T) {
+	if filepath.Separator != '/' {
+		t.Skip("Unix path traversal")
+	}
+	root := t.TempDir()
+	child := filepath.Join(root, "actual", "child")
+	if err := os.MkdirAll(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(child, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "actual", "note.txt"), []byte("actual"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := mcp.DefaultOptions()
+	opts.Targets["directory"] = link + "/.."
+	opts.Targets["file"] = link + "/../note.txt"
+	server := newServer(t, opts)
+	for _, key := range []string{"directory", "file"} {
+		t.Run(key, func(t *testing.T) {
+			doc := mcpDocument(t, mcpCall(t, server, "scan_skill", map[string]any{"target": key}))
+			files := doc.Run.Targets[0].Analysis.Artifact.Files
+			if doc.Run.State != report.RunComplete || len(files) != 1 || files[0].Path != "note.txt" || files[0].Size != int64(len("actual")) {
+				t.Fatalf("wrong target: state=%s files=%+v", doc.Run.State, files)
+			}
+		})
+	}
+}

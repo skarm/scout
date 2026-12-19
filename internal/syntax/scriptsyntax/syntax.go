@@ -5,6 +5,7 @@ package scriptsyntax
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 const (
@@ -40,5 +41,23 @@ func (n *Node) Child(field string) *Node {
 }
 
 func Parse(ctx context.Context, language, text string) (Tree, error) {
-	return parse(ctx, language, text)
+	return ParseWithTimeout(ctx, language, text, time.Second)
+}
+
+// ParseWithTimeout shares one deadline across the initial parse, TSX retry and tree capture.
+func ParseWithTimeout(ctx context.Context, language, text string, timeout time.Duration) (Tree, error) {
+	call, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	tree, err := parse(call, language, text)
+
+	if parentErr := ctx.Err(); parentErr != nil {
+		return Tree{}, parentErr
+	}
+
+	if call.Err() != nil {
+		return Tree{}, ErrLimit
+	}
+
+	return tree, err
 }

@@ -5,7 +5,6 @@ package scriptsyntax
 import (
 	"context"
 	"errors"
-	"time"
 	"unicode/utf8"
 
 	"github.com/skarm/scout/internal/syntax/language"
@@ -15,8 +14,6 @@ import (
 	javascript "github.com/tree-sitter/tree-sitter-javascript/bindings/go"
 	typescript "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
 )
-
-const nativeParseTimeout = time.Second
 
 type capture struct {
 	ctx         context.Context
@@ -51,10 +48,7 @@ func parse(ctx context.Context, lang, text string) (Tree, error) {
 		return Tree{}, errors.New("script grammar ABI")
 	}
 
-	deadline := time.Now().Add(nativeParseTimeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
+	deadline, _ := ctx.Deadline()
 
 	tree := treeparse.Parse(ctx, parser, []byte(text), deadline)
 	if tree != nil && tree.RootNode().HasError() && lang == language.TypeScript {

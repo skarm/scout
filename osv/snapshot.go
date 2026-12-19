@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/report"
 )
 
@@ -147,7 +148,7 @@ func loadEcosystem(ctx context.Context, ecosystem string, archive SnapshotArchiv
 			continue
 		}
 
-		n := out.indexRecord(ecosystem, record)
+		n := out.indexRecord(ecosystem, record, maxSnapshotAffected-count)
 
 		count += n
 		if n == 0 {
@@ -158,7 +159,7 @@ func loadEcosystem(ctx context.Context, ecosystem string, archive SnapshotArchiv
 	out.complete = out.complete && count > 0
 	provenance.Complete = out.complete
 
-	return out, provenance, nil
+	return out, provenance, ctx.Err()
 }
 
 type snapshotReader struct {
@@ -188,7 +189,8 @@ func readSnapshotRecord(file *zip.File) (advisoryRecord, bool) {
 	defer func() { _ = reader.Close() }()
 
 	raw, err := io.ReadAll(io.LimitReader(reader, maxSnapshotRecord+1))
-	if err != nil || len(raw) > maxSnapshotRecord || json.Unmarshal(raw, &record) != nil ||
+	if err != nil || len(raw) > maxSnapshotRecord || jsonconfig.ValidateSavedJSON(raw) != nil ||
+		json.Unmarshal(raw, &record) != nil ||
 		!safeID(record.ID) || file.Name != record.ID+".json" {
 		return record, false
 	}
@@ -196,12 +198,17 @@ func readSnapshotRecord(file *zip.File) (advisoryRecord, bool) {
 	return record, true
 }
 
-func (s *snapshotEcosystem) indexRecord(ecosystem string, record advisoryRecord) int {
+func (s *snapshotEcosystem) indexRecord(ecosystem string, record advisoryRecord, remaining int) int {
 	var count int
 
 	base := record.detail()
 
 	for _, item := range record.Affected {
+		if strings.TrimSpace(item.Package.Ecosystem) == "" {
+			s.complete = false
+			continue
+		}
+
 		if item.Package.Ecosystem != ecosystem {
 			continue
 		}
@@ -210,6 +217,11 @@ func (s *snapshotEcosystem) indexRecord(ecosystem string, record advisoryRecord)
 		if name == "" || len(name) > report.MaxAdvisoryCoordinateBytes {
 			s.complete = false
 			continue
+		}
+
+		if count >= remaining {
+			s.complete = false
+			break
 		}
 
 		detail := base.withAffected(item)

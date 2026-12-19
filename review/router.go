@@ -86,7 +86,7 @@ func (r *Router) Complete(ctx context.Context, b []byte) (Completion, error) {
 		return Completion{}, reviewJSONError(e, errors.New("ambiguous routed request"))
 	}
 
-	mode, ok := tree.Get("mode").Text()
+	mode, ok := tree.Get(fieldMode).Text()
 
 	p := r.providers[mode]
 	if !ok || p == nil {

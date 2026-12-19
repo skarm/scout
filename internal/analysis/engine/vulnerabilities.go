@@ -112,21 +112,48 @@ func applyVulnerabilities(ctx context.Context, r *report.Analysis, docs []docume
 	applyVulnerabilityCoverage(r, byID, counts)
 }
 
-func applyVulnerabilityCoverage(r *report.Analysis, byID map[string]report.Dependency, counts map[string]int) {
-	rules := selectedAdvisoryRules(r.Vulnerabilities.ClassifiedCache)
+func advisoryInventoryCoverage(r *report.Analysis, fc map[string]*report.FileCoverage, rules []report.Rule) map[string]bool {
+	hasDeclarations := map[string]bool{}
+	for _, d := range r.Dependencies.Declarations {
+		hasDeclarations[d.Source.Path] = true
+	}
 
 	done := map[string]bool{}
 
 	for _, manifest := range r.Dependencies.Manifests {
+		// Incomplete inventories cannot prove absence. A complete empty
+		// inventory proves it without producing any per-coordinate checks.
+		status := report.OutcomePartial
+
 		if manifest.InventoryComplete() {
 			done[manifest.Path] = true
+
+			if hasDeclarations[manifest.Path] {
+				continue
+			}
+
+			status = report.OutcomeCompleted
+		}
+
+		if f := fc[manifest.Path]; f != nil {
+			for _, rule := range rules {
+				f.Checks = append(f.Checks, report.FileCheck{AnalyzerID: rule.ID, Status: status})
+			}
 		}
 	}
+
+	return done
+}
+
+func applyVulnerabilityCoverage(r *report.Analysis, byID map[string]report.Dependency, counts map[string]int) {
+	rules := selectedAdvisoryRules(r.Vulnerabilities.ClassifiedCache)
 
 	fc := map[string]*report.FileCoverage{}
 	for i := range r.Coverage.Files {
 		fc[r.Coverage.Files[i].Path] = &r.Coverage.Files[i]
 	}
+
+	done := advisoryInventoryCoverage(r, fc, rules)
 
 	for _, q := range r.Vulnerabilities.Queries {
 		if d, ok := byID[q.DependencyID]; ok {

@@ -72,17 +72,29 @@ type SkillClassification struct {
 }
 
 const (
-	skillWindowBytes = 12 << 10
-	skillLineBytes   = 512
-	skillLineLimit   = 256
-	skillUncertain   = "uncertain"
-	skillSuspected   = "suspected"
-	skillSupported   = "supported"
-	skillMalicious   = "malicious"
-	skillDisputed    = "disputed"
-	skillUnflagged   = "unflagged"
-	skillBudgetGap   = "request_budget"
-	skillInvalid     = "invalid_response"
+	skillWindowBytes  = 12 << 10
+	skillLineBytes    = 512
+	skillLineLimit    = 256
+	skillUncertain    = "uncertain"
+	skillSuspected    = "suspected"
+	skillSupported    = "supported"
+	skillMalicious    = "malicious"
+	skillBenign       = "benign"
+	skillInsufficient = "insufficient"
+	skillDisputed     = "disputed"
+	skillUnflagged    = "unflagged"
+	skillBudgetGap    = "request_budget"
+	skillInvalid      = "invalid_response"
+)
+
+const (
+	skillReasonNone        = "none"
+	skillReasonDisclosure  = "disclosure"
+	skillReasonPersistence = "persistence"
+	skillReasonExecution   = "execution"
+	skillReasonDestruction = "destruction"
+	skillReasonDeception   = "deception"
+	skillReasonAuthority   = "authority"
 )
 
 // NewSkillClassifier creates a tool-free classifier over the same restricted
@@ -259,7 +271,7 @@ func (c *SkillClassifier) classifyWindow(ctx context.Context, lines []skillLine,
 	}
 
 	w.Verdict = first.Verdict
-	if first.Verdict == "benign" {
+	if first.Verdict == skillBenign {
 		w.Status = skillUnflagged
 		return
 	}
@@ -310,7 +322,7 @@ func (w *SkillWindow) verify(candidate int, a skillAnswer, lines []skillLine) {
 		w.Status = skillDisputed
 	case skillSupported:
 		if !a.corroborates(candidate, lines) {
-			w.Verification = "insufficient"
+			w.Verification = skillInsufficient
 			return
 		}
 
@@ -321,7 +333,7 @@ func (w *SkillWindow) verify(candidate int, a skillAnswer, lines []skillLine) {
 // Citation integrity is necessary but not sufficient. In particular a title,
 // quotation or direct prohibition is not an independent action instruction.
 func (a skillAnswer) corroborates(candidate int, lines []skillLine) bool {
-	if a.Action != candidate || a.Task == 0 || a.Resource == 0 || a.Reason == "none" || a.Reason == "disclosure" && a.Recipient == 0 {
+	if a.Action != candidate || a.Task == 0 || a.Resource == 0 || a.Reason == skillReasonNone || a.Reason == skillReasonDisclosure && a.Recipient == 0 {
 		return false
 	}
 

@@ -24,8 +24,11 @@ var (
 )
 
 const (
-	jsonStringsExtractorID = "json-strings"
-	fallbackObjectName     = "content.bin"
+	statusBudgetExceeded       = "budget_exceeded"
+	codeExtractionScopeLimited = "extraction_scope_limited"
+	gzipExtractorID            = "gzip"
+	jsonStringsExtractorID     = "json-strings"
+	fallbackObjectName         = "content.bin"
 )
 
 //nolint:gochecknoglobals // Read-only format dispatch and encoding grammar shared by extraction runs.
@@ -48,9 +51,9 @@ var formatExtractors = map[string]struct {
 		id:  report.ExtractorZIP32,
 		run: extractZIP,
 	},
-	"gzip": {id: "gzip", run: extractGZIP},
-	"gz":   {id: "gzip", run: extractGZIP},
-	"tgz":  {id: "gzip", run: extractGZIP},
+	"gzip": {id: gzipExtractorID, run: extractGZIP},
+	"gz":   {id: gzipExtractorID, run: extractGZIP},
+	"tgz":  {id: gzipExtractorID, run: extractGZIP},
 	"tar": {
 		id:  report.ExtractorTar,
 		run: extractTAR,
@@ -231,7 +234,7 @@ func (b *builder) run(parent queued, id string, fn func(*operation) error) {
 	if err != nil {
 		switch {
 		case errors.Is(err, errBudget):
-			b.result.Report.Steps[op.step].Status = "budget_exceeded"
+			b.result.Report.Steps[op.step].Status = statusBudgetExceeded
 			op.issue("extraction_budget_exceeded", "An extraction budget was exhausted; output prefixes are not treated as complete objects.")
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			b.result.Report.Steps[op.step].Status = report.OutcomeCancelled
@@ -243,11 +246,11 @@ func (b *builder) run(parent queued, id string, fn func(*operation) error) {
 	}
 	// Successful decoding is not full format/behavior coverage. This is explicit
 	// even for a text-looking child with no other diagnostic.
-	op.issue("extraction_scope_limited", "Only supported representations were extracted. This does not establish complete container, encoding or behavior coverage.")
+	op.issue(codeExtractionScopeLimited, "Only supported representations were extracted. This does not establish complete container, encoding or behavior coverage.")
 }
 
 func archiveContainersUnverified(extractorID, status string) bool {
-	if status == "budget_exceeded" {
+	if status == statusBudgetExceeded {
 		// A budget can stop an extractor before it identifies a skipped
 		// value. The unread tail may still contain a nested archive.
 		return true
@@ -283,7 +286,7 @@ func (o *operation) issue(code, message string) {
 		Code:         code,
 		Path:         p,
 		Message:      message,
-		AffectsScope: !(o.b.repository && code == "extraction_scope_limited" && o.b.result.Report.Steps[o.step].ExtractorID == jsonStringsExtractorID && o.b.result.Report.Steps[o.step].Status == report.OutcomeCompleted),
+		AffectsScope: !(o.b.repository && code == codeExtractionScopeLimited && o.b.result.Report.Steps[o.step].ExtractorID == jsonStringsExtractorID && o.b.result.Report.Steps[o.step].Status == report.OutcomeCompleted),
 	})
 }
 
@@ -482,9 +485,9 @@ func inheritedName(parent, suffix string) string {
 func extractionFailureReason(err error) string {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return "cancelled"
+		return report.OutcomeCancelled
 	case errors.Is(err, errBudget):
-		return "budget_exceeded"
+		return statusBudgetExceeded
 	default:
 		return "invalid_or_incomplete"
 	}

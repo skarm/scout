@@ -60,6 +60,7 @@ func TestMCPOperatorProfileCannotBeDowngradedByTool(t *testing.T) {
 	if err := server.Serve(context.Background(), io.NopCloser(strings.NewReader(input)), &out); err != nil {
 		t.Fatal(err)
 	}
+	responses := make(map[int]int)
 	for line := range bytes.SplitSeq(bytes.TrimSpace(out.Bytes()), []byte("\n")) {
 		var r struct {
 			ID     int `json:"id"`
@@ -71,12 +72,16 @@ func TestMCPOperatorProfileCannotBeDowngradedByTool(t *testing.T) {
 		if err := json.Unmarshal(line, &r); err != nil {
 			t.Fatal(err)
 		}
+		responses[r.ID]++
 		if r.ID == 2 && r.Result.Report.Run.Plan.Name != "standard" {
 			t.Fatal("operator profile lost", out.String())
 		}
 		if r.ID == 3 && !r.Result.IsError {
 			t.Fatal("tool changed trusted profile", out.String())
 		}
+	}
+	if responses[2] != 1 || responses[3] != 1 {
+		t.Fatalf("expected one response per tool call, got counts %v", responses)
 	}
 }
 

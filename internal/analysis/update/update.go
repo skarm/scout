@@ -13,7 +13,6 @@ const (
 	changeAdded        = "added"
 	changeChanged      = "changed"
 	changeModified     = "modified"
-	changeNotObserved  = "not_observed"
 	changeRemoved      = "removed"
 	changeRenamedInput = "renamed_input"
 )

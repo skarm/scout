@@ -360,7 +360,7 @@ func applyTokens(fs *flag.FlagSet, options flagRegistry, tokens []argument) erro
 
 func (o *option) constraints() {
 	switch o.name {
-	case flagConfig, flagStdin, flagApprovedSHA256, flagPRHead, flagPolicy,
+	case flagConfig, flagStdin, flagCandidate, flagApprovedSHA256, flagPRHead, flagPolicy,
 		flagPackKey, flagPackPublisher, flagPackSHA256, flagStateKey, flagStateEnvelope, flagState, flagSaveCandidate, flagHistoryDir, flagPack, flagPackStore:
 		o.nonempty = true
 		o.usage += " (nonempty)"

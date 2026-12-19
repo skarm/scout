@@ -17,6 +17,7 @@ import (
 
 	"github.com/skarm/scout/internal/analysis/update"
 	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/internal/capture/rootfs"
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/distribution/attestation"
 	"github.com/skarm/scout/internal/repostate"
@@ -62,6 +63,13 @@ func (r *request) prepareRecord(outputs []destination) error {
 	}
 
 	if p.history != "" {
+		dir, err := resolveHistoryDirectory(p.history)
+		if err != nil {
+			return err
+		}
+
+		p.history = dir
+
 		id := make([]byte, receiptIDBytes)
 		if _, err := rand.Read(id); err != nil {
 			return err
@@ -104,12 +112,12 @@ func (r *request) approveRecord(ctx context.Context, fresh repostate.Record, std
 		return err
 	}
 
-	lock, err := output.Validate(name+".lock", r.protectedInputs())
+	lock, err := output.Validate(name+repositoryLockSuffix, r.protectedInputs())
 	if err != nil {
 		return err
 	}
 
-	if err = os.Mkdir(lock, 0o700); err != nil {
+	if err = os.Mkdir(lock, repositoryLockMode); err != nil {
 		return errors.New("state update locked")
 	}
 	defer func() { _ = os.Remove(lock) }()
@@ -241,6 +249,7 @@ const (
 	receiptIDBytes    = 16
 	maxReceiptBytes   = 8 << 10
 	maxHistoryEntries = 1024
+	historyLockName   = ".scout-history" + repositoryLockSuffix
 )
 
 func (r *request) saveRecords(ctx context.Context, d report.Document) error {
@@ -265,7 +274,7 @@ func (r *request) saveRecords(ctx context.Context, d report.Document) error {
 	}
 
 	// Serialize the capacity check and publication across Scout processes.
-	lock := filepath.Join(r.repo.history, ".scout-history.lock")
+	lock := filepath.Join(r.repo.history, historyLockName)
 	if err := lockHistory(ctx, lock); err != nil {
 		return fmt.Errorf("cannot lock history directory: %w", err)
 	}
@@ -300,28 +309,53 @@ func readReceipt(path string) (repositoryReceipt, error) {
 }
 
 func lockHistory(ctx context.Context, lock string) error {
-	wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+	const (
+		lockTimeout   = 2 * time.Second
+		retryInterval = 10 * time.Millisecond
+	)
+
+	wait, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 
 	for {
-		if err := os.Mkdir(lock, 0o700); !errors.Is(err, os.ErrExist) {
+		if err := os.Mkdir(lock, repositoryLockMode); !errors.Is(err, os.ErrExist) {
 			return err
 		}
 
 		select {
 		case <-wait.Done():
 			return wait.Err()
-		case <-time.After(10 * time.Millisecond):
+		case <-time.After(retryInterval):
 		}
 	}
 }
 
-func historyEntries(ctx context.Context, dir string, limit int) ([]os.DirEntry, error) {
-	if dir == "" {
-		return nil, errors.New("history directory is required")
+func resolveHistoryDirectory(name string) (string, error) {
+	dir, err := rootfs.Resolve(name)
+	if err != nil {
+		return "", err
 	}
 
-	file, err := os.Open(filepath.Clean(dir))
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("history requires an existing directory")
+	}
+
+	return dir, nil
+}
+
+func historyEntries(ctx context.Context, dir string, limit int) ([]os.DirEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	root, err := rootfs.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	file, err := root.Open(".")
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +394,7 @@ func historyEntries(ctx context.Context, dir string, limit int) ([]os.DirEntry, 
 func repositoryHistory(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("state history", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dir := fs.String(flagHistoryDir, "", "existing receipt directory")
+	history := fs.String(flagHistoryDir, "", "existing receipt directory")
 
 	project := fs.String(flagProjectID, "", "operator project identifier")
 	if err := parseFlags(fs, args); err != nil {
@@ -371,7 +405,12 @@ func repositoryHistory(ctx context.Context, args []string, stdout, stderr io.Wri
 		return usageError(stderr, "unexpected positional argument")
 	}
 
-	names, err := historyEntries(ctx, *dir, maxHistoryEntries)
+	dir, err := resolveHistoryDirectory(*history)
+	if err != nil {
+		return usageError(stderr, err.Error())
+	}
+
+	names, err := historyEntries(ctx, dir, maxHistoryEntries)
 	if err != nil {
 		return usageError(stderr, err.Error())
 	}
@@ -383,7 +422,7 @@ func repositoryHistory(ctx context.Context, args []string, stdout, stderr io.Wri
 			return 2
 		}
 
-		v, readErr := readReceipt(filepath.Join(*dir, entry.Name()))
+		v, readErr := readReceipt(filepath.Join(dir, entry.Name()))
 		if readErr != nil {
 			return usageError(stderr, "invalid receipt")
 		}

@@ -139,29 +139,31 @@ func requestObject(n *jsonconfig.Node) bool {
 // The exact tree owns field spelling, types and source spans. No second JSON
 // interpretation may select a different ID or params object.
 func requestID(n *jsonconfig.Node, data []byte) (json.RawMessage, requestKey, error) {
+	const invalidID = "invalid request ID"
+
 	if n == nil {
 		return nil, requestKey{}, nil
 	}
 
 	if n.Span.End-n.Span.Start > maxNumericIDBytes {
-		return nil, requestKey{}, errors.New("invalid request ID")
+		return nil, requestKey{}, errors.New(invalidID)
 	}
 
 	key := requestKey{kind: n.Kind, value: n.String}
 	switch n.Kind {
 	case jsonconfig.KindString:
 		if len(n.String) > maxStringIDBytes {
-			return nil, requestKey{}, errors.New("invalid request ID")
+			return nil, requestKey{}, errors.New(invalidID)
 		}
 	case jsonconfig.KindNumber:
 		number, ok := integerID(n.String)
 		if !ok {
-			return nil, requestKey{}, errors.New("invalid request ID")
+			return nil, requestKey{}, errors.New(invalidID)
 		}
 
 		key.value = strconv.FormatInt(number, 10)
 	default:
-		return nil, requestKey{}, errors.New("invalid request ID")
+		return nil, requestKey{}, errors.New(invalidID)
 	}
 
 	return bytes.Clone(data[n.Span.Start:n.Span.End]), key, nil

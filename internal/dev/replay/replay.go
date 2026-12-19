@@ -31,14 +31,17 @@ const (
 	maxReplayWorkers = 8
 )
 
-const errorReplayDeadline = "replay_deadline"
+const (
+	errorReplayDeadline    = "replay_deadline"
+	errorReplayCapture     = "replay_capture_error"
+	errorReplayCleanup     = "replay_cleanup_error"
+	errorReplayRuntime     = "replay_runtime_error"
+	errorInputOrExtraction = "input_or_extraction_error"
+)
 
 const (
-	maxLineBytes         = 64 << 20
-	maxInputBytes  int64 = 1 << 30
-	maxRecords           = 65536
-	maxFileRecords       = 100000
-	maxWindowBytes       = 64 << 20
+	maxFileRecords = 100000
+	maxWindowBytes = 64 << 20
 )
 
 type Options struct {
@@ -87,7 +90,7 @@ func Run(ctx context.Context, scanner *scout.Scanner, input io.Reader, output io
 		return summary, err
 	}
 
-	stream := newStream(input)
+	stream := &stream{lines: replaywire.NewJSONLScanner(input)}
 
 	seen := make(map[string]bool)
 	for {
@@ -152,28 +155,6 @@ func validateReplayPlan(plan report.InspectionPlan) error {
 	return nil
 }
 
-func newStream(input io.Reader) *stream {
-	reader := bufio.NewScanner(io.LimitReader(input, maxInputBytes+1))
-
-	const initialLineBufferBytes = 64 << 10
-	reader.Buffer(make([]byte, initialLineBufferBytes), maxLineBytes+2)
-
-	var consumed int64
-
-	reader.Split(func(data []byte, eof bool) (int, []byte, error) {
-		advance, token, err := bufio.ScanLines(data, eof)
-
-		consumed += int64(advance)
-		if consumed > maxInputBytes {
-			return 0, nil, errors.New("replay input byte budget exceeded")
-		}
-
-		return advance, token, err
-	})
-
-	return &stream{lines: reader}
-}
-
 func readWindow(ctx context.Context, input *stream, limits scout.Limits, seen map[string]bool, size int) ([]record, error) {
 	batch := make([]record, 0, size)
 
@@ -189,7 +170,7 @@ func readWindow(ctx context.Context, input *stream, limits scout.Limits, seen ma
 		}
 
 		input.line++
-		if len(seen) >= maxRecords {
+		if len(seen) >= replaywire.MaxRecords {
 			return batch, inputError(input.line, "record count limit")
 		}
 
@@ -220,7 +201,7 @@ func readWindow(ctx context.Context, input *stream, limits scout.Limits, seen ma
 func inputError(line int, code string) error { return fmt.Errorf("replay record %d: %s", line, code) }
 
 func decodeRecord(data []byte, limits scout.Limits) (record, error) {
-	if len(data) > maxLineBytes || !utf8.Valid(data) {
+	if !utf8.Valid(data) {
 		return record{}, errors.New("invalid line")
 	}
 
@@ -312,7 +293,7 @@ func decodeFile(d *json.Decoder) (encodedFile, error) {
 func prepareRecord(id string, files []encodedFile, limits scout.Limits) (record, error) {
 	value := record{id: id}
 	if len(files) == 0 || len(files) > min(limits.Capture.MaxFiles, limits.MaxCaptureFiles) {
-		value.rejection = "input file count limit"
+		value.rejection = replaywire.RefusalFileCountLimit
 		return value, nil
 	}
 
@@ -322,7 +303,7 @@ func prepareRecord(id string, files []encodedFile, limits scout.Limits) (record,
 
 	for _, file := range files {
 		if artifactpath.Validate(file.name, limits.Capture.MaxPathBytes, limits.Capture.MaxDepth) != nil || names.Add(file.name, false) != nil {
-			value.rejection = "unsupported captured path"
+			value.rejection = replaywire.RefusalUnsupportedPath
 			break
 		}
 
@@ -335,7 +316,7 @@ func prepareRecord(id string, files []encodedFile, limits scout.Limits) (record,
 
 		total += size
 		if size > limits.Capture.MaxFileBytes || total > min(limits.Capture.MaxTotalBytes, limits.MaxCaptureBytes) {
-			value.rejection = "input byte limit"
+			value.rejection = replaywire.RefusalByteLimit
 			return value, nil
 		}
 
@@ -406,7 +387,7 @@ func scanRecord(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, 
 
 	directory, err := materialize(call, value.files)
 	if err != nil {
-		answer.Error = "replay_capture_error"
+		answer.Error = errorReplayCapture
 		if call.Err() != nil {
 			answer.State, answer.Error = report.RunCancelled, errorReplayDeadline
 		}
@@ -421,7 +402,7 @@ func scanRecord(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, 
 	acceptFaults(&answer, call, run, scanErr)
 
 	if cleanupErr != nil {
-		answer.Error = "replay_cleanup_error"
+		answer.Error = errorReplayCleanup
 		answer.State = report.RunFailed
 	}
 
@@ -578,7 +559,7 @@ func acceptAnalysis(answer *result, target report.TargetResult) {
 	sort.Strings(answer.Diagnostics)
 
 	if target.State == report.RunFailed {
-		answer.Error = "input_or_extraction_error"
+		answer.Error = errorInputOrExtraction
 		answer.Coverage = report.Failed
 	}
 }
@@ -589,14 +570,14 @@ func acceptFaults(answer *result, call context.Context, run report.Run, scanErr 
 	}
 
 	if run.Digest == "" || len(run.Targets) != 1 {
-		answer.Error = "replay_runtime_error"
+		answer.Error = errorReplayRuntime
 		answer.State = report.RunFailed
 	}
 
 	// ErrIncomplete includes deliberate static coverage gaps. Preserve those
 	// observations without misclassifying them as generic execution faults.
 	if scanErr != nil && !errors.Is(scanErr, scout.ErrIncomplete) && answer.Error == "" {
-		answer.Error = "replay_runtime_error"
+		answer.Error = errorReplayRuntime
 		answer.State = report.RunFailed
 	}
 }

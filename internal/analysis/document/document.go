@@ -38,13 +38,13 @@ const (
 	messageSourceMapError       = "Source mapping could not be constructed."
 )
 
-const statusBudgetExceeded = "budget_exceeded"
+const statusUnavailable = "unavailable"
 
 //nolint:gochecknoglobals // Read-only parser failure classifications shared by document preparation.
 var parserFailureStatus = map[string]string{
 	parse.CodeUnsupportedSyntax:  "unsupported_syntax",
-	parse.CodeBackendUnavailable: "unavailable",
-	parse.CodeLimit:              statusBudgetExceeded,
+	parse.CodeBackendUnavailable: statusUnavailable,
+	parse.CodeLimit:              report.UnitBudgetExceeded,
 }
 
 type region struct {
@@ -409,7 +409,7 @@ func (f *filePreparation) admitUnit(ctx context.Context, descriptor parse.Descri
 
 	bytes := len(unit.View.Text())
 	if bytes > descriptor.UnitBytes {
-		unit.Status = statusBudgetExceeded
+		unit.Status = report.UnitBudgetExceeded
 		unit.preparationDiagnostic = report.Diagnostic{
 			Code:    unit.Language + "_source_limit",
 			Message: "Analysis unit exceeds the parser byte budget.",
@@ -419,7 +419,7 @@ func (f *filePreparation) admitUnit(ctx context.Context, descriptor parse.Descri
 	}
 
 	if bytes > descriptor.ScanBytes-f.budget.consumed[descriptor.ID] {
-		unit.Status = statusBudgetExceeded
+		unit.Status = report.UnitBudgetExceeded
 		unit.preparationDiagnostic = report.Diagnostic{
 			Code:    unit.Language + "_scan_budget",
 			Message: "Aggregate parser byte budget exhausted; this unit was not parsed.",

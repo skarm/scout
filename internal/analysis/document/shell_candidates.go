@@ -8,10 +8,12 @@ import (
 	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/report"
 )
 
 const (
-	maxShellCandidateBytes = 8192
+	maxShellCandidateBytes    = 8192
+	maxShellCandidateAttempts = 8
 )
 
 // A retry keeps the first accepted projection of each grammar. A declaration
@@ -82,7 +84,7 @@ func (f *filePreparation) shellCandidate(ctx context.Context, span source.Span) 
 
 	retry := shellCandidateRetry{span: span, view: view}
 
-	for range 8 {
+	for range maxShellCandidateAttempts {
 		if !analysisbudget.Consume(ctx, 1) {
 			f.shellGap = true
 			break
@@ -128,7 +130,7 @@ func (f *filePreparation) publishShellProjection(execution, declaration *shellPr
 	// A heuristic candidate can simply be prose outside either shell grammar.
 	// Only an unfinished preparation task, not a rejected grammar, is a gap.
 	switch last.Status {
-	case statusBudgetExceeded, "not_run", "unavailable", "failed", "unsupported":
+	case report.UnitBudgetExceeded, report.OutcomeNotRun, statusUnavailable, report.OutcomeFailed, report.OutcomeUnsupported:
 		f.shellGap = true
 	}
 
@@ -158,7 +160,7 @@ func (r *shellCandidateRetry) observe(unit Unit, text string) {
 
 func (r *shellCandidateRetry) complete() bool {
 	switch r.last.Status {
-	case statusBudgetExceeded, "not_run", "unavailable", "failed", "unsupported":
+	case report.UnitBudgetExceeded, report.OutcomeNotRun, statusUnavailable, report.OutcomeFailed, report.OutcomeUnsupported:
 		return true
 	}
 

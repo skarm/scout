@@ -13,7 +13,9 @@ const (
 )
 
 func ValidNamedExtension(name, version string) bool {
-	return textmatch.Slug(name, 128) && strings.TrimSpace(version) != ""
+	const maxExtensionNameBytes = 128
+
+	return textmatch.Slug(name, maxExtensionNameBytes) && strings.TrimSpace(version) != ""
 }
 
 // HookSetting distinguishes legacy settings from hook events.

@@ -18,7 +18,12 @@ import (
 	"github.com/skarm/scout/report"
 )
 
-const fieldSchemaVersion = "schema_version"
+const (
+	fieldSchemaVersion = "schema_version"
+	fieldPromptVersion = "prompt_version"
+	fieldMode          = "mode"
+	fieldPromptSHA256  = "prompt_sha256"
+)
 
 const (
 	minReviewRequestBytes  = 2048

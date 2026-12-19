@@ -118,3 +118,20 @@ func TestCreateNewRejectsInvalidInputsAndExistingAliases(t *testing.T) {
 func render(text string) func(io.Writer) error {
 	return func(w io.Writer) error { _, err := io.WriteString(w, text); return err }
 }
+
+func TestCreateNewResolvesParentAfterSymlink(t *testing.T) {
+	if filepath.Separator != '/' {
+		t.Skip("Unix parent traversal")
+	}
+	dir := t.TempDir()
+	child := filepath.Join(dir, "actual", "child")
+	if err := os.MkdirAll(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "link")
+	makeSymlink(t, child, alias)
+	if err := output.CreateNew(t.Context(), alias+"/../bundle.zip", render("bundle")); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(t, filepath.Join(dir, "actual", "bundle.zip"), "bundle")
+}

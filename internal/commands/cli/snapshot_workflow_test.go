@@ -699,6 +699,8 @@ func TestSnapshotCandidateDestinationBoundaries(t *testing.T) {
 		{"--save-candidate", candidate, "--report", "json=" + candidate},
 		{"--candidate", old, "--root", "notes=" + root},
 		{"--candidate", old, "--empty"},
+		{"--candidate", ""},
+		{"--candidate="},
 		{"--candidate", old, "--save-candidate", candidate},
 		{"--candidate", old, "--output", old},
 	} {

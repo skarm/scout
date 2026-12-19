@@ -16,17 +16,12 @@ import (
 )
 
 const (
-	maxRulepackIDBytes      = 160
-	maxRulepackVersionBytes = 64
-)
-
-const (
 	// Schema identifies the strict JSON artifact format.
 	Schema = "scout.rulepack/v1"
 	// MaxBytes bounds an encoded artifact, including escaped source bytes.
 	MaxBytes = jsonconfig.MaxBytes
 	// MaxRulesBytes matches the additional-source limit of the signature backend.
-	MaxRulesBytes = 256 << 10
+	MaxRulesBytes = report.MaxRulepackSourceBytes
 )
 
 // Selection contains verified artifact identity and detached UTF-8 source bytes.
@@ -54,7 +49,7 @@ type source struct {
 func Create(id, version string, rules []byte) ([]byte, error) {
 	// Bound caller-owned metadata before the JSON encoder can copy or escape it.
 	// The full token/ABI validation remains shared with artifact parsing.
-	if len(id) == 0 || len(id) > maxRulepackIDBytes || len(version) == 0 || len(version) > maxRulepackVersionBytes {
+	if len(id) == 0 || len(id) > report.MaxRulepackIDBytes || len(version) == 0 || len(version) > report.MaxRulepackVersionBytes {
 		return nil, errors.New("invalid rulepack metadata size")
 	}
 

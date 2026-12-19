@@ -130,7 +130,7 @@ func (b *builder) classifyFinding(left, right []report.Finding, i int, c *report
 			b.delta.Counts.IntroducedFindings++
 		}
 	case i < len(left):
-		c.Change = changeNotObserved
+		c.Change = report.UpdateNotObserved
 
 		b.delta.Counts.UnobservedFindings++
 		if !absenceCheckComplete(left[i], c.ObjectID, b.next, newChecks) {

@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	maxInitialLedgerCapacity = 256
-	maxOutcomeReasonBytes    = 128
-	MaxTasks                 = 131072
-	taskAnalyzer             = "analyzer"
-	taskSemanticReview       = "semantic_review"
+	maxInitialLedgerCapacity  = 256
+	maxOutcomeReasonBytes     = 128
+	MaxTasks                  = 131072
+	taskAnalyzer              = "analyzer"
+	taskSemanticReview        = "semantic_review"
+	issueDuplicatePlannedTask = "duplicate_planned_task"
 )
 
 // Ledger is mutated only by the engine coordinator. Workers read fixed scheduling
@@ -294,7 +295,7 @@ func (l *Ledger) planAnalyzers(files []report.File, rules []report.Rule) {
 
 	for i, file := range l.files {
 		if _, duplicate := l.fileIndex[file.Path]; duplicate {
-			l.issues["duplicate_planned_task"] = true
+			l.issues[issueDuplicatePlannedTask] = true
 		}
 
 		l.fileIndex[file.Path] = i
@@ -340,13 +341,13 @@ func (l *Ledger) add(t report.AnalysisTask) string {
 
 	t.ID = artifact.Hash(raw)
 	if _, ok := l.index[t.ID]; ok {
-		l.issues["duplicate_planned_task"] = true
+		l.issues[issueDuplicatePlannedTask] = true
 		return ""
 	}
 
 	if t.Kind == taskAnalyzer {
 		if _, duplicate := l.analyzers[t.AnalyzerID]; duplicate {
-			l.issues["duplicate_planned_task"] = true
+			l.issues[issueDuplicatePlannedTask] = true
 			return ""
 		}
 

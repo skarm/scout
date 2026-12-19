@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/skarm/scout/internal/capture/rootfs"
 )
 
 // Validate resolves an explicit destination and checks every local input before
@@ -56,15 +58,12 @@ func resolveReplacement(destination string) (string, os.FileInfo, error) {
 		return "", nil, errors.New("explicit report destination required")
 	}
 
-	absolute, err := filepath.Abs(destination)
-	if err != nil {
-		return "", nil, err
-	}
-
-	parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
+	name, err := rootfs.ResolveParent(destination)
 	if err != nil {
 		return "", nil, fmt.Errorf("resolve existing report directory: %w", err)
 	}
+
+	parent := filepath.Dir(name)
 
 	info, err := os.Stat(parent)
 	if err != nil {
@@ -74,8 +73,6 @@ func resolveReplacement(destination string) (string, os.FileInfo, error) {
 	if !info.IsDir() {
 		return "", nil, errors.New("report parent must be an existing directory")
 	}
-
-	name := filepath.Join(parent, filepath.Base(absolute))
 
 	existing, err := os.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
@@ -98,14 +95,15 @@ func validateBoundary(destination string, existing os.FileInfo, input string) er
 		return errors.New("local scan input path must not be empty")
 	}
 
-	absolute, err := filepath.Abs(input)
-	if err != nil {
-		return err
-	}
-
-	info, statErr := os.Stat(absolute)
+	// Inspect the same path the scanner opens, including any symlink/.. pairs.
+	info, statErr := os.Stat(input)
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return fmt.Errorf("inspect scan input boundary: %w", statErr)
+	}
+
+	absolute, err := rootfs.Absolute(input)
+	if err != nil {
+		return err
 	}
 
 	resolved, err := resolveInput(absolute)
@@ -197,12 +195,26 @@ func resolveInput(name string) (string, error) {
 			return "", fmt.Errorf("resolve existing scan input boundary: %w", err)
 		}
 
-		parent := filepath.Dir(name)
+		// Split without cleaning the unresolved parent chain.
+		parent, base := filepath.Split(name)
+		if base == ".." || parent == "" {
+			return "", fmt.Errorf("resolve scan input ancestor: %w", err)
+		}
+
+		if base != "" {
+			tail = append(tail, base)
+		}
+
+		// Strip trailing separators before Lstat so dangling links stay visible.
+		rootLen := len(filepath.VolumeName(parent)) + 1
+		for len(parent) > rootLen && os.IsPathSeparator(parent[len(parent)-1]) {
+			parent = parent[:len(parent)-1]
+		}
+
 		if parent == name {
 			return "", fmt.Errorf("resolve scan input ancestor: %w", err)
 		}
 
-		tail = append(tail, filepath.Base(name))
 		name = parent
 	}
 }

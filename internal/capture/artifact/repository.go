@@ -7,6 +7,8 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+const geminiSettingsPath = GeminiDirectory + "/" + GeminiSettings
+
 // RepositoryHost identifies physical entry points without consulting the filesystem.
 func RepositoryHost(name string) string {
 	if host := projectHost(name); host != "" {
@@ -18,17 +20,17 @@ func RepositoryHost(name string) string {
 	case ".cursorrules":
 		return report.HostCursor
 	case "AGENTS.md", "AGENTS.override.md":
-		return "codex"
+		return report.HostCodex
 	case "CLAUDE.md", "CLAUDE.local.md":
-		return "claude-code"
+		return report.HostClaudeCode
 	case "GEMINI.md":
-		return "gemini-cli"
-	case "SKILL.md":
-		return "agent-skills"
-	case ".mcp.json", ".lsp.json":
+		return report.HostGeminiCLI
+	case SkillManifest:
+		return report.HostAgentSkills
+	case MCPConfig, ".lsp.json":
 		return "agent-server"
 	case "opencode.json", "opencode.jsonc":
-		return "opencode"
+		return report.HostOpenCode
 	case ".devcontainer.json":
 		return "devcontainer"
 	case "action.yml", "action.yaml":
@@ -49,8 +51,8 @@ func configLocation(name, base string) string {
 		return report.HostOpenCode
 	case strings.HasSuffix(base, ".code-workspace"):
 		return "vscode"
-	case strings.HasSuffix(dir, "/.codex/config.toml") || strings.HasSuffix(dir, "/.codex/hooks.json"):
-		return "codex"
+	case strings.HasSuffix(dir, "/"+CodexDirectory+"/"+CodexConfig) || strings.HasSuffix(dir, "/"+CodexDirectory+"/hooks.json"):
+		return report.HostCodex
 	case strings.HasSuffix(dir, "/.github/mcp.json"), strings.HasSuffix(dir, "/.github/copilot/settings.json"), strings.HasSuffix(dir, "/.github/copilot/settings.local.json"):
 		return report.HostCopilotCLI
 	case strings.HasSuffix(dir, "/.github/copilot-instructions.md") || strings.Contains(dir, "/.github/instructions/") && strings.HasSuffix(name, ".instructions.md") || strings.Contains(dir, "/.github/hooks/") && path.Ext(name) == ".json":
@@ -61,8 +63,8 @@ func configLocation(name, base string) string {
 		return "devcontainer"
 	case strings.Contains(dir, "/.vscode/") && (base == "tasks.json" || base == "launch.json" || base == "settings.json" || base == "mcp.json"):
 		return "vscode"
-	case strings.HasSuffix(dir, "/.gemini/settings.json"):
-		return "gemini-cli"
+	case strings.HasSuffix(dir, "/"+geminiSettingsPath):
+		return report.HostGeminiCLI
 	case strings.Contains(dir, "/.github/agents/") && strings.HasSuffix(name, ".md") || strings.Contains(dir, "/.github/prompts/") && strings.HasSuffix(name, ".prompt.md"):
 		return report.HostCopilotCLI
 	}
@@ -93,5 +95,5 @@ func repositoryAgent(dir, name string) string {
 
 func RepositoryJSONC(name string) bool {
 	host := RepositoryHost(name)
-	return host == "vscode" || host == "devcontainer" || strings.HasSuffix(name, "/.gemini/settings.json") || name == ".gemini/settings.json"
+	return host == "vscode" || host == "devcontainer" || strings.HasSuffix(name, "/"+geminiSettingsPath) || name == geminiSettingsPath
 }

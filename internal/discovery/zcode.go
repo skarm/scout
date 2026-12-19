@@ -34,7 +34,7 @@ func (t *tree) zcodeUser(base string) {
 	}
 
 	t.zcodeAssets(base)
-	t.geminiContext(path.Join(base, "AGENTS.md"))
+	t.geminiContext(path.Join(base, agentsInstructions))
 	t.zcodeInstalled(path.Join(base, artifact.ZCodeInstalledPlugins))
 	t.zcodeCache(path.Join(base, artifact.ZCodePluginCache))
 }

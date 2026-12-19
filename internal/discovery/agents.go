@@ -12,6 +12,11 @@ import (
 // AllAgents selects every registered discovery layout.
 const AllAgents = "all"
 
+const (
+	sharedSkillsPath   = ".agents/skills"
+	agentsInstructions = "AGENTS.md"
+)
+
 type location struct {
 	path string
 	read func(*tree, string)
@@ -35,10 +40,10 @@ var agentLayouts = []agentLayout{
 	{
 		id: report.HostCodex, label: "Codex", homeFlag: "codex-home", homeEnv: "CODEX_HOME",
 		homeOverride:  func(o *Options) *string { return &o.CodexHome },
-		user:          []location{{".agents/skills", (*tree).skills}},
+		user:          []location{{sharedSkillsPath, (*tree).skills}},
 		defaultHome:   []location{{codexHomeDirectory, (*tree).codex}},
 		relocated:     []location{{".", (*tree).codex}},
-		project:       []location{{codexHomeDirectory, (*tree).codexProject}, {".agents/skills", (*tree).skills}},
+		project:       []location{{codexHomeDirectory, (*tree).codexProject}, {sharedSkillsPath, (*tree).skills}},
 		system:        []location{{"config.toml", (*tree).codexConfig}, {"skills", (*tree).skills}},
 		systemDefault: "/etc/codex", systemWindows: `C:\ProgramData\OpenAI\Codex`,
 	},
@@ -55,10 +60,10 @@ var agentLayouts = []agentLayout{
 	{
 		id: report.HostCursor, label: "Cursor", homeFlag: "cursor-home", homeEnv: "CURSOR_CONFIG_DIR",
 		homeOverride:  func(o *Options) *string { return &o.CursorHome },
-		user:          []location{{".agents/skills", (*tree).skills}},
+		user:          []location{{sharedSkillsPath, (*tree).skills}},
 		defaultHome:   []location{{agentconfig.CursorDirectory, (*tree).cursorUser}},
 		relocated:     []location{{".", (*tree).cursorUser}},
-		project:       []location{{agentconfig.CursorDirectory, (*tree).cursorConfig}, {".agents/skills", (*tree).skills}},
+		project:       []location{{agentconfig.CursorDirectory, (*tree).cursorConfig}, {sharedSkillsPath, (*tree).skills}},
 		system:        []location{{"hooks.json", (*tree).nativeHooks}},
 		systemDefault: "/etc/cursor", systemDarwin: "/Library/Application Support/Cursor", systemWindows: `C:\ProgramData\Cursor`,
 	},
@@ -75,29 +80,29 @@ var agentLayouts = []agentLayout{
 			{agentconfig.CopilotProjectLocalSettings, (*tree).copilotSettings},
 			{".github/skills", (*tree).skills},
 			{".github/agents", (*tree).agents},
-			{".agents/skills", (*tree).skills},
+			{sharedSkillsPath, (*tree).skills},
 			{".claude/skills", (*tree).skills},
 		},
 	},
 	{
 		id: report.HostOpenCode, label: "OpenCode", homeFlag: "opencode-home", homeEnv: "OPENCODE_CONFIG_DIR",
 		homeOverride:  func(o *Options) *string { return &o.OpenCodeHome },
-		user:          []location{{".agents/skills", (*tree).skills}, {".claude/skills", (*tree).skills}},
+		user:          []location{{sharedSkillsPath, (*tree).skills}, {".claude/skills", (*tree).skills}},
 		defaultHome:   []location{{".config/opencode", (*tree).openCodeDirectory}},
 		relocated:     []location{{".", (*tree).openCodeDirectory}},
-		project:       []location{{agentconfig.OpenCodeConfig, (*tree).openCodeConfig}, {agentconfig.OpenCodeConfigJSONC, (*tree).openCodeConfig}, {agentconfig.OpenCodeDirectory, (*tree).openCodeDirectory}, {".agents/skills", (*tree).skills}, {".claude/skills", (*tree).skills}},
+		project:       []location{{agentconfig.OpenCodeConfig, (*tree).openCodeConfig}, {agentconfig.OpenCodeConfigJSONC, (*tree).openCodeConfig}, {agentconfig.OpenCodeDirectory, (*tree).openCodeDirectory}, {sharedSkillsPath, (*tree).skills}, {".claude/skills", (*tree).skills}},
 		system:        []location{{".", (*tree).openCodeDirectory}},
 		systemDefault: "/etc/opencode", systemDarwin: "/Library/Application Support/opencode", systemWindows: `C:\ProgramData\opencode`,
 	},
 	{
 		id: report.HostGeminiCLI, label: "Gemini CLI", homeFlag: "gemini-home", homeEnv: "GEMINI_CLI_HOME",
 		homeOverride: func(o *Options) *string { return &o.GeminiHome },
-		defaultHome:  []location{{artifact.GeminiDirectory, (*tree).geminiUser}, {".agents/skills", (*tree).geminiSkills}},
-		relocated:    []location{{artifact.GeminiDirectory, (*tree).geminiUser}, {".agents/skills", (*tree).geminiSkills}},
+		defaultHome:  []location{{artifact.GeminiDirectory, (*tree).geminiUser}, {sharedSkillsPath, (*tree).geminiSkills}},
+		relocated:    []location{{artifact.GeminiDirectory, (*tree).geminiUser}, {sharedSkillsPath, (*tree).geminiSkills}},
 		project: []location{
 			{artifact.GeminiDirectory, (*tree).geminiDirectory},
 			{agentconfig.GeminiContext, (*tree).geminiContext},
-			{".agents/skills", (*tree).geminiSkills},
+			{sharedSkillsPath, (*tree).geminiSkills},
 		},
 		system: []location{
 			{artifact.GeminiSettings, (*tree).geminiSettings},
@@ -109,11 +114,11 @@ var agentLayouts = []agentLayout{
 	{
 		id: report.HostOpenClaw, label: "OpenClaw", homeFlag: "openclaw-home", homeEnv: "OPENCLAW_STATE_DIR",
 		homeOverride: func(o *Options) *string { return &o.OpenClawHome },
-		defaultHome:  []location{{artifact.OpenClawDirectory, (*tree).openClawState}, {".agents/skills", (*tree).skills}},
+		defaultHome:  []location{{artifact.OpenClawDirectory, (*tree).openClawState}, {sharedSkillsPath, (*tree).skills}},
 		relocated:    []location{{".", (*tree).openClawState}},
 		project: []location{
 			{"skills", (*tree).skills},
-			{".agents/skills", (*tree).skills},
+			{sharedSkillsPath, (*tree).skills},
 			{"hooks", (*tree).openClawHooks},
 			{".openclaw/extensions", (*tree).openClawPackages},
 		},
@@ -121,7 +126,7 @@ var agentLayouts = []agentLayout{
 	{
 		id: report.HostGrokCLI, label: "Grok CLI", homeFlag: "grok-home", homeEnv: "GROK_HOME",
 		homeOverride:  func(o *Options) *string { return &o.GrokHome },
-		user:          []location{{".agents/skills", (*tree).skills}, {".agents/commands", (*tree).commands}},
+		user:          []location{{sharedSkillsPath, (*tree).skills}, {".agents/commands", (*tree).commands}},
 		defaultHome:   []location{{artifact.GrokDirectory, (*tree).grokUser}},
 		relocated:     []location{{".", (*tree).grokUser}},
 		project:       []location{{artifact.GrokDirectory, (*tree).grokProject}},
@@ -135,9 +140,9 @@ var agentLayouts = []agentLayout{
 		defaultHome:  []location{{artifact.DeepSeekDirectory, (*tree).deepSeekHome}},
 		relocated:    []location{{".", (*tree).deepSeekHome}},
 		project: []location{
-			{".agents/skills", (*tree).deepSeekSkills},
+			{sharedSkillsPath, (*tree).deepSeekSkills},
 			{".dsh/skills", (*tree).deepSeekSkills},
-			{"AGENTS.md", (*tree).geminiContext},
+			{agentsInstructions, (*tree).geminiContext},
 			{"AGENTS.local.md", (*tree).geminiContext},
 			{"CLAUDE.md", (*tree).geminiContext},
 			{"CLAUDE.local.md", (*tree).geminiContext},
@@ -156,22 +161,22 @@ var agentLayouts = []agentLayout{
 			{artifact.ZCodeRootConfig, (*tree).zcodeProject},
 			{artifact.ZCodeDirectory, (*tree).zcodeAssets},
 			{".agents", (*tree).zcodeShared},
-			{"AGENTS.md", (*tree).geminiContext},
+			{agentsInstructions, (*tree).geminiContext},
 		},
 	},
 	{
 		id: report.HostQwenCode, label: "Qwen Code", homeFlag: "qwen-home", homeEnv: "QWEN_HOME",
 		homeOverride: func(o *Options) *string { return &o.QwenHome },
-		user:         []location{{".agents/skills", (*tree).qwenSkills}, {agentconfig.QwenContext, (*tree).geminiContext}},
+		user:         []location{{sharedSkillsPath, (*tree).qwenSkills}, {agentconfig.QwenContext, (*tree).geminiContext}},
 		defaultHome:  []location{{artifact.QwenDirectory, (*tree).qwenUser}},
 		relocated:    []location{{".", (*tree).qwenUser}},
 		project: []location{
 			{artifact.QwenDirectory, (*tree).qwenDirectory},
 			{artifact.MCPConfig, (*tree).qwenMCP},
 			{artifact.QwenLSP, (*tree).qwenLSP},
-			{"AGENTS.md", (*tree).geminiContext},
+			{agentsInstructions, (*tree).geminiContext},
 			{agentconfig.QwenContext, (*tree).geminiContext},
-			{".agents/skills", (*tree).qwenSkills},
+			{sharedSkillsPath, (*tree).qwenSkills},
 		},
 		system: []location{
 			{artifact.QwenSettings, (*tree).qwenSettings},
@@ -188,7 +193,7 @@ var agentLayouts = []agentLayout{
 		project: []location{
 			{artifact.KimiDirectory, (*tree).kimiProject},
 			{".agents", (*tree).kimiShared},
-			{"AGENTS.md", (*tree).kimiProjectInstructions},
+			{agentsInstructions, (*tree).kimiProjectInstructions},
 			{"agents.md", nil},
 		},
 	},

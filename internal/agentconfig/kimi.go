@@ -47,8 +47,10 @@ func KimiHookCommand(n *jsonconfig.Node) *jsonconfig.Node {
 				return nil
 			}
 		case "timeout":
+			const maxHookTimeoutSeconds = 600
+
 			value, err := strconv.ParseFloat(member.Value.String, 64)
-			if member.Value.Kind != jsonconfig.KindNumber || err != nil || math.Trunc(value) != value || value < 1 || value > 600 {
+			if member.Value.Kind != jsonconfig.KindNumber || err != nil || math.Trunc(value) != value || value < 1 || value > maxHookTimeoutSeconds {
 				return nil
 			}
 		default:

@@ -7,6 +7,11 @@ import (
 	"sync"
 )
 
+const (
+	unknownVersion     = "unknown"
+	developmentVersion = "(devel)"
+)
+
 //nolint:gochecknoglobals // Lazily caches immutable build metadata shared by all version lookups.
 var currentBuildInfo = sync.OnceValue(func() *debug.BuildInfo {
 	info, _ := debug.ReadBuildInfo()
@@ -23,7 +28,7 @@ func ModuleVersion(path string) string {
 
 func moduleVersion(info *debug.BuildInfo, path string) string {
 	if info == nil || path == "" {
-		return "unknown"
+		return unknownVersion
 	}
 
 	if info.Main.Path == path {
@@ -36,7 +41,7 @@ func moduleVersion(info *debug.BuildInfo, path string) string {
 		}
 	}
 
-	return "unknown"
+	return unknownVersion
 }
 
 func resolvedVersion(module *debug.Module) string {
@@ -45,7 +50,7 @@ func resolvedVersion(module *debug.Module) string {
 	}
 
 	if module.Version == "" {
-		return "(devel)"
+		return developmentVersion
 	}
 
 	return module.Version

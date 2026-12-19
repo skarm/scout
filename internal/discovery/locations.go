@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/internal/capture/rootfs"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/report"
 )
@@ -137,8 +138,18 @@ func (t *tree) claudeProjectRegistrations(name string, projects *jsonconfig.Node
 }
 
 func (b *builder) selectedProject(name string) bool {
+	// Rel cleans both inputs. Match a spelling containing a parent traversal
+	// exactly and use the separately recorded resolved path for ancestors.
+	if slices.Contains(b.projectNames, name) {
+		return true
+	}
+
+	if filepath.Separator == '/' && strings.Contains(name+"/", "/../") {
+		return false
+	}
+
 	for _, selected := range b.projectNames {
-		if within(name, selected) {
+		if filepath.Clean(selected) == selected && within(name, selected) {
 			return true
 		}
 	}
@@ -152,7 +163,7 @@ func (b *builder) prepareProjects() {
 	defer b.trackProjectCoverage()()
 
 	for _, selected := range b.options.Projects {
-		absolute, err := filepath.Abs(selected)
+		absolute, err := rootfs.AbsoluteTarget(selected)
 		if err != nil {
 			b.issue(codeInvalidRoot, selected)
 			continue
@@ -163,6 +174,11 @@ func (b *builder) prepareProjects() {
 		resolved, err := b.options.resolveRoot(absolute)
 		if err != nil {
 			b.issue(codeProjectUnreadable, absolute)
+
+			if prefix, resolveErr := resolvePath(absolute); resolveErr == nil {
+				b.protectProjectAncestors(prefix)
+			}
+
 			continue
 		}
 
@@ -238,7 +254,7 @@ func projectParent(dir, home string) string {
 }
 
 func samePath(a, b string) bool {
-	absolute, err := filepath.EvalSymlinks(b)
+	absolute, err := rootfs.Resolve(b)
 	return err == nil && a == absolute
 }
 

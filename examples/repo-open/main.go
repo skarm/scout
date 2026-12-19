@@ -126,13 +126,29 @@ func (b *reportStream) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func openFolder(ctx context.Context, folder string, w io.Writer) int {
-	root, err := filepath.Abs(folder)
+// Check the selected directory without following a final link. Pass the
+// physical path to both processes so neither can clean away a link/.. pair.
+func selectedFolder(folder string) (string, os.FileInfo, error) {
+	name, err := rootfs.AbsoluteTarget(folder)
 	if err != nil {
-		return 2
+		return "", nil, err
 	}
 
-	before, err := folderInfo(root)
+	before, err := folderInfo(name)
+	if err != nil {
+		return "", nil, err
+	}
+
+	root, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return "", nil, err
+	}
+
+	return root, before, nil
+}
+
+func openFolder(ctx context.Context, folder string, w io.Writer) int {
+	root, before, err := selectedFolder(folder)
 	if err != nil || !before.IsDir() {
 		return 2
 	}

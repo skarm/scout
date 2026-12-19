@@ -263,7 +263,9 @@ func (f *repoFile) expandBase(i int, base, text string) string {
 		}
 	}
 
-	if len(prefix)*strings.Count(text, variable) > 1<<16 {
+	const maxExpandedPrefixBytes = 64 << 10
+
+	if len(prefix)*strings.Count(text, variable) > maxExpandedPrefixBytes {
 		f.gap(i, "path_expansion_limit")
 		return text
 	}

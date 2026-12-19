@@ -88,6 +88,9 @@ func TestPinnedGitSmartHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if result.BodyBytes <= 0 {
+		t.Errorf("successful Git fetch reported %d HTTP bytes", result.BodyBytes)
+	}
 	digest, target := sha256.Sum256(result.Data), sha256.Sum256([]byte(address))
 	if result.Source.Revision != sha || result.Source.Kind != "git-tree" || result.Source.Bytes != int64(len(result.Data)) ||
 		result.Source.BytesSHA256 != hex.EncodeToString(digest[:]) || result.Source.TargetSHA256 != hex.EncodeToString(target[:]) {
@@ -207,5 +210,23 @@ func TestGitSmartHTTPRejectsRedirectAndDumbHTTP(t *testing.T) {
 				t.Fatalf("want %s, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestGitPartialResponseBytes(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("Git is required for Smart HTTP")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+		w.Header().Set("Content-Length", "10")
+		_, _ = io.WriteString(w, "short")
+	}))
+	defer server.Close()
+	o := enabled()
+	o.AllowLoopback, o.Revision = true, strings.Repeat("a", 40)
+	result, err := fetch.Get(t.Context(), server.URL+"/repository.git", o)
+	if code(err) != "body_read_failed" || result.BodyBytes != 5 {
+		t.Fatalf("partial Git response: bytes=%d err=%v", result.BodyBytes, err)
 	}
 }

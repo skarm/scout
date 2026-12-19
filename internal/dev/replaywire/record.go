@@ -13,6 +13,8 @@ import (
 )
 
 const (
+	// MaxRecords bounds both captured inputs and their replay evidence.
+	MaxRecords = 65536
 	// MaxBudgetSeconds caps the replay budget recorded for each input.
 	MaxBudgetSeconds = 60
 )
@@ -21,6 +23,13 @@ const (
 var replayStates = map[report.State]bool{
 	report.RunComplete: true, report.RunIncomplete: false, report.RunFailed: false, report.RunCancelled: false,
 }
+
+// Input refusals are saved in Record.Error and excluded from runtime failures.
+const (
+	RefusalUnsupportedPath = "unsupported captured path"
+	RefusalByteLimit       = "input byte limit"
+	RefusalFileCountLimit  = "input file count limit"
+)
 
 type Record struct {
 	ID            string              `json:"id"`
@@ -58,7 +67,7 @@ func ValidDigest(value string) bool {
 
 func InputRefusal(code string) bool {
 	switch code {
-	case "unsupported captured path", "input byte limit", "input file count limit":
+	case RefusalUnsupportedPath, RefusalByteLimit, RefusalFileCountLimit:
 		return true
 	}
 

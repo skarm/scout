@@ -13,6 +13,7 @@ import (
 	"golang.org/x/mod/modfile"
 
 	"github.com/skarm/scout/internal/buildinfo"
+	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/gobind"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/syntax/language"
@@ -89,7 +90,7 @@ func New(backends ...Backend) (Registry, error) {
 
 // Defaults returns the parser registry selected by this build's constraints.
 func Defaults() Registry {
-	r, _ := New(languageBackends()...)
+	r, _ := New(languageBackends(frontend.DefaultOptions().Timeout)...)
 	return r
 }
 
@@ -105,6 +106,7 @@ const (
 	// CodeBackendUnavailable indicates the selected backend is unavailable.
 	CodeBackendUnavailable     = "backend_unavailable"
 	codeAmbiguousConfiguration = "ambiguous_configuration"
+	limitCodeSuffix            = "_limit"
 )
 
 // Failure gives preparation a finite, source-free classification. Arbitrary
@@ -220,7 +222,7 @@ func shellFailure(err error) error {
 			category = CodeUnsupportedSyntax
 		}
 
-		if strings.HasSuffix(syntaxErr.Code, "_limit") {
+		if strings.HasSuffix(syntaxErr.Code, limitCodeSuffix) {
 			category = CodeLimit
 		}
 
@@ -311,7 +313,7 @@ func (b jsonBackend) Parse(ctx context.Context, v source.View) (any, error) {
 	root, err := decode(ctx, v.Text())
 	if err != nil {
 		if e, ok := errors.AsType[*jsonconfig.Error](err); ok {
-			if strings.HasSuffix(e.Code, "_limit") {
+			if strings.HasSuffix(e.Code, limitCodeSuffix) {
 				err = &Failure{Category: CodeLimit}
 			}
 
@@ -353,7 +355,7 @@ func (goModBackend) Parse(ctx context.Context, v source.View) (any, error) {
 	f, err := modconfig.Parse(ctx, v.Text())
 	if err != nil {
 		if e, ok := errors.AsType[*modconfig.Error](err); ok {
-			if strings.HasSuffix(e.Code, "_limit") {
+			if strings.HasSuffix(e.Code, limitCodeSuffix) {
 				return nil, &Failure{Category: CodeLimit}
 			}
 

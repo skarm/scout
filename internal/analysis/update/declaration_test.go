@@ -52,7 +52,7 @@ func TestManifestNPMDirect(t *testing.T) {
 }
 
 func TestManifestRequirementsBOM(t *testing.T) {
-	for _, prefix := range []string{"", "\ufeff"} {
+	for _, prefix := range []string{"", "\ufeff", "# pinned\r", "\ufeff# pinned\r\n", "# first\n# second\r"} {
 		ds := scanText(t, "requirements.txt", prefix+"requests==2.0\n").Dependencies.Declarations
 		if len(ds) != 1 || ds[0].Module != "requests" || ds[0].DeclaredVersion != "2.0" || ds[0].Source.ByteStart != len(prefix) || ds[0].Source.ByteEnd != len(prefix+"requests==2.0\n") {
 			t.Errorf("prefix=%q: expected requests version 2.0, got %d declarations", prefix, len(ds))
@@ -138,5 +138,89 @@ func TestTOMLChangesOnlyOneDeclaration(t *testing.T) {
 		if dep.Source.SpanSHA256 != dep.Source.SHA256 {
 			t.Fatal(dep.Source)
 		}
+	}
+}
+
+func TestStructuredPythonDependencyDiff(t *testing.T) {
+	if !frontend.BackendFor("toml").Available {
+		t.Skip("TOML parser unavailable")
+	}
+	for _, tc := range []struct {
+		name, file, section, before, after string
+		want                               int
+	}{
+		{"conditional", "pyproject.toml", "tool.poetry.dependencies", "{version='^1', python='>=3.9'}", "{version='^2', python='>=3.9'}", 1},
+		{"reordered", "pyproject.toml", "tool.poetry.dependencies", "{version='^1', python='>=3.9'}", "{python='>=3.9', version='^1'}", 0},
+		{"git-ref", "Pipfile", "packages", "{git='https://example.invalid/lib.git',ref='a'}", "{git='https://example.invalid/lib.git',ref='b'}", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix := "[" + tc.section + "]\nlib = "
+			a, b := scanDependencyTOML(t, tc.file, prefix+tc.before), scanDependencyTOML(t, tc.file, prefix+tc.after)
+			if len(a.Dependencies.Declarations) != 1 || len(b.Dependencies.Declarations) != 1 {
+				t.Fatal("expected one declaration per input")
+			}
+			d, err := update.Build(t.Context(), a, b, report.DefaultUpdateOptions())
+			if err != nil || d.Counts.DependencyChanges != tc.want || len(d.Dependencies) != tc.want {
+				t.Fatalf("changes=%d, want %d, err=%v", d.Counts.DependencyChanges, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestLockSourceChanges(t *testing.T) {
+	const pkg = "[[package]]\nname='lib'\nversion='1.0.0'\n"
+	const npm = `{"version":"1.0.0","resolved":"https://private.invalid/old.tgz"}`
+	const indexes = `{"_meta":{"sources":[{"name":"first","url":"https://private.invalid/default"},{"name":"org","url":"https://private.invalid/selected"}]},`
+	const named = indexes + `"default":{"lib":{"version":"==1.0.0","index":"org"}}}`
+	const implicit = indexes + `"default":{"lib":{"version":"==1.0.0"}}}`
+	const direct = indexes + `"default":{"lib":{"git":"https://private.invalid/project","ref":"a"}}}`
+	for _, tc := range []struct {
+		name, file, input, from, to string
+		want                        int
+	}{
+		{"npm-v1", "package-lock.json", `{"lockfileVersion":1,"dependencies":{"lib":` + npm + `}}`, "old", "new", 1},
+		{"npm-v1-nested", "package-lock.json", `{"lockfileVersion":1,"dependencies":{"parent":{"version":"1.0.0","dependencies":{"lib":` + npm + `}}}}`, "old", "new", 1},
+		{"npm-v2", "package-lock.json", `{"lockfileVersion":2,"packages":{"node_modules/lib":` + npm + `}}`, "old", "new", 1},
+		{"npm-v3", "package-lock.json", `{"lockfileVersion":3,"packages":{"node_modules/lib":` + npm + `}}`, "old", "new", 1},
+		{"pipfile-index", "Pipfile.lock", named, "/selected", "/new", 1},
+		{"pipfile-default", "Pipfile.lock", implicit, "/default", "/new", 1},
+		{"pipfile-unused-default", "Pipfile.lock", named, "/default", "/new", 0},
+		{"pipfile-unused-named", "Pipfile.lock", implicit, "/selected", "/new", 0},
+		{"pipfile-direct", "Pipfile.lock", direct, "/default", "/new", 0},
+		{"uv", "uv.lock", pkg + "source={git='https://private.invalid/repo#old'}\n", "old", "new", 1},
+		{"poetry", "poetry.lock", pkg + "[package.source]\ntype='git'\nurl='https://private.invalid/repo'\nreference='old'\n", "old", "new", 1},
+		{"pipfile", "Pipfile.lock", `{"default":{"lib":{"version":"==1.0.0","git":"https://private.invalid/repo","ref":"old"}}}`, "old", "new", 1},
+		{"pipfile-git", "Pipfile.lock", `{"default":{"lib":{"git":"https://private.invalid/repo","ref":"old"}}}`, "old", "new", 1},
+		{"reordered", "uv.lock", pkg + "source={git='repo',ref='old'}\n", "git='repo',ref='old'", "ref='old', git='repo'", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scan := scanText
+			if tc.file == "uv.lock" || tc.file == "poetry.lock" {
+				if !frontend.BackendFor("toml").Available {
+					t.Skip("TOML parser unavailable")
+				}
+				scan = scanDependencyTOML
+			}
+			after := strings.Replace(tc.input, tc.from, tc.to, 1)
+			a, b := scan(t, tc.file, tc.input), scan(t, tc.file, after)
+			declarations := 1
+			if tc.name == "npm-v1-nested" {
+				declarations = 2
+			}
+			if len(a.Dependencies.Declarations) != declarations || len(b.Dependencies.Declarations) != declarations {
+				t.Fatalf("expected %d declarations per lockfile", declarations)
+			}
+			d, err := update.Build(t.Context(), a, b, report.DefaultUpdateOptions())
+			if err != nil || len(d.Dependencies) != tc.want || d.Counts.DependencyChanges != tc.want {
+				t.Fatalf("declarations=%d changes=%d want %d err=%v", len(a.Dependencies.Declarations), d.Counts.DependencyChanges, tc.want, err)
+			}
+			if tc.want == 1 && (d.Dependencies[0].Change != "changed" || len(d.Dependencies[0].After) != 1 || d.Dependencies[0].After[0].Module != "lib") {
+				t.Fatal("expected only the lib declaration to change")
+			}
+			data, err := json.Marshal(d.Dependencies)
+			if err != nil || strings.Contains(string(data), "private.invalid") {
+				t.Fatal("source URL leaked or delta encoding failed", err)
+			}
+		})
 	}
 }

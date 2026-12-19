@@ -368,3 +368,38 @@ func assertNoTemps(t *testing.T, dir string) {
 		}
 	}
 }
+
+func TestParentTraversalAfterSymlinkProtectsInputs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows normalizes parent traversal before following symlinks")
+	}
+	root := t.TempDir()
+	child := filepath.Join(root, "actual", "child")
+	if err := os.MkdirAll(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "link")
+	makeSymlink(t, child, alias)
+	input := alias + "/../project"
+	project := filepath.Join(root, "actual", "project")
+	for _, dir := range []string{project, filepath.Join(root, "project")} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(project, "notes.txt")
+	writeFile(t, file, "original")
+	for _, path := range []string{input, input + "/notes.txt", input + "/missing"} {
+		dest := file
+		if filepath.Base(path) == "missing" {
+			dest = filepath.Join(project, "missing")
+		}
+		if err := output.Write(t.Context(), dest, []string{path}, render("replacement")); err == nil {
+			t.Errorf("accepted output for %q", path)
+		}
+	}
+	assertContents(t, file, "original")
+	if _, err := output.Validate(input+"/notes.txt", []string{file}); err == nil {
+		t.Error("accepted destination through ambiguous parent")
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -81,7 +82,12 @@ func TestRepositoryOfflinePolicy(t *testing.T) {
 		t.Fatalf("invalid match report: %.200s", raw)
 	}
 	repositoryCLI(t, 2, append(args, "--files", "activation", root)...)
-	repositoryCLI(t, 2, append(args, "--pack-publisher", "wrong", root)...)
+	wrong := append([]string{"scan", "-R"}, args[1:]...)
+	wrong[slices.Index(wrong, "--pack-publisher")+1] = "wrong"
+	code, stdout, diagnostic := runRegressionCLI(t, append(wrong, root)...)
+	if code != 2 || len(stdout) != 0 || diagnostic != "repository package signature or subject mismatch" {
+		t.Fatalf("wrong publisher: code %d, stdout %.250s, stderr %s", code, stdout, diagnostic)
+	}
 	pack.Expires = issued + 1
 	repositoryCLI(t, 2, inspectPackArgs(signedRepositoryPack(t, dir, pack))...)
 }

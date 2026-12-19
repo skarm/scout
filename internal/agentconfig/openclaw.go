@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	OpenClawPackageKey = "openclaw"
-	OpenClawInclude    = "$include"
+	maxOpenClawPluginIDBytes = 128
+	OpenClawPackageKey       = "openclaw"
+	OpenClawInclude          = "$include"
 )
 
 // OpenClawPluginID identifies a native manifest without using its ID as a path.
@@ -19,7 +20,7 @@ func OpenClawPluginID(n *jsonconfig.Node) (string, bool) {
 	id, _ := n.Get("id").Text()
 	schema := n.Get("configSchema")
 
-	return id, textmatch.Token(id, 128, "-._@/") && schema != nil && schema.Kind == jsonconfig.KindObject
+	return id, textmatch.Token(id, maxOpenClawPluginIDBytes, "-._@/") && schema != nil && schema.Kind == jsonconfig.KindObject
 }
 
 func OpenClawPackageDeclared(metadata *jsonconfig.Node) bool {
@@ -34,7 +35,7 @@ func OpenClawPackageDeclared(metadata *jsonconfig.Node) bool {
 
 func OpenClawPackageID(n *jsonconfig.Node, fallback string) string {
 	raw, _ := n.Get("name").Text()
-	if name := path.Base(raw); name != "." && textmatch.Token(name, 128, "-._") {
+	if name := path.Base(raw); name != "." && textmatch.Token(name, maxOpenClawPluginIDBytes, "-._") {
 		return name
 	}
 

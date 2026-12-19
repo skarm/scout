@@ -51,7 +51,7 @@ func IndexRepository(a report.Analysis) RepositoryIndex {
 	}
 
 	for _, edge := range a.Components.Edges {
-		if edge.Relation == "depends_on" {
+		if edge.Relation == report.RelationDependsOn {
 			calls[edge.From] = append(calls[edge.From], keys[edge.To])
 			continue
 		}

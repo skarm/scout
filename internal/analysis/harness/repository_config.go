@@ -229,7 +229,7 @@ func (f *repoFile) debugTasks(root *jsonconfig.Node, tasks string) {
 					continue
 				}
 
-				f.link(i, tasks+"\x00"+n.String, "depends_on", "task_label")
+				f.link(i, tasks+"\x00"+n.String, report.RelationDependsOn, "task_label")
 			}
 		}
 	}
@@ -244,7 +244,7 @@ func (f *repoFile) task(t, defaults *jsonconfig.Node, base string) {
 	}
 
 	f.selector = t.GetOrEmpty("label").String
-	i := f.entry(t, componentTask, event, condition, event != "manual")
+	i := f.entry(t, report.ComponentTask, event, condition, event != "manual")
 	f.selector = ""
 
 	if i < 0 {
@@ -277,7 +277,7 @@ func (f *repoFile) task(t, defaults *jsonconfig.Node, base string) {
 
 	if dep := t.Get("dependsOn"); dep != nil {
 		for _, v := range repoList(dep) {
-			f.link(i, f.name+"\x00"+v.String, "depends_on", "task_label")
+			f.link(i, f.name+"\x00"+v.String, report.RelationDependsOn, "task_label")
 		}
 	}
 

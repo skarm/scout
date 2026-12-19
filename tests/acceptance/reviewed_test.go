@@ -3,7 +3,6 @@
 package scout_test
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -119,9 +118,7 @@ func reviewedInputs(t *testing.T, cases []reviewedCase) map[string][]byte {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	lines := bufio.NewScanner(reader)
-	const maxCaptureLine = 64 << 20 // Same input bound as replay.Run.
-	lines.Buffer(nil, maxCaptureLine)
+	lines := replaywire.NewJSONLScanner(reader)
 	for lines.Scan() {
 		var row struct{ ID string }
 		if err := json.Unmarshal(lines.Bytes(), &row); err != nil {

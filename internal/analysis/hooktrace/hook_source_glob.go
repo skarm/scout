@@ -1,6 +1,7 @@
 package hooktrace
 
 import (
+	"iter"
 	"strings"
 
 	"github.com/skarm/scout/internal/syntax/language"
@@ -34,7 +35,7 @@ func (w *hookSourceWalk) applyFileGlob(e *File, view source.View, cmd *shellsynt
 		return false
 	}
 
-	for rest := range w.scope.Files.Descendants(glob.Directory) {
+	for rest := range w.globCandidates(glob.Directory, state.noglob) {
 		if !w.trace.work.Spend(1) {
 			w.commandGap(e, view, cmd.Span, "hook_source_control_unverified", "The shell file glob exceeded the source inspection budget.")
 			break
@@ -53,6 +54,19 @@ func (w *hookSourceWalk) applyFileGlob(e *File, view source.View, cmd *shellsynt
 	state.bindValue(glob.Name, "", false)
 
 	return true
+}
+
+func (w *hookSourceWalk) globCandidates(dir string, noglob bool) iter.Seq[string] {
+	if !noglob {
+		return w.scope.Files.Descendants(dir)
+	}
+
+	// With set -f the loop tests only the literal path ending in /*.
+	return func(yield func(string) bool) {
+		if w.scope.Files.LookupFile(dir+"/*") != nil {
+			yield("*")
+		}
+	}
 }
 
 func (w *hookSourceWalk) globFileLaunch(body *shellsyntax.File, name string, state hookSourceState) *shellsyntax.Command {

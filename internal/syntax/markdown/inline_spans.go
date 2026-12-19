@@ -48,7 +48,7 @@ func InlineSpans(ctx context.Context, original string, start int) ([]source.Span
 		}
 	})
 	if err != nil {
-		return spans, "preparation_cancelled"
+		return spans, codePreparationCancelled
 	}
 
 	return spans, failure
