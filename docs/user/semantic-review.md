@@ -58,9 +58,10 @@ and 30 seconds per request. Requests also share the run's service budget:
 System instructions, schemas and provider envelopes are outside the input-byte budget.
 
 Use the relevant `--llm-*` flags to adjust review limits. Set
-`limits.max_service_requests` in the configuration file to adjust the shared
+`limits.service_requests` in the configuration file to adjust the shared
 service budget; it has no CLI flag. `--timeout` bounds the entire scan.
 Omitted or invalid tasks remain gaps.
+The snapshot compare command divides this budget across root comparisons and both environment scans in stable root ID order.
 
 ## Results
 

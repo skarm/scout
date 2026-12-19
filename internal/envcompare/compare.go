@@ -12,6 +12,7 @@ import (
 	"github.com/skarm/scout"
 	"github.com/skarm/scout/internal/capture/envsnapshot"
 	"github.com/skarm/scout/internal/capture/ingest"
+	"github.com/skarm/scout/internal/servicebudget"
 	"github.com/skarm/scout/policy"
 	"github.com/skarm/scout/report"
 )
@@ -117,6 +118,28 @@ func sortedUnion[A, B any](a map[string]A, b map[string]B) []string {
 	return keys
 }
 
+func comparisonContexts(ctx context.Context, roots int, old, current map[string]string) (int, context.Context, context.Context) {
+	runs := roots
+	if len(old) > 0 {
+		runs++
+	}
+
+	if len(current) > 0 {
+		runs++
+	}
+
+	previousCtx, nextCtx := ctx, ctx
+	if len(old) > 0 {
+		previousCtx = servicebudget.WithShare(ctx, roots, runs)
+	}
+
+	if len(current) > 0 {
+		nextCtx = servicebudget.WithShare(ctx, runs-1, runs)
+	}
+
+	return runs, previousCtx, nextCtx
+}
+
 // Compare rescans both snapshots with the current scanner and policy, and
 // computes their root, relationship and content changes.
 func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, previousInput, candidateInput Input, options Options) (Comparison, error) {
@@ -130,7 +153,11 @@ func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, pre
 
 	result := Comparison{Schema: ComparisonSchema, Before: before.Digest, After: after.Digest, Decision: report.Allow, Roots: []environmentRootChange{}}
 
-	for _, id := range sortedUnion(old, current) {
+	ids := sortedUnion(old, current)
+	runs, previousCtx, nextCtx := comparisonContexts(ctx, len(ids), old, current)
+
+	for i, id := range ids {
+		runCtx := servicebudget.WithShare(ctx, i, runs)
 		previous, candidate := old[id], current[id]
 		change := report.SnapshotChangeUnchanged
 
@@ -139,12 +166,12 @@ func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, pre
 		switch {
 		case previous == "":
 			change = report.SnapshotChangeAdded
-			run, _ = scanner.Scan(ctx, scout.Path(candidate))
+			run, _ = scanner.Scan(runCtx, scout.Path(candidate))
 		case candidate == "":
 			change = report.SnapshotChangeRemoved
-			run, _ = scanner.Scan(ctx, scout.Path(previous))
+			run, _ = scanner.Scan(runCtx, scout.Path(previous))
 		default:
-			run, _ = scanner.Compare(ctx, scout.Path(previous), scout.Path(candidate), options.Scan)
+			run, _ = scanner.Compare(runCtx, scout.Path(previous), scout.Path(candidate), options.Scan)
 		}
 
 		priorRoot, nextRoot := before.Root(id), after.Root(id)
@@ -184,12 +211,12 @@ func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, pre
 		result.Roots = append(result.Roots, root)
 	}
 
-	previous, err := scanSnapshotEnvironment(ctx, scanner, gate, previousInput)
+	previous, err := scanSnapshotEnvironment(previousCtx, scanner, gate, previousInput)
 	if err != nil {
 		return result, err
 	}
 
-	next, err := scanSnapshotEnvironment(ctx, scanner, gate, candidateInput)
+	next, err := scanSnapshotEnvironment(nextCtx, scanner, gate, candidateInput)
 	if err != nil {
 		return result, err
 	}

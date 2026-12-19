@@ -112,7 +112,7 @@ func displayConfig(ctx context.Context, r request, out, diag io.Writer) int {
 	fields := map[string]any{
 		"profile": s.Profile, "coverage": scope, "fail_on": r.settings.Policy.FailAt,
 		"workers": s.Concurrency.Workers, "target_workers": s.Concurrency.Targets, "timeout": l.Timeout.String(),
-		"per_target_files": l.Capture.MaxFiles, "per_target_entries": l.Capture.MaxEntries, "max_file_size": l.Capture.MaxFileBytes,
+		"service_requests": l.MaxServiceRequests, "per_target_files": l.Capture.MaxFiles, "per_target_entries": l.Capture.MaxEntries, "max_file_size": l.Capture.MaxFileBytes,
 		"per_target_size": l.Capture.MaxTotalBytes, "max_size": l.MaxCaptureBytes, "max_files": l.MaxCaptureFiles, "max_entries": l.MaxCaptureEntries,
 		"parser_timeout": l.Analysis.ParserTimeout.String(), "checks": list.String(),
 		"sources":      r.settings.OptionSources(r.settingsFlags),

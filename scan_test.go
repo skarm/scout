@@ -67,7 +67,7 @@ func TestTargetQuotasPreserveRemaindersAndIndependentServiceBudgets(t *testing.T
 		requests:    0,
 		sourceBytes: 21845,
 	}} {
-		got := s.targetOptions(i, 3, report.ScanOperation)
+		got := s.targetOptions(t.Context(), i, 3, report.ScanOperation)
 		if got.Limits.Capture.MaxTotalBytes != want.capture || got.Limits.Capture.MaxFileBytes != want.capture || got.Limits.Capture.MaxArchiveBytes != want.capture || got.Limits.Capture.MaxFiles != want.files || got.Limits.Capture.MaxEntries != want.entries || got.Limits.Extraction.MaxTotalBytes != want.extracted || got.Limits.Extraction.MaxObjectBytes != want.extracted || got.Limits.Analysis.MaxOperations != want.operations {
 			t.Fatalf("target %d resource quota changed: %+v", i, got.Limits)
 		}
@@ -78,8 +78,8 @@ func TestTargetQuotasPreserveRemaindersAndIndependentServiceBudgets(t *testing.T
 	comparison := o
 	comparison.Limits.Capture.MaxTotalBytes, comparison.Limits.Capture.MaxFileBytes, comparison.Limits.Capture.MaxArchiveBytes, comparison.Limits.MaxCaptureBytes = 9, 9, 9, 9
 	comparing := testScanner(t, comparison)
-	before := comparing.targetOptions(0, 2, report.CompareOperation)
-	after := comparing.targetOptions(1, 2, report.CompareOperation)
+	before := comparing.targetOptions(t.Context(), 0, 2, report.CompareOperation)
+	after := comparing.targetOptions(t.Context(), 1, 2, report.CompareOperation)
 	if before.Limits != after.Limits || *before.semanticQuota != *after.semanticQuota || *before.vulnerabilityQuota != *after.vulnerabilityQuota || before.Limits.Capture.MaxTotalBytes != 4 {
 		t.Fatal("comparison sides have different configured contracts")
 	}

@@ -671,6 +671,8 @@ func (s Settings) OptionSources(flags map[string]bool) map[string]string {
 
 	defaults := scout.DefaultOptions().Limits
 	b := s.Scanner.Limits
+
+	add("service_requests", "", l.MaxServiceRequests != nil, false)
 	add("per_target_files", "per-target-files", l.MaxFiles != nil, b.Capture.MaxFiles != defaults.Capture.MaxFiles)
 	add("per_target_entries", "per-target-entries", l.MaxEntries != nil, b.Capture.MaxEntries != defaults.Capture.MaxEntries)
 	add("per_target_size", "per-target-size", l.MaxTotalBytes != nil, b.Capture.MaxTotalBytes != defaults.Capture.MaxTotalBytes)

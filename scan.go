@@ -17,6 +17,7 @@ import (
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/capture/external"
 	"github.com/skarm/scout/internal/capture/ingest"
+	"github.com/skarm/scout/internal/servicebudget"
 	"github.com/skarm/scout/internal/syntax/filetype"
 	"github.com/skarm/scout/osv"
 	"github.com/skarm/scout/report"
@@ -170,6 +171,7 @@ func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operatio
 		Problems:  []report.Problem{},
 	}
 	run.Plan.Repository = targets[0].repositoryPlan()
+	run.Plan.Limits.MaxServiceRequests = servicebudget.Requests(ctx, run.Plan.Limits.MaxServiceRequests)
 	outcomes := make([]targetOutcome, len(targets))
 	slots := make(chan struct{}, s.options.Concurrency.Workers)
 
@@ -184,7 +186,7 @@ func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operatio
 	for w := 0; w < min(len(targets), s.options.Concurrency.Targets); w++ {
 		workers.Go(func() {
 			for i := range jobs {
-				options := s.targetOptions(i, len(targets), operation)
+				options := s.targetOptions(ctx, i, len(targets), operation)
 
 				var surface *environment.Surface
 				if surfaces != nil {
@@ -211,7 +213,7 @@ func (s *Scanner) inspectTargets(ctx context.Context, targets []Target, operatio
 	return run, outcomes
 }
 
-func (s *Scanner) targetOptions(index, count int, operation report.Operation) targetSettings {
+func (s *Scanner) targetOptions(ctx context.Context, index, count int, operation report.Operation) targetSettings {
 	// New owns the option payloads, so each target can share the read-only
 	// rules, offline cache and certificate pools. Copy adjustable options below.
 	o := s.options
@@ -222,6 +224,7 @@ func (s *Scanner) targetOptions(index, count int, operation report.Operation) ta
 
 	quota := targetQuota{index: index, count: count}
 	quota.applyLimits(&o.Limits)
+	o.Limits.MaxServiceRequests = servicebudget.Requests(ctx, o.Limits.MaxServiceRequests)
 
 	if o.External != nil {
 		external := *o.External
@@ -296,10 +299,13 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 
 	s.describeAnalysis(&analysis, source, captureErr)
 
+	analysis.Inspection.Limits.Capture = options.captureLimits()
+	analysis.Inspection.Limits.Extraction = options.Limits.Extraction
+	analysis.Inspection.Limits.MaxOperations = options.Limits.Analysis.MaxOperations
+	analysis.Inspection.Limits.MaxServiceRequests = options.Limits.MaxServiceRequests
+
 	if repo != nil {
 		analysis.Inspection.Repository = target.repositoryPlan()
-		analysis.Inspection.Limits.Capture = options.captureLimits()
-		analysis.Inspection.Limits.MaxOperations = options.Limits.Analysis.MaxOperations
 	}
 
 	if target.skillExclusions != nil {
