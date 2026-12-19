@@ -70,7 +70,7 @@ type Report struct {
 }
 
 type boundedBuffer struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	limit    int
 	overflow bool
 }
@@ -364,13 +364,16 @@ func acceptSelftest(r Report, out, stderr *boundedBuffer, runErr error) Report {
 	return r
 }
 
+func (b *boundedBuffer) Len() int      { return b.buf.Len() }
+func (b *boundedBuffer) Bytes() []byte { return b.buf.Bytes() }
+
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	if len(p) > b.limit-b.Len() {
 		b.overflow = true
 		return 0, errors.New("release selftest output limit")
 	}
 
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
 
 func inspect(f *os.File) (Report, error) {
