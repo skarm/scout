@@ -89,6 +89,8 @@ Go JSON decoding restores `Document.Run.Operation` from the envelope and rejects
 
 ## Baseline
 
+Findings with multiple context signals, signature names, related evidence spans or contexts now use v2 fingerprints. Regenerate and review these entries before approving them again. Order within these collections no longer affects approval. Trace order still matters. Other fingerprints and the baseline document version remain unchanged.
+
 Create a baseline from a single-target JSON report, review its entries, then approve it:
 
 ```sh

@@ -189,6 +189,23 @@ func Validate(d Document) error {
 // profile and captured file. Even a source edit outside the matched span requires
 // reapproval. Equal text in separate occurrences is not collapsed.
 func Fingerprint(r report.Analysis, f report.Finding) string {
+	// Keep v1 for findings with no reorderable evidence. Fingerprints for
+	// unordered evidence require reapproval under the canonical v2 encoding.
+	if len(f.ContextSignals) > 1 || len(f.SignatureNames) > 1 || len(f.Contexts) > 1 || len(f.RelatedEvidence) > 1 {
+		data, err := f.CanonicalJSON()
+		if err != nil {
+			return ""
+		}
+
+		encoded, _ := json.Marshal(struct {
+			Version         int
+			Engine, Profile string
+			Finding         json.RawMessage
+		}{2, r.EngineVersion, r.Profile, data})
+
+		return hash(encoded)
+	}
+
 	payload := struct {
 		Version         int
 		Engine, Profile string

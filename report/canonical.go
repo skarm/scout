@@ -126,6 +126,12 @@ func fieldsFor(t reflect.Type) []canonicalField {
 
 const canonicalChunkSize = 64 << 10
 
+// CanonicalJSON returns the same representation used for a sealed run,
+// preserving trace order and normalizing unordered evidence collections.
+func (f Finding) CanonicalJSON() ([]byte, error) {
+	return canonicalValue(nil, reflect.ValueOf(f), "", nil)
+}
+
 // canonicalValue writes the same sorted-key JSON domain used by run digests,
 // directly from its concrete DTOs. No map[string]any or JSON round trip exists.
 // Ordered traversal can flush completed bytes before encoding the next value.
