@@ -58,6 +58,11 @@ func (p argvPatch) mergeBudgets(s *configfile.Settings) error {
 	s.ExpandBudgets(files, entries, r.maxSize, h)
 	s.BoundImplicitFiles(h[flagTargetFiles], files > 0)
 
+	c := s.Scanner.Limits.Capture
+	if (h[flagMaxFileBytes] || s.ExplicitFileSize()) && c.MaxFileBytes > c.MaxTotalBytes {
+		return errors.New("max-file-size exceeds per-target-size")
+	}
+
 	return nil
 }
 

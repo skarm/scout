@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -124,6 +125,57 @@ func TestRegressionSnapshotBudget(t *testing.T) {
 	}
 }
 
+func TestRegressionSizeFlags(t *testing.T) {
+	var result struct {
+		MaxFileSize int64 `json:"max_file_size"`
+	}
+	defaults := unifiedCLI(t, 0, "config", "show", "--per-target-size", "1MiB")
+	if err := json.Unmarshal(defaults, &result); err != nil || result.MaxFileSize != 1<<20 {
+		t.Fatalf("implicit file size: got %d, err=%v", result.MaxFileSize, err)
+	}
+	for _, size := range []string{"31MiB", "32MiB"} {
+		config := filepath.Join(t.TempDir(), "limits.json")
+		writeOperatorFixture(t, config, fmt.Appendf(nil, `{"limits":{"per_target_size":"1MiB","file_size":%q}}`, size))
+		for _, tc := range []struct {
+			name string
+			args []string
+		}{
+			{"CLI", []string{"--per-target-size", "1MiB", "--max-file-size", size}},
+			{"config", []string{"--config", config}},
+		} {
+			code, _, _ := runRegressionCLI(t, append([]string{"config", "show"}, tc.args...)...)
+			if code != 2 {
+				t.Errorf("%s: explicit file limit %s exceeds target limit 1MiB, got exit %d, want 2", tc.name, size, code)
+			}
+		}
+	}
+}
+
+func TestRegressionScanHelp(t *testing.T) {
+	example, _, _ := strings.Cut(string(unifiedCLI(t, 0, "help", "scan", "examples")), "\n")
+	words := strings.Fields(example)
+	if len(words) < 3 || words[0] != "scout" || words[1] != "scan" {
+		t.Fatalf("expected scan example, got %q", example)
+	}
+	root := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeOperatorFixture(t, filepath.Join(root, "README.md"), []byte("Notes.\n"))
+	t.Chdir(root)
+
+	// Keep the example's paths and output options, using only the built-in checks
+	// so both coreonly and native builds can exercise report publication.
+	args := append([]string{"scan", "--profile", "custom", "--checks", "none"}, words[2:]...)
+	if code, _, diag := runRegressionCLI(t, args...); code != 0 {
+		t.Fatalf("help example %q returned %d: %s", example, code, diag)
+	}
+	data, err := os.ReadFile("../report.json")
+	if err != nil || !json.Valid(data) {
+		t.Fatalf("expected JSON report: %v", err)
+	}
+}
+
 func TestHistoryCapacity(t *testing.T) {
 	dir := t.TempDir()
 	tree := worktree(t, map[string]string{"README.md": "sample"})
@@ -140,5 +192,23 @@ func TestHistoryCapacity(t *testing.T) {
 	names, err := filepath.Glob(filepath.Join(dir, "*.receipt.json"))
 	if err != nil || len(names) != 1024 {
 		t.Fatalf("receipts=%d, error=%v", len(names), err)
+	}
+}
+
+func TestBatchExampleCaptureBudgets(t *testing.T) {
+	var resolved struct {
+		Size    int               `json:"per_target_size"`
+		Files   int               `json:"per_target_files"`
+		Entries int               `json:"per_target_entries"`
+		Sources map[string]string `json:"sources"`
+	}
+	raw := unifiedCLI(t, 0, "config", "show", "--config", "../../../examples/configs/batch.json")
+	if err := json.Unmarshal(raw, &resolved); err != nil || resolved.Size != 128<<20 || resolved.Files != 16384 || resolved.Entries != 32768 {
+		t.Fatal(resolved, err)
+	}
+	for _, k := range []string{"per_target_size", "per_target_files", "per_target_entries"} {
+		if resolved.Sources[k] != "derived" {
+			t.Fatalf("%s source=%s", k, resolved.Sources[k])
+		}
 	}
 }

@@ -51,6 +51,8 @@ scout scan --config examples/configs/standard.json ./my-plugin
 
 Flags override configuration. Omitted fields use defaults. Scout rejects unknown and duplicate keys. Keep configuration, baselines, rules and caches outside inspected inputs.
 
+An explicit `--max-file-size` or `limits.file_size` must fit within the per-target capture limit, even when set to 32 MiB. An omitted file limit shrinks automatically. The run plan records configured capture and extraction ceilings. Each target's inspection records its allocated limits.
+
 ## Save reports
 
 ```sh

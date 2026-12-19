@@ -97,7 +97,7 @@ func (r flagRegistry) help(cmd, topic string, w io.Writer) int {
 
 	base := strings.TrimSuffix(cmd, " --repo")
 	if topic == "examples" && (base == "scan" || base == "compare") {
-		return writeText(w, "scout scan -RA -o report.json .\nscout compare -R --changes activation base candidate\n")
+		return writeText(w, "scout scan -RA -f json -o ../report.json .\nscout compare -R --changes activation base candidate\n")
 	}
 
 	shown := map[string]bool{}

@@ -73,8 +73,8 @@ scout scan --config examples/configs/batch.json --format markdown ./skills ./plu
 This preset uses four target workers, four analyzer workers shared by the run,
 and a five-minute operation deadline. Shared budgets are 128 MiB captured,
 64 MiB extracted, 16384 files, 32768 inventory entries, 67108864 analysis operations
-and 4096 retained findings. Per-target capture/extraction ceilings keep their
-standard defaults. The run divides shared budgets among the actual input count;
+and 4096 retained findings. Before division, each target inherits the capture limits of
+128 MiB, 16384 files and 32768 entries. Extraction keeps its default ceiling. The run divides shared budgets among the actual input count;
 four workers does not mean a separate full budget for every input.
 
 ## Core build

@@ -582,6 +582,10 @@ func (s *Settings) ExpandBudgets(files, entries int, size int64, flags map[strin
 	}
 
 	s.fillRemaining(entries, size, flags, l)
+
+	if !flags["max-file-size"] && l.MaxFileBytes == nil {
+		b.Capture.MaxFileBytes = min(b.Capture.MaxFileBytes, b.Capture.MaxTotalBytes)
+	}
 	// A smaller explicit shared budget must also constrain configured limits.
 	if flags["max-files"] {
 		b.MaxCaptureFiles = min(files, b.MaxCaptureFiles)
@@ -637,6 +641,11 @@ func (s *Settings) fillRemaining(entries int, size int64, flags map[string]bool,
 	}
 }
 
+// ExplicitFileSize distinguishes an operator override equal to the default.
+func (s Settings) ExplicitFileSize() bool {
+	return s.limitsSet != nil && s.limitsSet.MaxFileBytes != nil
+}
+
 // OptionSources describes the origin of the main inspection settings without
 // exposing configuration paths, remote providers, credentials or flag values.
 func (s Settings) OptionSources(flags map[string]bool) map[string]string {
@@ -673,6 +682,7 @@ func (s Settings) OptionSources(flags map[string]bool) map[string]string {
 	b := s.Scanner.Limits
 
 	add("service_requests", "", l.MaxServiceRequests != nil, false)
+	add("max_file_size", "max-file-size", l.MaxFileBytes != nil, b.Capture.MaxFileBytes != defaults.Capture.MaxFileBytes)
 	add("per_target_files", "per-target-files", l.MaxFiles != nil, b.Capture.MaxFiles != defaults.Capture.MaxFiles)
 	add("per_target_entries", "per-target-entries", l.MaxEntries != nil, b.Capture.MaxEntries != defaults.Capture.MaxEntries)
 	add("per_target_size", "per-target-size", l.MaxTotalBytes != nil, b.Capture.MaxTotalBytes != defaults.Capture.MaxTotalBytes)
