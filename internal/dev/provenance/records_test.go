@@ -115,16 +115,31 @@ func TestComparisonExcludesFailedAndCancelledReplayRowsWithoutErrorCode(t *testi
 	for _, state := range []report.State{report.RunFailed, report.RunCancelled, report.RunIncomplete} {
 		row.State = state
 		f.write(t, "after.jsonl", row)
-		wantExcluded, wantChanged := 1, 0
+		wantExcluded, wantAdded := 1, 0
 		if state == report.RunIncomplete {
-			wantExcluded, wantChanged = 0, 1
+			wantExcluded, wantAdded = 0, 1
 		}
 		for _, paths := range [][2]string{{"before.jsonl", "after.jsonl"}, {"after.jsonl", "before.jsonl"}} {
 			got, err := Compare(t.Context(), f.root, paths[0], paths[1])
-			if err != nil || got.ExcludedExecutionErrorRows != wantExcluded || got.ChangedRows != wantChanged {
+			if err != nil || got.ExcludedExecutionErrorRows != wantExcluded || got.ChangedRows != 1 || got.Changes[0].BeforeOutcome == nil || got.Changes[0].AfterOutcome == nil || len(got.Changes[0].Added)+len(got.Changes[0].Removed) != wantAdded {
 				t.Fatalf("%s, %v: excluded=%d changed=%d err=%v", state, paths, got.ExcludedExecutionErrorRows, got.ChangedRows, err)
 			}
 		}
+	}
+}
+
+func TestDecisionOnlyChange(t *testing.T) {
+	evidence := func(decision string) replayEvidence {
+		return replayEvidence{ids: []string{"a"}, rows: map[string]observedRow{"a": {outcome: outcome{Decision: decision}}}}
+	}
+	old, next := evidence("review"), evidence("allow")
+	d, err := compareEvidence(old, next)
+	if err != nil || d.ChangedRows != 1 || d.Changes[0].BeforeOutcome.Decision != "review" || d.Changes[0].AfterOutcome.Decision != "allow" {
+		t.Fatal(d, err)
+	}
+	legacy, err := compareVersion(old, next, legacyComparisonSchema)
+	if err != nil || legacy.ChangedRows != 0 {
+		t.Fatal(legacy, err)
 	}
 }
 

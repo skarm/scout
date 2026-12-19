@@ -15,7 +15,10 @@ import (
 	"github.com/skarm/scout/internal/textmatch"
 )
 
-const comparisonSchema = "scout.replay-comparison/v1"
+const (
+	legacyComparisonSchema = "scout.replay-comparison/v1"
+	comparisonSchema       = "scout.replay-comparison/v2"
+)
 
 type adjudication struct {
 	Reason string `json:"reason"`
@@ -23,10 +26,12 @@ type adjudication struct {
 }
 
 type change struct {
-	ID           string        `json:"id"`
-	Added        []Observation `json:"added"`
-	Removed      []Observation `json:"removed"`
-	Adjudication *adjudication `json:"adjudication,omitempty"`
+	BeforeOutcome *outcome      `json:"before_outcome,omitempty"`
+	AfterOutcome  *outcome      `json:"after_outcome,omitempty"`
+	ID            string        `json:"id"`
+	Added         []Observation `json:"added"`
+	Removed       []Observation `json:"removed"`
+	Adjudication  *adjudication `json:"adjudication,omitempty"`
 }
 
 type Comparison struct {
@@ -80,8 +85,12 @@ func Compare(ctx context.Context, root, before, after string) (Comparison, error
 }
 
 func compareEvidence(before, after replayEvidence) (Comparison, error) {
+	return compareVersion(before, after, comparisonSchema)
+}
+
+func compareVersion(before, after replayEvidence, schema string) (Comparison, error) {
 	result := Comparison{
-		Schema:       comparisonSchema,
+		Schema:       schema,
 		BeforeInputs: len(before.ids),
 		AfterInputs:  len(after.ids),
 		Changes:      []change{},
@@ -92,14 +101,20 @@ func compareEvidence(before, after replayEvidence) (Comparison, error) {
 
 	for _, id := range after.ids {
 		a, b := before.rows[id], after.rows[id]
+		delta := change{ID: id, Added: []Observation{}, Removed: []Observation{}}
+
 		if a.error || b.error {
 			result.ExcludedExecutionErrorRows++
-			continue
+		} else {
+			delta.Added, delta.Removed = observationDelta(a.observations, b.observations)
 		}
 
-		added, removed := observationDelta(a.observations, b.observations)
-		if len(added)+len(removed) > 0 {
-			result.Changes = append(result.Changes, change{ID: id, Added: added, Removed: removed})
+		if schema == comparisonSchema && a.outcome != b.outcome {
+			delta.BeforeOutcome, delta.AfterOutcome = &a.outcome, &b.outcome
+		}
+
+		if len(delta.Added)+len(delta.Removed) > 0 || delta.BeforeOutcome != nil {
+			result.Changes = append(result.Changes, delta)
 		}
 	}
 
@@ -136,7 +151,7 @@ func verifyComparisonArtifact(ctx context.Context, root string, artifact, replay
 		return err
 	}
 
-	if supplied.Schema != comparisonSchema || supplied.After != replay {
+	if (supplied.Schema != comparisonSchema && supplied.Schema != legacyComparisonSchema) || supplied.After != replay {
 		return errors.New("comparison does not bind the current replay")
 	}
 
@@ -149,7 +164,7 @@ func verifyComparisonArtifact(ctx context.Context, root string, artifact, replay
 		return errors.New("comparison baseline decoded digest changed")
 	}
 
-	actual, err := compareEvidence(before, after)
+	actual, err := compareVersion(before, after, supplied.Schema)
 	if err != nil {
 		return err
 	}

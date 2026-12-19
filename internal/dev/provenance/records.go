@@ -28,7 +28,15 @@ type Observation struct {
 	Start  int    `json:"byte_start"`
 	End    int    `json:"byte_end"`
 }
+type outcome struct {
+	Decision string `json:"decision"`
+	State    string `json:"state"`
+	Coverage string `json:"coverage"`
+	Error    string `json:"error,omitempty"`
+}
+
 type observedRow struct {
+	outcome      outcome
 	error        bool
 	observations []Observation
 }
@@ -157,7 +165,7 @@ func readReplay(ctx context.Context, root string, replay artifact, version strin
 		}
 
 		sortObservations(observations)
-		evidence.rows[row.ID] = observedRow{error: row.Failed(), observations: observations}
+		evidence.rows[row.ID] = observedRow{outcome: outcome{string(row.Decision), string(row.State), string(row.Coverage), row.Error}, error: row.Failed(), observations: observations}
 		evidence.summary.Inputs++
 		evidence.summary.AddOutcome(row)
 

@@ -67,6 +67,8 @@ record receives `replay_capture_error` and is not scanned with altered metadata.
 
 The `verify` command writes to stdout by default. With `--output` it creates a new file and refuses any existing destination, including files referenced indirectly by the manifest.
 
+New `provenance compare` results use `scout.replay-comparison/v2`. Review changes in decision, execution state, coverage and error code even when the evidence is unchanged. For rows with execution failures the observation comparison is skipped, but outcome changes still require adjudication. Historical v1 receipts retain their original verification rules.
+
 `make acceptance` checks saved measurement artifacts. Use `scout-dev provenance verify --manifest testdata/provenance/scout-current-review.json --current-sources` to compare the receipt with this checkout. The output distinguishes that audit with `current_sources_checked`. See [acceptance](validation.md#binary-and-recorded-evidence).
 
 Evidence requires bounded regular files under the project root. Symlinks must resolve within that root.
