@@ -108,6 +108,11 @@ func (p *configProjection) tomlMapping(out *ConfigNode, values map[string]any, d
 	sort.Strings(keys)
 
 	for _, key := range keys {
+		// Count each key separately from its value, as in jsonconfig.ParseTOML.
+		if err := p.step(depth + 1); err != nil {
+			return err
+		}
+
 		child, err := p.tomlNode(values[key], depth+1)
 		if err != nil {
 			return err

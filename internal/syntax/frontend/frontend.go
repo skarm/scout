@@ -41,7 +41,7 @@ const (
 
 	MaxBytes  = 256 << 10
 	maxOutput = 2 << 20
-	maxNodes  = 8192
+	maxNodes  = jsonconfig.MaxNodes
 	MaxDepth  = 32
 )
 
