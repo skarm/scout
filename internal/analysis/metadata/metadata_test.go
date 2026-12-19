@@ -67,6 +67,8 @@ func TestSkillMetadataContracts(t *testing.T) {
 	for _, tc := range []struct{ text, host, issue string }{
 		{text: `{}`, host: "agent-skills", issue: "required_skill_fields_missing_or_wrong_type"},
 		{text: `{}`, host: "claude-code", issue: ""},
+		{text: `{"name":["hello"]}`, host: "claude-code", issue: "skill_name_contract_invalid"},
+		{text: `{"description":false}`, host: "claude-code", issue: "skill_description_contract_invalid"},
 		{text: `{"name":"Bad","description":"ok"}`, host: "agent-skills", issue: "skill_name_contract_invalid"},
 		{text: `{"name":"two--dashes","description":"ok"}`, host: "auto", issue: "skill_name_contract_invalid"},
 		{text: `{"name":"good","description":" "}`, host: "claude-code", issue: "skill_description_contract_invalid"},

@@ -299,7 +299,12 @@ func validateSkillIdentity(root *jsonconfig.Node, host string, f *report.Metadat
 			},
 		},
 	} {
-		if value, ok := root.Get(rule.name).Text(); ok && !rule.valid(value) {
+		node := root.Get(rule.name)
+		if node == nil {
+			continue
+		}
+
+		if value, ok := node.Text(); !ok || !rule.valid(value) {
 			f.Issues = append(f.Issues, rule.issue)
 		}
 	}
