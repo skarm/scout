@@ -1,9 +1,11 @@
 package report
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -210,6 +212,27 @@ func ValidateSealedRun(run Run) error {
 	if run.InspectionDigest != expected {
 		return errors.New("inspection digest does not match run")
 	}
+
+	return nil
+}
+
+// UnmarshalJSON restores the operation stored only in the envelope. Keep strict
+// field checking even when the caller uses a decoder with DisallowUnknownFields.
+// Call Validate before using the decoded report.
+func (d *Document) UnmarshalJSON(data []byte) error {
+	type wire Document
+
+	var decoded wire
+
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+
+	decoded.Run.Operation = decoded.Operation
+	*d = Document(decoded)
 
 	return nil
 }

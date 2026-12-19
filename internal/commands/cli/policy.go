@@ -108,8 +108,6 @@ func readPolicyReport(path string, limit int, validate func([]byte) error) (repo
 		return report.Document{}, errors.New("valid scout.report/v1 JSON required")
 	}
 
-	document.Run.Operation = document.Operation
-
 	return document, nil
 }
 

@@ -216,9 +216,6 @@ func checkResult(data []byte, exit int, root string, w io.Writer) int {
 		return 2
 	}
 
-	// The wire format stores the operation only on the document. Restore it
-	// after validation before applying Gate directly to the run.
-	d.Run.Operation = d.Operation
 	t := d.Run.Targets[0]
 
 	p := d.Run.Plan

@@ -55,7 +55,11 @@ func TestStdioProtocolAndHostPathDenial(t *testing.T) {
 		t.Fatal("host content leaked")
 	}
 	document := mcpDocument(t, results[3])
-	if document.Run.Operation != "" || document.Operation != report.ScanOperation || len(document.Run.Targets) != 1 || document.Evaluation.Decision != report.Allow {
+	wire := results[3]["structuredContent"].(map[string]any)["run"].(map[string]any)
+	if _, duplicated := wire["operation"]; duplicated {
+		t.Fatal("operation duplicated in wire run")
+	}
+	if document.Run.Operation != report.ScanOperation || document.Operation != report.ScanOperation || len(document.Run.Targets) != 1 || document.Evaluation.Decision != report.Allow {
 		t.Fatalf("MCP lost the v1 gate contract: %+v", document)
 	}
 }

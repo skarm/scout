@@ -21,6 +21,11 @@ func TestPreparedComparisonRestoresOperationAfterJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(wire, &decoded); err != nil {
 		t.Fatal(err)
 	}
+	if decoded.Run.Operation != report.CompareOperation {
+		t.Fatal("decoded run lost its operation")
+	}
+	// Preparation also accepts callers that supply only the envelope operation.
+	decoded.Run.Operation = ""
 	prepared, err := report.Prepare(decoded)
 	if err != nil {
 		t.Fatal(err)

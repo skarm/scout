@@ -85,6 +85,8 @@ Exit codes:
 Preserve reports and the original exit code in CI. Default conservative scope also
 requires review for declared language limitations. See [scope selection](inspection-profiles.md#scope).
 
+Go JSON decoding restores `Document.Run.Operation` from the envelope and rejects unknown fields. Call `Document.Validate()` before passing the run to a policy gate.
+
 ## Baseline
 
 Create a baseline from a single-target JSON report, review its entries, then approve it:
