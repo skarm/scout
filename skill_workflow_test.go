@@ -501,3 +501,37 @@ func TestSkillWorkflowUnknownInventoryAndMarkdownTail(t *testing.T) {
 		t.Fatalf("unknown Markdown tail was treated as covered: %+v", section)
 	}
 }
+
+func TestWorkflowFenceLineEndings(t *testing.T) {
+	const producer = `printf '%s\n' '{"items":null}' > report.json`
+	fence := strings.TrimPrefix(workflowMarkdown(producer, "items", "report.json"), workflowHeader)
+	for _, tc := range []struct{ name, newline string }{
+		{"LF", "\n"},
+		{"CRLF", "\r\n"},
+		{"CR", "\r"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Only the first block varies. The header and second block use LF.
+			text := workflowHeader + strings.ReplaceAll(fence, "\n", tc.newline) + "\n" + fence
+			dir := t.TempDir()
+			writeWorkflowFile(t, dir, "SKILL.md", text)
+			run := scanWorkflowFixture(t, basicOptions(), dir)
+			section := run.Targets[0].Analysis.SkillWorkflows
+			if section == nil {
+				t.Fatal("skill_workflows missing, want both Markdown blocks")
+			}
+			if section.Matches != 2 || len(section.Examples) != 2 {
+				t.Fatalf("got %d matches in %d examples, want two matches", section.Matches, len(section.Examples))
+			}
+			for _, example := range section.Examples {
+				marker := example.Marker.Location
+				if marker.StartLine != marker.EndLine || marker.ByteEnd-marker.ByteStart != len("```sh") {
+					t.Errorf("expected a single opening fence, got %+v", marker)
+				}
+			}
+			if err := report.ValidateSealedRun(run); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

@@ -27,7 +27,7 @@ type outputShape struct {
 
 func (b *Batch) check(ctx context.Context, inventory report.Artifact, spellings *pathSpellings, c candidate) (report.SkillWorkflow, bool) {
 	marker := location(c.input, c.fence.Opening)
-	if marker == nil {
+	if marker == nil || marker.Location.StartLine != marker.Location.EndLine {
 		return report.SkillWorkflow{}, false
 	}
 

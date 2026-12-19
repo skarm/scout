@@ -7,7 +7,6 @@ import (
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/internal/syntax/markdown"
-	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/report"
 )
 
@@ -35,9 +34,18 @@ func (f *filePreparation) markdownBody(ctx context.Context, text string, at int)
 
 		for _, block := range result.Blocks {
 			if block.Kind == markdown.FencedCode && fenceLanguage(block.Info) == language.Shell {
-				opening := nextLine(text, block.Span.Start)
+				opening := block.Span
+				if n := strings.IndexAny(text[opening.Start:opening.End], "\r\n"); n >= 0 {
+					opening.End = opening.Start + n
+				}
+
+				if opening.End == opening.Start {
+					workflow.partial = true
+					continue
+				}
+
 				workflow.fences = append(workflow.fences, WorkflowFence{
-					Span: block.Span, Opening: source.Span{Start: opening.start, End: opening.end}, Unclosed: block.Unclosed,
+					Span: block.Span, Opening: opening, Unclosed: block.Unclosed,
 				})
 			}
 		}
