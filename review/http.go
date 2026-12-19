@@ -10,7 +10,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -124,11 +123,9 @@ type chatChoice struct {
 	Index   int    `json:"index"`
 	Finish  string `json:"finish_reason"`
 	Message struct {
-		Role     string          `json:"role"`
-		Content  *string         `json:"content"`
-		Refusal  *string         `json:"refusal"`
-		Tools    json.RawMessage `json:"tool_calls"`
-		Function json.RawMessage `json:"function_call"`
+		Role    string  `json:"role"`
+		Content *string `json:"content"`
+		Refusal *string `json:"refusal"`
 	} `json:"message"`
 }
 
@@ -274,7 +271,7 @@ func setCompletionUsage(c *Completion, input, output *int64) {
 // provider response text.
 func (e *TransportError) Error() string { return "semantic transport: " + e.Code }
 
-func (e chatEnvelope) completion() (Completion, error) {
+func (e chatEnvelope) completion(root *jsonconfig.Node) (Completion, error) {
 	if len(e.Error) > 0 && string(e.Error) != "null" {
 		return Completion{}, transportError(codeProviderError)
 	}
@@ -284,7 +281,7 @@ func (e chatEnvelope) completion() (Completion, error) {
 	}
 
 	choice := e.Choices[0]
-	if err := choice.validate(); err != nil {
+	if err := choice.validate(root.Get(fieldChoices).Elements[0].Get(fieldMessage)); err != nil {
 		return Completion{}, err
 	}
 
@@ -303,7 +300,7 @@ func (e chatEnvelope) completion() (Completion, error) {
 	return c, c.ValidateMetadata()
 }
 
-func (c chatChoice) validate() error {
+func (c chatChoice) validate(message *jsonconfig.Node) error {
 	if c.Finish != chatFinishStop || c.Message.Role != roleAssistant || c.Message.Content == nil {
 		return transportError(codeIncompleteResponse)
 	}
@@ -312,10 +309,13 @@ func (c chatChoice) validate() error {
 		return transportError(codeRefused)
 	}
 
-	for _, v := range []json.RawMessage{c.Message.Tools, c.Message.Function} {
-		if !slices.Contains([]string{"", "null", "[]"}, string(v)) {
-			return transportError(codeToolCallRefused)
-		}
+	if tools := message.Get(fieldToolCalls); tools != nil && tools.Kind != jsonconfig.KindNull &&
+		(tools.Kind != jsonconfig.KindArray || len(tools.Elements) != 0) {
+		return transportError(codeToolCallRefused)
+	}
+
+	if fn := message.Get(fieldFunctionCall); fn != nil && fn.Kind != jsonconfig.KindNull {
+		return transportError(codeToolCallRefused)
 	}
 
 	return nil
@@ -413,7 +413,7 @@ func decodeChatCompletion(ctx context.Context, raw []byte) (Completion, error) {
 		return Completion{}, transportError(codeInvalidEnvelope)
 	}
 
-	c, err := envelope.completion()
+	c, err := envelope.completion(root)
 	if err != nil {
 		return Completion{}, err
 	}
