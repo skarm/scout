@@ -1,0 +1,80 @@
+package scout_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/skarm/scout"
+	"github.com/skarm/scout/report"
+)
+
+func regressionScanner(t *testing.T, edit func(*scout.Options)) *scout.Scanner {
+	t.Helper()
+	o := scout.DefaultOptions()
+	o.Profile = scout.Custom
+	o.Checks = &scout.Checks{}
+	if edit != nil {
+		edit(&o)
+	}
+	s, err := scout.New(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func regressionRepo(t *testing.T, name, content string) scout.Target {
+	t.Helper()
+	d := t.TempDir()
+	if err := os.WriteFile(filepath.Join(d, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target, err := scout.RepositoryPath(d, scout.RepositoryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+func TestRegressionBundleComparison(t *testing.T) {
+	s := regressionScanner(t, nil)
+	for _, tc := range []struct{ name, rule, before, after string }{
+		{"package.json", "SC004", "{}", `{"scripts":{"postinstall":"echo hello"}}`},
+		{"tools.json", "TC001", `{"tools":[{"name":"a"},{"name":"b"}]}`, `{"tools":[{"name":"a"},{"name":"a"}]}`},
+	} {
+		left, right := regressionRepo(t, tc.name, tc.before), regressionRepo(t, tc.name, tc.after)
+		for _, want := range []string{"introduced", "not_observed"} {
+			t.Run(tc.rule+"/"+want, func(t *testing.T) {
+				run, err := s.Compare(t.Context(), left, right, scout.DefaultCompareOptions())
+				if run.Comparison == nil || len(run.Targets) != 2 {
+					t.Fatal(err)
+				}
+				if err := report.ValidateSealedRun(run); err != nil {
+					t.Fatal(err)
+				}
+				for _, target := range run.Targets {
+					if target.State != report.RunComplete {
+						t.Fatalf("fixture incomplete: %s", target.State)
+					}
+				}
+				if err != nil || !slices.ContainsFunc(run.Comparison.Findings, func(f report.FindingChange) bool { return f.RuleID == tc.rule && f.Change == want }) {
+					t.Errorf("want %s, got state=%s, issues=%v", want, run.State, run.Comparison.Issues)
+				}
+			})
+			left, right = right, left
+		}
+	}
+}
+
+func TestMalformedManifestDoesNotVerifyAbsence(t *testing.T) {
+	s := regressionScanner(t, nil)
+	before := regressionRepo(t, "package.json", "{")
+	after := regressionRepo(t, "package.json", `{"scripts":{"postinstall":"echo hello"}}`)
+	run, _ := s.Compare(t.Context(), before, after, scout.DefaultCompareOptions())
+	if run.Comparison == nil || !slices.Contains(run.Comparison.Issues, "previous_finding_state_unverified") {
+		t.Fatalf("missing unverified absence, state %s", run.State)
+	}
+}

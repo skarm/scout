@@ -117,6 +117,15 @@ func (b *bundleAnalysis) unitRef(d document.File, u document.Unit, s source.Span
 	return b.reference(d.Artifact().Metadata().Path, at.Start, at.End)
 }
 
+// Record successful checks even when they produce no matches.
+func (b *bundleAnalysis) checked(id, name string) {
+	if facts := b.results[id]; facts != nil {
+		if _, exists := facts[name]; !exists {
+			facts[name] = result{}
+		}
+	}
+}
+
 func (b *bundleAnalysis) installHooks(d document.File) {
 	name := d.Artifact().Metadata().Path
 	for _, u := range d.Units() {
@@ -126,6 +135,8 @@ func (b *bundleAnalysis) installHooks(d document.File) {
 		}
 
 		if path.Base(name) == "package.json" {
+			b.checked(ruleSC004, name)
+
 			for _, key := range []string{"preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly"} {
 				n := t.Root.Get("scripts").Get(key)
 				if value, ok := n.Text(); ok && strings.TrimSpace(value) != "" {
@@ -135,6 +146,8 @@ func (b *bundleAnalysis) installHooks(d document.File) {
 		}
 
 		if path.Base(name) == "pyproject.toml" {
+			b.checked(ruleSC004, name)
+
 			if n := t.Root.Get("build-system").Get("build-backend"); n != nil {
 				b.emit(ruleSC004, b.unitRef(d, u, n.Span))
 			}
@@ -280,6 +293,8 @@ func (b *bundleAnalysis) sqlStatementEndpoints(d document.File, u document.Unit,
 
 func (b *bundleAnalysis) observeTools(d document.File, u document.Unit, tools *jsonconfig.Node, seen map[string]report.SourceRef) {
 	if tools != nil && tools.Kind == jsonconfig.KindArray {
+		b.checked(ruleTC001, d.Artifact().Metadata().Path)
+
 		for _, tool := range tools.Elements {
 			name := tool.Get("name")
 
