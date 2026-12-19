@@ -24,7 +24,7 @@ const (
 	// RepositoryAdapter identifies the static interpretation rules for compatible comparisons.
 	RepositoryAdapter = "static-worktree/1"
 	// RepositoryDeltaVersion identifies the repository comparison contract.
-	RepositoryDeltaVersion = "repository-delta/v1"
+	RepositoryDeltaVersion = "repository-delta/v2"
 )
 
 const (
@@ -207,7 +207,7 @@ func validateRepository(run Run) error {
 		}
 
 		r := a.Repository
-		if a.Inspection.Repository == nil || *a.Inspection.Repository != *plan || r == nil || r.Scope != plan.Scope || plan.Version != r.Version || r.Changes != nil && r.Changes.Version != RepositoryDeltaVersion || (r.Scope != RepositoryScopeFull && r.Scope != RepositoryScopeActivation) {
+		if a.Inspection.Repository == nil || *a.Inspection.Repository != *plan || r == nil || r.Scope != plan.Scope || plan.Version != r.Version || r.Changes != nil && !r.Changes.supportedVersion() || (r.Scope != RepositoryScopeFull && r.Scope != RepositoryScopeActivation) {
 			return errors.New("repository contract mismatch")
 		}
 
@@ -221,6 +221,10 @@ func validateRepository(run Run) error {
 	return validateRepositoryComparison(run)
 }
 
+func (d RepositoryDelta) supportedVersion() bool {
+	return d.Version == RepositoryDeltaVersion || d.Version == "repository-delta/v1"
+}
+
 func validateRepositoryComparison(run Run) error {
 	c := run.Comparison
 	if c == nil || c.Repository == nil {
@@ -231,7 +235,7 @@ func validateRepositoryComparison(run Run) error {
 		return nil
 	}
 
-	if run.Plan.Repository == nil || c.Repository.Version != RepositoryDeltaVersion || c.AlgorithmVersion != RepositoryDeltaVersion {
+	if run.Plan.Repository == nil || !c.Repository.supportedVersion() || c.AlgorithmVersion != c.Repository.Version {
 		return errors.New("invalid repository comparison contract")
 	}
 

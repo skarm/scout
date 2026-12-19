@@ -19,11 +19,12 @@ const (
 )
 
 const (
-	algorithmVersion = "6"
+	algorithmVersion = "7"
 	maxOperations    = 2_000_000
 )
 
 type builder struct {
+	rootChanges                  map[string]bool
 	ctx                          context.Context
 	before, after                report.Analysis
 	options                      report.UpdateOptions

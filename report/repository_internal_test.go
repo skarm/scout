@@ -116,6 +116,17 @@ func TestRepositoryVersionValidation(t *testing.T) {
 	if err := validateRepository(run); err != nil {
 		t.Fatal(err)
 	}
+	const legacy = "repository-delta/v1"
+	a.Repository.Changes.Version = legacy
+	run.Comparison.AlgorithmVersion = legacy
+	run.Comparison.Repository.Version = legacy
+	if err := validateRepository(run); err != nil {
+		t.Fatal(err)
+	}
+	run.Comparison.Repository.Version = RepositoryDeltaVersion
+	if validateRepository(run) == nil {
+		t.Fatal("mixed repository versions accepted")
+	}
 	run.Comparison.AlgorithmVersion = "unknown"
 	if validateRepository(run) == nil {
 		t.Fatal("unknown comparison algorithm accepted")

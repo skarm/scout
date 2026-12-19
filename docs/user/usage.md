@@ -87,6 +87,8 @@ requires review for declared language limitations. See [scope selection](inspect
 
 Go JSON decoding restores `Document.Run.Operation` from the envelope and rejects unknown fields. Call `Document.Validate()` before passing the run to a policy gate.
 
+Comparison algorithm 7 distinguishes dependency ranges and sections using `declaration_sha256` and `section`, even when `declared_version` is `unresolved`. For npm lock files, use `directness` to distinguish `direct`, `indirect` and `unknown`. Older documents may omit these fields.
+
 ## Baseline
 
 Findings with multiple context signals, signature names, related evidence spans or contexts now use v2 fingerprints. Regenerate and review these entries before approving them again. Order within these collections no longer affects approval. Trace order still matters. Other fingerprints and the baseline document version remain unchanged.

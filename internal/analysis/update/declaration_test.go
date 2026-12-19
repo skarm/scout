@@ -60,6 +60,26 @@ func TestManifestRequirementsBOM(t *testing.T) {
 	}
 }
 
+func TestDuplicateFindingRetainsOriginalOffset(t *testing.T) {
+	const marker = "-----BEGIN PRIVATE KEY-----"
+	left := scanText(t, "notes.txt", marker+"\n"+marker)
+	right := scanText(t, "notes.txt", strings.Repeat("x", len(marker))+"\n"+marker)
+	for _, want := range []string{"not_observed", "introduced"} {
+		d, err := update.Build(t.Context(), left, right, report.DefaultUpdateOptions())
+		if err != nil || len(d.Findings) != 1 || d.Findings[0].Change != want || d.Counts.PersistentFindings != 1 {
+			t.Fatalf("want only %s, got %+v, %v", want, d.Findings, err)
+		}
+		loc := d.Findings[0].BeforeLocation
+		if want == "introduced" {
+			loc = d.Findings[0].AfterLocation
+		}
+		if loc == nil || loc.ByteStart != 0 {
+			t.Fatalf("unexpected location %+v", loc)
+		}
+		left, right = right, left
+	}
+}
+
 func TestWorkspacePackageSlots(t *testing.T) {
 	const data = `{"lockfileVersion":3,"packages":{
  "":{"workspaces":["apps/*"],"devDependencies":{"lib":"1"}},

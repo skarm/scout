@@ -267,7 +267,9 @@ func (b *builder) repository() {
 	delta.Files = nil
 
 	for _, file := range files {
-		if b.retain() {
+		// A repository path projects the same root change, including omissions.
+		keep, counted := b.rootChanges[file]
+		if keep || !counted && b.retain() {
 			delta.Files = append(delta.Files, file)
 		}
 	}

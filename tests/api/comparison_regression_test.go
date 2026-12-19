@@ -82,6 +82,21 @@ func TestMalformedManifestDoesNotVerifyAbsence(t *testing.T) {
 	}
 }
 
+func TestRegressionSingleFileChangeBudget(t *testing.T) {
+	s := regressionScanner(t, nil)
+	run, err := s.Compare(t.Context(), regressionRepo(t, "notes.txt", "a"), regressionRepo(t, "notes.txt", "b"), scout.CompareOptions{MaxChanges: 1})
+	if run.Comparison == nil {
+		t.Fatal(err)
+	}
+	if run.Targets[0].Analysis.Inspection.Limits.Capture != run.Targets[0].Analysis.Limits || run.Targets[0].Analysis.Inspection.Limits.Extraction != run.Targets[0].Analysis.Extraction.Limits {
+		t.Fatal("allocated limits differ from inspection metadata")
+	}
+	d := run.Comparison
+	if err != nil || d.Counts.FileChanges != 1 || d.OmittedChanges != 0 || d.Repository == nil || !slices.Equal(d.Repository.Files, []string{"notes.txt"}) {
+		t.Fatalf("state=%s files=%d omitted=%d issues=%v", run.State, d.Counts.FileChanges, d.OmittedChanges, d.Issues)
+	}
+}
+
 func TestRegressionInvalidRemotePinPreflight(t *testing.T) {
 	s := regressionScanner(t, func(o *scout.Options) { d := fetch.DefaultOptions(); d.Enabled = true; o.Download = &d })
 	for _, pin := range []scout.RemotePin{{SHA256: "bad"}, {Revision: "main"}} {

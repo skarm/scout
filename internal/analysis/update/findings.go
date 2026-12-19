@@ -50,6 +50,9 @@ func (b *builder) findings() {
 		}
 
 		left, right := a[g], z[g]
+		if len(left) > 0 && len(right) > 0 && max(len(left), len(right)) > 1 {
+			left, right = b.removePersistentDuplicates(left, right)
+		}
 
 		for i := 0; i < max(len(left), len(right)); i++ {
 			if !b.step() {
@@ -69,6 +72,47 @@ func (b *builder) findings() {
 			}
 		}
 	}
+}
+
+// Match unchanged occurrences first, preserving the sorted order of both
+// remaining slices so moves and context changes are paired deterministically.
+func (b *builder) removePersistentDuplicates(left, right []report.Finding) ([]report.Finding, []report.Finding) {
+	type occurrence struct {
+		start, end int
+		context    string
+	}
+
+	positions := make(map[occurrence][]int, len(right))
+	for i, f := range right {
+		k := occurrence{f.Location.ByteStart, f.Location.ByteEnd, b.contextKey(f, b.newComponents)}
+		positions[k] = append(positions[k], i)
+	}
+
+	matched := make([]bool, len(right))
+
+	remaining := left[:0]
+	for _, f := range left {
+		k := occurrence{f.Location.ByteStart, f.Location.ByteEnd, b.contextKey(f, b.oldComponents)}
+
+		queue := positions[k]
+		if len(queue) == 0 {
+			remaining = append(remaining, f)
+			continue
+		}
+
+		matched[queue[0]] = true
+		positions[k] = queue[1:]
+		b.delta.Counts.PersistentFindings++
+	}
+
+	other := right[:0]
+	for i, f := range right {
+		if !matched[i] {
+			other = append(other, f)
+		}
+	}
+
+	return remaining, other
 }
 
 func (b *builder) classifyFinding(left, right []report.Finding, i int, c *report.FindingChange, oldChecks, newChecks map[string]report.FileCoverage) {

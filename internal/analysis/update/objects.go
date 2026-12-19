@@ -120,6 +120,7 @@ func (b *builder) putObject(out *inventory, f report.File, a report.ObjectAddres
 }
 
 func (b *builder) files() {
+	b.rootChanges = make(map[string]bool)
 	for _, id := range sortedKeys(b.old.byKey, b.next.byKey) {
 		if !b.step() {
 			return
@@ -149,7 +150,13 @@ func (b *builder) files() {
 		}
 
 		b.delta.Counts.FileChanges++
-		if b.retain() {
+
+		keep := b.retain()
+		if c.Address.Root != "" && len(c.Address.Steps) == 0 {
+			b.rootChanges[c.Address.Root] = keep
+		}
+
+		if keep {
 			b.delta.Files = append(b.delta.Files, c)
 		}
 	}
