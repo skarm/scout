@@ -192,6 +192,18 @@ await test('bounded summary never includes scanner source prose or secret values
 const Type={Object:(v)=>v,String:()=>({}),Optional:v=>v,Boolean:()=>({})};
 const chain=()=>({describe(){return this;},optional(){return this;}});
 const tool=d=>d;tool.schema={string:chain,boolean:chain};
+await test('release version and inspection check boundaries', () => {
+  const c=setup(), p=invocation({target:'candidate'},c);
+  for (const size of [100,101,128,129]) {
+    const r=report();
+    r.run.engine.version=analysis(r).engine_version='v'+'1'.repeat(size-1);
+    r.run.plan.checks=[{id:'external_closure',selected:true,available:true},{id:'quality',selected:true}];
+    const read=()=>summarize({code:2,stdout:Buffer.from(JSON.stringify(r))},p,c);
+    if (size>128) assert.throws(read);
+    else assert.deepEqual(read().inspection.checks,[{id:'external_closure',selected:true,available:true}]);
+  }
+});
+
 await test('inspection summary preserves selected checks and rejects arbitrary nested prose', () => {
   const c=setup();const p=invocation({target:'candidate'},c);const r=report();
   r.run.plan={name:'standard',requested_profile:'standard',checks:[{id:'python',selected:true,available:false,source:'SECRET'},{id:'invented',selected:true,source:'SECRET'}],egress:{source_upload:false}};

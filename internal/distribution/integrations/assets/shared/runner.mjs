@@ -31,7 +31,7 @@ const MAX_TRACE_ROLE_LENGTH = 80;
 const MAX_STATE_LABEL_LENGTH = 16;
 const MAX_VERDICT_LENGTH = 40;
 const MAX_REASON_LENGTH = 100;
-const MAX_ENGINE_VERSION_LENGTH = 100;
+const MAX_ENGINE_VERSION_LENGTH = 128;
 const MAX_DIAGNOSTIC_CODE_LENGTH = 100;
 const MAX_LIMITATION_LENGTH = 600;
 const MAX_PROFILE_LENGTH = 32;
@@ -403,7 +403,7 @@ export function summarize(result, plan, config) {
 // untrusted; this summary must not forward arbitrary nested model/source prose.
 function inspectionSummary(value) {
   if (!value || !Array.isArray(value.checks)) return null;
-  const known = new Set(['builtins','adapted_patterns','python','yaml','toml','yara','vulnerabilities','semantic','quality']);
+  const known = new Set(['builtins','adapted_patterns','python','yaml','toml','yara','vulnerabilities','semantic','external_closure']);
   return {
     name: safeText(value.name, MAX_PROFILE_LENGTH),
     requested_profile: safeText(value.requested_profile, MAX_PROFILE_LENGTH),
