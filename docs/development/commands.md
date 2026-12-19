@@ -65,6 +65,8 @@ record receives `replay_capture_error` and is not scanned with altered metadata.
 
 ## Source-bound provenance
 
+The `verify` command writes to stdout by default. With `--output` it creates a new file and refuses any existing destination, including files referenced indirectly by the manifest.
+
 `make acceptance` checks saved measurement artifacts. Use `scout-dev provenance verify --manifest testdata/provenance/scout-current-review.json --current-sources` to compare the receipt with this checkout. The output distinguishes that audit with `current_sources_checked`. See [acceptance](validation.md#binary-and-recorded-evidence).
 
 Evidence requires bounded regular files under the project root. Symlinks must resolve within that root.

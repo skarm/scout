@@ -125,6 +125,10 @@ func (c provenanceInvocation) publish(ctx context.Context, value any, out io.Wri
 		return encodeProvenance(out, value)
 	}
 
+	if c.operation == "verify" {
+		return output.CreateNew(ctx, c.projectPath(c.destination), func(w io.Writer) error { return encodeProvenance(w, value) })
+	}
+
 	inputs := make([]string, 0)
 
 	for _, path := range []string{c.before, c.options.Input, c.options.Replay, c.options.Summary, c.options.Releasecheck, c.options.Comparison, c.manifest} {
