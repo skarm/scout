@@ -124,7 +124,7 @@ func (r *request) configurePack(ctx context.Context) error {
 	v := p.verified
 
 	settings := &r.settings
-	if v.RequireFull && r.repo.scope != report.RepositoryScopeFull || v.RequireStandard && settings.Scanner.Profile != scout.Standard || v.RequireConservative && (settings.Policy.Scope == policy.SelectedScope || r.repo.activationOnly) || v.MaxCaptureBytes > 0 && settings.Scanner.Limits.MaxCaptureBytes > v.MaxCaptureBytes {
+	if v.RequireFull && r.repo.scope != report.RepositoryScopeFull || v.RequireStandard && settings.Scanner.Profile != scout.Standard || p.conflictsWithScope(settings.Policy.Scope, r.repo.activationOnly) || v.MaxCaptureBytes > 0 && settings.Scanner.Limits.MaxCaptureBytes > v.MaxCaptureBytes {
 		return errors.New("request conflicts with signed repository policy")
 	}
 
@@ -133,6 +133,10 @@ func (r *request) configurePack(ctx context.Context) error {
 	settings.Policy.ReviewBelowThreshold = settings.Policy.ReviewBelowThreshold || v.ReviewBelowThreshold
 
 	return nil
+}
+
+func (p *packSelection) conflictsWithScope(scope policy.ScopePolicy, activationOnly bool) bool {
+	return p.verified.RequireConservative && (scope == policy.SelectedScope || activationOnly)
 }
 
 func (p *packSelection) sourcePath() string {
@@ -301,7 +305,7 @@ func trialPack(ctx context.Context, args []string, w, stderr io.Writer) int {
 	}
 
 	opts := policy.Options{ActivationChangesOnly: activationOnly, Scope: policy.ScopePolicy(*scope), FailAt: report.Severity(*fail), RepositoryPack: p.pin.SHA256, BlockRepositoryMatches: p.verified.BlockMatches, ReviewBelowThreshold: p.verified.ReviewBelowThreshold}
-	if p.verified.RequireConservative && opts.Scope != policy.ConservativeScope {
+	if p.conflictsWithScope(opts.Scope, opts.ActivationChangesOnly) {
 		return usageError(stderr, "trial requires conservative scope")
 	}
 
