@@ -87,6 +87,8 @@ type Provenance = report.SourceProvenance
 // Payload contains downloaded bytes and the acquisition metadata associated
 // with them.
 type Payload struct {
+	// BodyBytes counts HTTP download bytes read, including partial reads on failure.
+	BodyBytes int64
 	// Name is the safe capture label assigned to Data.
 	Name string
 	// Data contains the complete captured bytes after size and checksum
@@ -221,7 +223,7 @@ func Get(ctx context.Context, raw string, o Options) (Payload, error) {
 	req.Header.Set(netpolicy.HeaderUserAgent, downloadUserAgent)
 	req.Header.Set(netpolicy.HeaderAcceptEncoding, netpolicy.IdentityEncoding)
 
-	data, err := downloadResponse(ctx, req, o)
+	data, err := readDownload(ctx, req, o, &out.BodyBytes)
 	if err != nil {
 		return out, err
 	}
@@ -250,21 +252,30 @@ func (o Options) Validate() error {
 		}
 	}
 
+	if err := ValidatePins(o.Revision, o.ExpectedSHA256); err != nil {
+		return err
+	}
+
+	if !o.Enabled && o.requiresNetwork() {
+		return fail(codeNetworkPermissionRequired)
+	}
+
+	return nil
+}
+
+// ValidatePins checks remote pin syntax independently of network permissions.
+func ValidatePins(revision, checksum string) error {
 	for _, pin := range []struct {
 		value  string
 		length int
 		code   string
 	}{
-		{value: o.Revision, length: gitCommitHexBytes, code: "revision_must_be_full_commit_sha"},
-		{value: o.ExpectedSHA256, length: sha256HexBytes, code: "invalid_expected_checksum"},
+		{value: revision, length: gitCommitHexBytes, code: "revision_must_be_full_commit_sha"},
+		{value: checksum, length: sha256HexBytes, code: "invalid_expected_checksum"},
 	} {
 		if pin.value != "" && !isHex(pin.value, pin.length) {
 			return fail(pin.code)
 		}
-	}
-
-	if !o.Enabled && o.requiresNetwork() {
-		return fail(codeNetworkPermissionRequired)
 	}
 
 	return nil

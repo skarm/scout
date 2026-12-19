@@ -1,12 +1,15 @@
 package scout_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/skarm/scout"
+	"github.com/skarm/scout/fetch"
 	"github.com/skarm/scout/report"
 )
 
@@ -76,5 +79,20 @@ func TestMalformedManifestDoesNotVerifyAbsence(t *testing.T) {
 	run, _ := s.Compare(t.Context(), before, after, scout.DefaultCompareOptions())
 	if run.Comparison == nil || !slices.Contains(run.Comparison.Issues, "previous_finding_state_unverified") {
 		t.Fatalf("missing unverified absence, state %s", run.State)
+	}
+}
+
+func TestRegressionInvalidRemotePinPreflight(t *testing.T) {
+	s := regressionScanner(t, func(o *scout.Options) { d := fetch.DefaultOptions(); d.Enabled = true; o.Download = &d })
+	for _, pin := range []scout.RemotePin{{SHA256: "bad"}, {Revision: "main"}} {
+		target, err := scout.Remote("https://example.invalid/a.txt", pin)
+		if err != nil {
+			continue
+		}
+		r := strings.NewReader("local")
+		run, err := s.ScanMany(t.Context(), []scout.Target{scout.Reader("notes.txt", r), target})
+		if !errors.Is(err, scout.ErrInvalidInput) || r.Len() != len("local") || len(run.Targets) != 0 {
+			t.Errorf("read %d bytes before rejecting pin, err=%q", len("local")-r.Len(), err)
+		}
 	}
 }

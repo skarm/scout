@@ -229,15 +229,15 @@ func (t *traversal) follow(raw string, u *url.URL, depth int, ref *report.Extern
 	}
 
 	t.requests++
-	t.downloaded += options.MaxBytes
 
 	payload, err := fetch.Get(t.ctx, raw, options)
+	t.downloaded += payload.BodyBytes
+
 	if err != nil {
 		ref.Status = report.OutcomeFailed
 		return
 	}
 
-	t.downloaded -= options.MaxBytes - int64(len(payload.Data))
 	if int64(len(payload.Data)) > t.limits.MaxArchiveBytes && filetype.Inspect(payload.Name, string(payload.Data), false).Category == "archive" {
 		ref.Status = "archive_size_limit"
 		return

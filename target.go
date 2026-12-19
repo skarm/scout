@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/skarm/scout/fetch"
 	"github.com/skarm/scout/internal/capture/ingest"
 	"github.com/skarm/scout/report"
 )
@@ -106,6 +107,10 @@ func Remote(address string, pin RemotePin) (Target, error) {
 	}
 
 	if err := remoteCharacters(address); err != nil {
+		return Target{}, err
+	}
+
+	if err := fetch.ValidatePins(pin.Revision, pin.SHA256); err != nil {
 		return Target{}, err
 	}
 

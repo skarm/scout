@@ -18,6 +18,11 @@ const (
 // Download and exact API queries share transport admission and bounded reads.
 // Their callers retain the separate payload/checksum and API response policies.
 func downloadResponse(ctx context.Context, req *http.Request, options Options) ([]byte, error) {
+	var n int64
+	return readDownload(ctx, req, options, &n)
+}
+
+func readDownload(ctx context.Context, req *http.Request, options Options, n *int64) ([]byte, error) {
 	client, transport := newClient(options)
 	defer transport.CloseIdleConnections()
 
@@ -32,6 +37,8 @@ func downloadResponse(ctx context.Context, req *http.Request, options Options) (
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, options.MaxBytes+1))
+	*n = int64(len(data))
+
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
