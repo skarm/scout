@@ -94,10 +94,30 @@ func (f *repoFile) argv(i int, base string, words []string) {
 	}
 
 	for _, v := range words[1:] {
-		if v != candidate && !strings.Contains(v, "://") && (strings.HasPrefix(v, "./") || strings.Contains(v, "/") && !strings.Contains(v, "://") || path.Ext(v) != "" && !strings.HasPrefix(v, "-")) {
+		if v == candidate {
+			continue
+		}
+
+		if strings.HasPrefix(v, "-") {
+			_, v, _ = strings.Cut(v, "=")
+		}
+
+		if dataArgument(v) {
 			f.local(i, base, v, "data", "file_argument")
 		}
 	}
+}
+
+func dataArgument(value string) bool {
+	if strings.Contains(value, "://") {
+		return false
+	}
+
+	if strings.Contains(value, "/") {
+		return true
+	}
+	// A dotted number alone (version, address) is weak evidence of a file.
+	return path.Ext(value) != "" && strings.Trim(value, "0123456789.") != ""
 }
 
 func (f *repoFile) instruction(d document.File, root *jsonconfig.Node) {

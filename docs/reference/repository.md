@@ -11,6 +11,8 @@ The [Go report model](../../report/repository.go) defines the optional `scout.re
 - `analysis.components.edges` identify origin, target, role, source, basis and confidence. Optional `resolution_base` distinguishes local calls resolved from different working directories. Confidence labels qualify the static association. No probability of execution is estimated. `references` includes unresolved requirements. `analysis.validation` records inventory, interpretation, resolution and correlation obligations.
 - `run.comparison.repository` compares two fresh trees. `analysis.repository.previous` and `changes` compare one new observation to a historical operator record. For repository comparisons, `run.comparison.algorithm_version` matches `run.comparison.repository.version`. The `repository-delta/v2` format separates file changes from added, removed, changed and dependency-affected declarations. A shared implementation appears once in `files`. Each affected entry lists its first changed dependency. Text displays up to 64 entries per list. Inspect structured output for the full retained result.
 
+With one known workspace, `.`, `./`, `${workspaceFolder}/` and `${workspaceFolder}/.` resolve to the same directory. Only cycle participants receive `task_cycle` or `dependency_cycle`. The gap `candidate_data_not_captured` means a possible data file named in a command argument is absent from the capture.
+
 In v2, `--max-changes` counts a root file once, including its projection in `repository.files`. Derived objects and declaration changes consume their own slots. Readers still accept v1. A pack requiring conservative analysis rejects selected scope and activation-only changes in both live comparisons and trials.
 
 ## Local review and history

@@ -219,13 +219,18 @@ func (f *repoFile) span(start, end int, kind, event, condition string, review bo
 }
 
 func repoPath(base, name string) (string, bool) {
+	p, ok := repoDirectory(base, name)
+	return p, ok && p != "."
+}
+
+func repoDirectory(base, name string) (string, bool) {
 	if name == "" || strings.ContainsAny(name, "\\:\x00$*?{}") || path.IsAbs(name) || strings.Contains(name, "//") {
 		return "", false
 	}
 
 	p := path.Join(base, name)
 
-	return p, p != "." && p != ".." && !strings.HasPrefix(p, "../") && len(p) <= report.MaxArtifactPathBytes
+	return p, p != ".." && !strings.HasPrefix(p, "../") && len(p) <= report.MaxArtifactPathBytes
 }
 
 func (f *repoFile) local(i int, base, name, role, basis string) {
@@ -322,15 +327,7 @@ func (b *RepositoryBuilder) bindLinks(files map[string]report.File) {
 		if to == "" {
 			ref.Status = report.ReferenceUnresolved
 
-			ref.Reason = report.ReferenceReasonHandlerNotCaptured
-			if m.Reason != "" {
-				ref.Reason = m.Reason
-			}
-
-			if l.role == "depends_on" {
-				ref.Reason = "task_missing_or_ambiguous"
-			}
-
+			ref.Reason = unresolvedLinkReason(l.role, m.Reason)
 			b.report.Entries[l.from].Gap = ref.Reason
 		} else {
 			b.graph.Edges = append(b.graph.Edges, report.ComponentEdge{ID: id, From: from.ID, To: to, Source: from.Source, Relation: l.role, Basis: l.basis, ResolutionBase: l.base, Confidence: repoConfidence(l.role), Activation: from.Activation})
@@ -340,6 +337,19 @@ func (b *RepositoryBuilder) bindLinks(files map[string]report.File) {
 	}
 
 	b.report.Targets = len(nodes)
+}
+
+func unresolvedLinkReason(role, captureReason string) string {
+	switch {
+	case role == "depends_on":
+		return "task_missing_or_ambiguous"
+	case captureReason != "":
+		return captureReason
+	case role == "data":
+		return "candidate_data_not_captured"
+	default:
+		return report.ReferenceReasonHandlerNotCaptured
+	}
 }
 
 func repoConfidence(role string) string {
@@ -376,49 +386,88 @@ func (b *RepositoryBuilder) dependencyCycles() {
 		paths[c.ID] = "file:" + c.Path
 	}
 
-	// Task references are declaration-to-declaration. Imports and workflow
-	// calls continue through declarations in the referenced file.
+	// Tasks depend on individual declarations. File references connect paths,
+	// but only the declaration contributing a cyclic edge gets a gap.
+	type dependency struct {
+		entry, from, to, reason string
+	}
+
+	edges := make([]dependency, 0, len(b.graph.Edges))
 	for _, e := range b.graph.Edges {
+		var edge dependency
+
 		switch e.Relation {
 		case "depends_on":
-			deps[e.From] = append(deps[e.From], e.To)
+			edge = dependency{e.From, e.From, e.To, "task_cycle"}
 		case "import", "uses", "script_import", "script_call":
-			from, to := paths[e.From], paths[e.To]
-			deps[from] = append(deps[from], to)
-			deps[e.From] = append(deps[e.From], to)
+			edge = dependency{e.From, paths[e.From], paths[e.To], "dependency_cycle"}
+		default:
+			continue
+		}
+
+		deps[edge.from] = append(deps[edge.from], edge.to)
+		edges = append(edges, edge)
+	}
+
+	component := strongComponents(deps)
+	gaps := map[string]string{}
+
+	for _, e := range edges {
+		if component[e.from] == component[e.to] {
+			gaps[e.entry] = e.reason
 		}
 	}
 
-	seen := map[string]int{}
-
-	var visit func(string) bool
-
-	visit = func(id string) bool {
-		if seen[id] != 0 {
-			return seen[id] == 1
-		}
-
-		seen[id] = 1
-		for _, to := range deps[id] {
-			if visit(to) {
-				return true
-			}
-		}
-
-		seen[id] = 2
-
-		return false
-	}
 	for i, e := range b.report.Entries {
-		if visit(e.ID) {
-			reason := "task_cycle"
-			if e.Event == "import" || e.Event == "uses_local" || e.Event == "script_import" || e.Event == "script_call" {
-				reason = "dependency_cycle"
-			}
-
-			b.report.Entries[i].Gap = reason
-
-			return
+		if gap := gaps[e.ID]; gap != "" {
+			b.report.Entries[i].Gap = gap
 		}
 	}
+}
+
+// Tarjan's algorithm assigns each vertex the index of its component root.
+// An edge is cyclic exactly when both ends have the same root.
+func strongComponents(deps map[string][]string) map[string]int {
+	index := map[string]int{}
+	component := map[string]int{}
+
+	var (
+		stack []string
+		visit func(string) int
+	)
+
+	visit = func(id string) int {
+		index[id] = len(index) + 1
+		low := index[id]
+
+		stack = append(stack, id)
+		for _, to := range deps[id] {
+			if index[to] == 0 {
+				low = min(low, visit(to))
+			} else if component[to] == 0 {
+				low = min(low, index[to])
+			}
+		}
+
+		if low == index[id] {
+			for {
+				top := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+
+				component[top] = low
+				if top == id {
+					break
+				}
+			}
+		}
+
+		return low
+	}
+	for id := range deps {
+		if index[id] == 0 {
+			visit(id)
+		}
+	}
+
+	return component
 }

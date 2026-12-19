@@ -329,20 +329,8 @@ func (f *repoFile) cwd(i int, base string, n *jsonconfig.Node) string {
 	f.workspaceBase = base
 	if base == "" {
 		if n != nil {
-			if variable, ok := strings.CutPrefix(n.String, "${workspaceFolder:"); ok {
-				label, rest, found := strings.Cut(variable, "}")
-				if dir := f.folders[label]; found && dir != "" {
-					f.workspaceBase = dir
-					if rest == "" {
-						return dir
-					}
-
-					if tail, hasSlash := strings.CutPrefix(rest, "/"); hasSlash {
-						if p, valid := repoPath(dir, tail); valid {
-							return p
-						}
-					}
-				}
+			if dir, ok := f.namedWorkspaceDirectory(n.String); ok {
+				return dir
 			}
 		}
 
@@ -351,17 +339,43 @@ func (f *repoFile) cwd(i int, base string, n *jsonconfig.Node) string {
 		return ""
 	}
 
-	if n == nil || n.String == "." || n.String == "${workspaceFolder}" {
+	if n == nil || n.String == "." || n.String == "${workspaceFolder}" || n.String == "${workspaceFolder}/" {
 		return base
 	}
 
-	dir, ok := repoPath(base, strings.TrimPrefix(n.String, "${workspaceFolder}/"))
+	dir, ok := repoDirectory(base, strings.TrimPrefix(n.String, "${workspaceFolder}/"))
 	if !ok {
 		f.gap(i, "unknown_working_directory")
 		return ""
 	}
 
 	return dir
+}
+
+func (f *repoFile) namedWorkspaceDirectory(value string) (string, bool) {
+	variable, ok := strings.CutPrefix(value, "${workspaceFolder:")
+	if !ok {
+		return "", false
+	}
+
+	label, rest, found := strings.Cut(variable, "}")
+
+	dir := f.folders[label]
+	if !found || dir == "" {
+		return "", false
+	}
+
+	f.workspaceBase = dir
+	if rest == "" || rest == "/" {
+		return dir, true
+	}
+
+	tail, hasSlash := strings.CutPrefix(rest, "/")
+	if !hasSlash {
+		return "", false
+	}
+
+	return repoDirectory(dir, tail)
 }
 
 func repoList(n *jsonconfig.Node) []*jsonconfig.Node {
