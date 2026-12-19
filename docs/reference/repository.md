@@ -21,6 +21,8 @@ In v2, `--max-changes` counts a root file once, including its projection in `rep
 
 [Receipt fields](../../internal/commands/cli/repository_state.go) define `scout.repository-receipt/v1`. State records and receipts require `adapter` to equal `static-worktree/1`. Each JSON receipt has a random ID, UTC finish time, project, contract, policy, rules, snapshot, optional previous approval digest, state, decision and reasons. Records are operational history only. History is opt-in. Receipts are ordered by the parsed completion time and then ID. Invalid timestamps, non-matching filenames, unknown fields and incomplete allow decisions invalidate the listing. The directory must exist. Delete unwanted receipts explicitly.
 
+A history directory holds up to 1024 `*.receipt.json` entries across projects. Other files do not count. Use a new directory when full. Concurrent writers wait up to two seconds for `.scout-history.lock`. After a crash, check that no writer is active before removing a stale lock directory.
+
 ## Organization package
 
 [Package types and verifier](../../internal/distribution/repopack/pack.go) define a 2 MiB JSON wrapper. `payload` is base64 of the exact JSON payload bytes. `envelope` is a DSSE in-toto envelope binding the payload SHA-256 to subject `scout.repository-pack/v1/PUBLISHER/VERSION`. Explicitly pin the external public key, publisher, positive integer version and payload hash. [Signing fixture](../../internal/commands/cli/repository_pack_test.go) uses an inert test key. Never reuse that key.

@@ -264,6 +264,17 @@ func (r *request) saveRecords(ctx context.Context, d report.Document) error {
 		receipt.Previous = repo.Previous
 	}
 
+	// Serialize the capacity check and publication across Scout processes.
+	lock := filepath.Join(r.repo.history, ".scout-history.lock")
+	if err := lockHistory(ctx, lock); err != nil {
+		return fmt.Errorf("cannot lock history directory: %w", err)
+	}
+	defer func() { _ = os.Remove(lock) }()
+
+	if _, err := historyEntries(ctx, r.repo.history, maxHistoryEntries-1); err != nil {
+		return err
+	}
+
 	return writeNewRecord(ctx, r.repo.receipt, r.protectedInputs(), receipt)
 }
 
@@ -288,6 +299,64 @@ func readReceipt(path string) (repositoryReceipt, error) {
 	return v, err
 }
 
+func lockHistory(ctx context.Context, lock string) error {
+	wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	for {
+		if err := os.Mkdir(lock, 0o700); !errors.Is(err, os.ErrExist) {
+			return err
+		}
+
+		select {
+		case <-wait.Done():
+			return wait.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func historyEntries(ctx context.Context, dir string, limit int) ([]os.DirEntry, error) {
+	if dir == "" {
+		return nil, errors.New("history directory is required")
+	}
+
+	file, err := os.Open(filepath.Clean(dir))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+
+	var names []os.DirEntry
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		batch, err := file.ReadDir(128)
+		for _, entry := range batch {
+			if !strings.HasSuffix(entry.Name(), receiptSuffix) {
+				continue
+			}
+
+			if len(names) >= limit {
+				return nil, fmt.Errorf("history limit of %d receipts reached; select a new history directory", maxHistoryEntries)
+			}
+
+			names = append(names, entry)
+		}
+
+		if errors.Is(err, io.EOF) {
+			return names, nil
+		}
+
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
 func repositoryHistory(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("state history", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -302,16 +371,9 @@ func repositoryHistory(ctx context.Context, args []string, stdout, stderr io.Wri
 		return usageError(stderr, "unexpected positional argument")
 	}
 
-	file, err := os.Open(*dir)
+	names, err := historyEntries(ctx, *dir, maxHistoryEntries)
 	if err != nil {
-		return 2
-	}
-
-	defer func() { _ = file.Close() }()
-
-	names, err := file.ReadDir(maxHistoryEntries + 1)
-	if err != nil && !errors.Is(err, io.EOF) || len(names) > maxHistoryEntries {
-		return usageError(stderr, fmt.Sprintf("history directory unreadable or exceeds %d entries", maxHistoryEntries))
+		return usageError(stderr, err.Error())
 	}
 
 	records := []repositoryReceipt{}
@@ -319,10 +381,6 @@ func repositoryHistory(ctx context.Context, args []string, stdout, stderr io.Wri
 	for _, entry := range names {
 		if ctx.Err() != nil {
 			return 2
-		}
-
-		if !strings.HasSuffix(entry.Name(), receiptSuffix) {
-			continue
 		}
 
 		v, readErr := readReceipt(filepath.Join(*dir, entry.Name()))

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -120,5 +121,24 @@ func TestRegressionSnapshotBudget(t *testing.T) {
 	}
 	if n := calls.Load(); n == 0 || n > budget || code != 2 {
 		t.Fatalf("limits.service_requests=%d, got %d local requests for one snapshot compare (exit %d)", budget, n, code)
+	}
+}
+
+func TestHistoryCapacity(t *testing.T) {
+	dir := t.TempDir()
+	tree := worktree(t, map[string]string{"README.md": "sample"})
+	args := []string{"scan", "-R", "--profile", "custom", "--checks", "none", "--project-id", "demo", "--history-dir", dir, tree}
+	for i := range 1024 {
+		writeOperatorFixture(t, filepath.Join(dir, strconv.Itoa(i)), nil)
+	}
+	unifiedCLI(t, 0, args...)
+	unifiedCLI(t, 0, "state", "history", "--project-id", "demo", "--history-dir", dir)
+	for i := range 1023 {
+		writeOperatorFixture(t, filepath.Join(dir, fmt.Sprintf("%032x.receipt.json", i)), nil)
+	}
+	unifiedCLI(t, 2, args...)
+	names, err := filepath.Glob(filepath.Join(dir, "*.receipt.json"))
+	if err != nil || len(names) != 1024 {
+		t.Fatalf("receipts=%d, error=%v", len(names), err)
 	}
 }
