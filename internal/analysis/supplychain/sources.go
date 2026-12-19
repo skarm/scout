@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/skarm/scout/internal/analysis/check"
+	"github.com/skarm/scout/internal/analysis/dependencies"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/languages/shell"
 	"github.com/skarm/scout/internal/analysis/sourcepolicy"
@@ -117,19 +118,14 @@ func sourceTextDeclarations(ctx context.Context, name, text string, emit func(so
 		return nil
 	}
 
-	offset := 0
-
-	for line := range strings.Lines(text) {
+	for span, trim := range dependencies.RequirementLines(text) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 
-		trim := strings.TrimSpace(line)
 		if !sourceConfigComment(trim) && requirementsSourceFlag(trim) {
-			emit(source.Span{Start: offset, End: offset + len(line)})
+			emit(span)
 		}
-
-		offset += len(line)
 	}
 
 	return nil

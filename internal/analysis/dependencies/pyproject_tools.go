@@ -26,14 +26,14 @@ func (c *tomlCollector) pdmGroups(groups *jsonconfig.Node, sources pyprojectSour
 			name, direct := pdmDirectName(strings.TrimSpace(text))
 
 			if !direct {
-				c.requirement(item, sources)
+				c.requirement(item, sources, declaration{section: "pdm.dev-dependencies", group: group.Key})
 				return
 			}
 
 			c.partial = true
 
 			if pythonDependencyName(name) {
-				c.add(name, "", report.VersionUnresolved, item, false)
+				c.add(name, "", report.VersionUnresolved, item, declaration{section: "pdm.dev-dependencies", group: group.Key, spec: text})
 			}
 		})
 	}

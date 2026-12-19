@@ -10,12 +10,18 @@ type Dependency struct {
 	Ecosystem string `json:"ecosystem"`
 	// Module is the package or module name as declared in the manifest.
 	Module string `json:"module"`
-	// DeclaredVersion retains the version expression as declared, without
-	// inferring an installed version.
+	// DeclaredVersion contains a recognized version or "unresolved".
 	DeclaredVersion string `json:"declared_version"`
 	// VersionSemantics states how to interpret the declared version expression.
 	VersionSemantics string `json:"version_semantics"`
-	// Indirect reports an explicit indirect dependency declaration.
+	// Section identifies the manifest section when available.
+	Section string `json:"section,omitempty"`
+	// DeclarationSHA256 compares decoded specifications without publishing URLs.
+	DeclarationSHA256 string `json:"declaration_sha256,omitempty"`
+	// Directness is direct, indirect or unknown for npm lock entries.
+	// Older reports and other formats omit it.
+	Directness string `json:"directness,omitempty"`
+	// Indirect is true for known indirect dependencies.
 	Indirect bool `json:"indirect"`
 	// Replacement classifies a declared dependency replacement.
 	Replacement string `json:"replacement"`

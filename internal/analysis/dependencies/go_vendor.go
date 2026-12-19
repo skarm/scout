@@ -67,5 +67,5 @@ func appendVendorDeclaration(out *report.DependencyReport, doc document.File, fi
 		return false
 	}
 
-	return appendDecl(out, doc, nil, report.EcosystemGo, name, version, report.VersionExactLockfile, span, false)
+	return appendDecl(out, doc, nil, report.EcosystemGo, name, version, report.VersionExactLockfile, span, declaration{})
 }

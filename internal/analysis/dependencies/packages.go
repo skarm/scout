@@ -39,14 +39,20 @@ const (
 )
 
 var (
-	requirement    = regexp.MustCompile(`^(` + pyRequirementName + `)` + pyRequirementExtras + `\s*(===|==|~=|>=|<=|!=|>|<)?\s*([^\s;#]+)?`)
-	exactPyVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$`)
+	requirement        = regexp.MustCompile(`^(` + pyRequirementName + `)` + pyRequirementExtras + `\s*(===|==|~=|>=|<=|!=|>|<)?\s*([^\s;#]+)?`)
+	requirementSpacing = regexp.MustCompile(`[ \t]*(===|==|~=|>=|<=|!=|>|<|,|\[|\])[ \t]*`)
+	exactPyVersion     = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$`)
 )
 
 //nolint:gochecknoglobals // Read-only manifest filename set shared by dependency captures.
 var pythonTOMLNames = map[string]bool{pyprojectName: true, uvLockName: true, poetryLockName: true, pipfileName: true}
 
-type dependencyAdder func(eco, pkg, version, kind string, node *jsonconfig.Node, indirect bool)
+type declaration struct {
+	section, group, spec, directness string
+	indirect                         bool
+}
+
+type dependencyAdder func(eco, pkg, version, kind string, node *jsonconfig.Node, info declaration)
 
 type requirementDeclaration struct {
 	name, version, kind string
@@ -55,7 +61,7 @@ type requirementDeclaration struct {
 
 func exactNPM(v string) bool { return textmatch.Version(v) && semver.IsValid("v"+v) }
 
-func appendDecl(out *report.DependencyReport, doc document.File, u *document.Unit, eco, name, version, semantics string, span source.Span, indirect bool) bool {
+func appendDecl(out *report.DependencyReport, doc document.File, u *document.Unit, eco, name, version, semantics string, span source.Span, info declaration) bool {
 	if len(out.Declarations) >= maxDeclarations {
 		return false
 	}
@@ -69,6 +75,11 @@ func appendDecl(out *report.DependencyReport, doc document.File, u *document.Uni
 		version = "unresolved"
 	}
 
+	specHash := ""
+	if info.section != "" {
+		specHash = artifact.Hash([]byte(strconv.Quote(info.group) + "\x00" + info.spec))
+	}
+
 	ref, ok := declarationSource(doc, u, span)
 	if !ok {
 		return false
@@ -79,14 +90,17 @@ func appendDecl(out *report.DependencyReport, doc document.File, u *document.Uni
 
 	id := artifact.Hash([]byte("dependency-v2\x00" + m.Path + "\x00" + m.SHA256 + "\x00" + eco + "\x00" + name + "\x00" + strconv.Itoa(span.Start) + "\x00" + strconv.Itoa(span.End) + "\x00" + strconv.Itoa(len(out.Declarations))))
 	out.Declarations = append(out.Declarations, report.Dependency{
-		ID:               id,
-		Ecosystem:        eco,
-		Module:           name,
-		DeclaredVersion:  version,
-		VersionSemantics: semantics,
-		Indirect:         indirect,
-		Replacement:      "none",
-		Source:           ref,
+		ID:                id,
+		Ecosystem:         eco,
+		Module:            name,
+		DeclaredVersion:   version,
+		VersionSemantics:  semantics,
+		Section:           info.section,
+		DeclarationSHA256: specHash,
+		Directness:        info.directness,
+		Indirect:          info.indirect || info.directness == "indirect",
+		Replacement:       "none",
+		Source:            ref,
 	})
 
 	return true
@@ -108,12 +122,18 @@ func declarationSource(doc document.File, u *document.Unit, span source.Span) (r
 	}
 
 	m := doc.Artifact().Metadata()
+
+	spanDigest := m.SHA256
+	if span.Start != 0 || span.End != len(raw) {
+		spanDigest = artifact.Hash([]byte(raw[span.Start:span.End]))
+	}
+
 	ref := report.SourceRef{
 		Path:       m.Path,
 		SHA256:     m.SHA256,
 		ByteStart:  span.Start,
 		ByteEnd:    span.End,
-		SpanSHA256: artifact.Hash([]byte(raw[span.Start:span.End])),
+		SpanSHA256: spanDigest,
 	}
 
 	return ref, true
@@ -152,8 +172,8 @@ func collectJSONPackages(ctx context.Context, doc document.File, out *report.Dep
 	}
 
 	partial := false
-	add := func(eco, pkg, v, kind string, n *jsonconfig.Node, indirect bool) {
-		if !appendDecl(out, doc, &unit, eco, pkg, v, kind, n.Span, indirect) {
+	add := func(eco, pkg, v, kind string, n *jsonconfig.Node, info declaration) {
+		if !appendDecl(out, doc, &unit, eco, pkg, v, kind, n.Span, info) {
 			partial = true
 		}
 	}
@@ -194,7 +214,7 @@ func collectJSONDeclarations(ctx context.Context, name string, root *jsonconfig.
 func collectPackageManifest(root *jsonconfig.Node, add dependencyAdder) bool {
 	partial := false
 
-	for _, field := range []string{"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"} {
+	for _, field := range npmSections() {
 		n := root.Get(field)
 		if n == nil {
 			continue
@@ -217,7 +237,7 @@ func collectPackageManifest(root *jsonconfig.Node, add dependencyAdder) bool {
 				kind = report.VersionExactDeclaration
 			}
 
-			add(report.EcosystemNPM, m.Key, v, kind, m.Value, false)
+			add(report.EcosystemNPM, m.Key, v, kind, m.Value, declaration{section: field, spec: strings.TrimSpace(v)})
 		}
 	}
 
@@ -268,7 +288,7 @@ func collectPipfileLock(ctx context.Context, root *jsonconfig.Node, add dependen
 				kind = report.VersionExactLockfile
 			}
 
-			add(report.EcosystemPyPI, normalizePyPIName(m.Key), v, kind, m.Value, false)
+			add(report.EcosystemPyPI, normalizePyPIName(m.Key), v, kind, m.Value, declaration{section: "pipfile-lock", group: category.Key, spec: v})
 		}
 	}
 
@@ -303,7 +323,7 @@ func collectNPMLock(ctx context.Context, root *jsonconfig.Node, text string, add
 }
 
 func collectNPMPackages(ctx context.Context, n *jsonconfig.Node, add dependencyAdder) bool {
-	partial := false
+	direct, known, partial := npmDirectPackages(ctx, n)
 
 	for _, m := range n.Members {
 		if ctx.Err() != nil {
@@ -320,7 +340,14 @@ func collectNPMPackages(ctx context.Context, n *jsonconfig.Node, add dependencyA
 			continue
 		}
 
-		add(report.EcosystemNPM, pkg, v, kind, m.Value, true)
+		relation := "unknown"
+		if direct[m.Key] {
+			relation = "direct"
+		} else if known {
+			relation = "indirect"
+		}
+
+		add(report.EcosystemNPM, pkg, v, kind, m.Value, declaration{section: "packages", group: m.Key, spec: v, directness: relation})
 	}
 
 	return partial
@@ -378,7 +405,12 @@ func collectNPMLockV1(ctx context.Context, n *jsonconfig.Node, depth int, add de
 
 		kind := npmLockSemantics(version, member.Value.Get("resolved"))
 
-		add(report.EcosystemNPM, member.Key, version, kind, member.Value, depth > 0)
+		relation := "unknown"
+		if depth > 0 {
+			relation = "indirect"
+		}
+
+		add(report.EcosystemNPM, member.Key, version, kind, member.Value, declaration{section: "dependencies", spec: version, directness: relation})
 
 		if collectNPMLockV1(ctx, member.Value.Get("dependencies"), depth+1, add) {
 			partial = true
@@ -416,21 +448,16 @@ func collectRequirements(ctx context.Context, doc document.File, out *report.Dep
 		Path:          doc.Artifact().Metadata().Path,
 		Status:        report.OutcomeCompleted,
 		Parser:        "pep508-constrained-lines",
-		ParserVersion: "1",
+		ParserVersion: "2",
 	})
 	raw := doc.Artifact().Content()
-	publicSource := requirementsPublicSource(ctx, raw)
-	offset := 0
 
-	for _, line := range strings.SplitAfter(raw, "\n") {
+	publicSource := requirementsPublicSource(ctx, raw)
+	for span, s := range RequirementLines(raw) {
 		if ctx.Err() != nil {
 			out.Manifests[mi].Status = report.OutcomeCancelled
 			return
 		}
-
-		s := strings.TrimSpace(line)
-		start := offset
-		offset += len(line)
 
 		if s == "" || strings.HasPrefix(s, "#") {
 			continue
@@ -455,7 +482,7 @@ func collectRequirements(ctx context.Context, doc document.File, out *report.Dep
 			out.Manifests[mi].Status = report.OutcomePartial
 		}
 
-		if !appendDecl(out, doc, nil, report.EcosystemPyPI, normalizePyPIName(pkg), v, kind, source.Span{Start: start, End: offset}, false) {
+		if !appendDecl(out, doc, nil, report.EcosystemPyPI, normalizePyPIName(pkg), v, kind, span, declaration{section: "requirements", spec: requirementSpec(s, pkg)}) {
 			out.Manifests[mi].Status = report.OutcomePartial
 			return
 		}
@@ -506,4 +533,23 @@ func npmLockSemantics(version string, resolved *jsonconfig.Node) string {
 	}
 
 	return report.VersionUnresolved
+}
+
+// Normalize spacing in the requirement head only. Preserve quoted marker
+// values, URL fragments and source strings verbatim.
+func requirementSpec(line, name string) string {
+	spec := strings.TrimSpace(line[len(name):])
+	if i := strings.IndexAny(spec, ";@"); i >= 0 {
+		return compactRequirementHead(spec[:i]) + spec[i:]
+	}
+
+	return compactRequirementHead(spec)
+}
+
+func compactRequirementHead(s string) string {
+	if i := strings.IndexByte(s, '#'); i >= 0 {
+		s = s[:i]
+	}
+
+	return requirementSpacing.ReplaceAllString(strings.TrimSpace(s), "$1")
 }

@@ -57,13 +57,13 @@ func collectPythonTOML(ctx context.Context, doc document.File, out *report.Depen
 	}
 }
 
-func (c *tomlCollector) add(pkg, version, kind string, n *jsonconfig.Node, indirect bool) {
-	if c.ctx.Err() != nil || n == nil || !appendDecl(c.out, c.doc, &c.unit, report.EcosystemPyPI, normalizePyPIName(pkg), version, kind, n.Span, indirect) {
+func (c *tomlCollector) add(pkg, version, kind string, n *jsonconfig.Node, info declaration) {
+	if c.ctx.Err() != nil || n == nil || !appendDecl(c.out, c.doc, &c.unit, report.EcosystemPyPI, normalizePyPIName(pkg), version, kind, n.Span, info) {
 		c.partial = true
 	}
 }
 
-func (c *tomlCollector) requirement(n *jsonconfig.Node, sources pyprojectSources) {
+func (c *tomlCollector) requirement(n *jsonconfig.Node, sources pyprojectSources, info declaration) {
 	s, ok := n.Text()
 	if !ok {
 		c.partial = true
@@ -85,11 +85,12 @@ func (c *tomlCollector) requirement(n *jsonconfig.Node, sources pyprojectSources
 		c.partial = true
 	}
 
-	c.add(m[1], m[3], kind, n, false)
+	info.spec = requirementSpec(s, m[1])
+	c.add(m[1], m[3], kind, n, info)
 }
 
-func (c *tomlCollector) list(n *jsonconfig.Node, sources pyprojectSources) {
-	c.requirementsList(n, func(item *jsonconfig.Node) { c.requirement(item, sources) })
+func (c *tomlCollector) list(n *jsonconfig.Node, sources pyprojectSources, info declaration) {
+	c.requirementsList(n, func(item *jsonconfig.Node) { c.requirement(item, sources, info) })
 }
 
 func (c *tomlCollector) requirementsList(n *jsonconfig.Node, visit func(*jsonconfig.Node)) {
@@ -107,13 +108,14 @@ func (c *tomlCollector) requirementsList(n *jsonconfig.Node, visit func(*jsoncon
 	}
 }
 
-func (c *tomlCollector) groupedLists(n *jsonconfig.Node, sources pyprojectSources) {
+func (c *tomlCollector) groupedLists(n *jsonconfig.Node, sources pyprojectSources, info declaration) {
 	if !c.table(n) {
 		return
 	}
 
 	for _, member := range n.Members {
-		c.list(member.Value, sources)
+		info.group = member.Key
+		c.list(member.Value, sources, info)
 	}
 }
 
@@ -143,10 +145,10 @@ func (c *tomlCollector) pyproject(root *jsonconfig.Node) {
 	standardSources := pdmSources.restrict(hatchSources.valid)
 	project := root.Get("project")
 
-	c.list(project.Get("dependencies"), standardSources)
-	c.groupedLists(project.Get("optional-dependencies"), standardSources)
-	c.groupedLists(root.Get("dependency-groups"), standardSources)
-	c.list(root.Get("build-system").Get("requires"), buildSources)
+	c.list(project.Get("dependencies"), standardSources, declaration{section: "project.dependencies"})
+	c.groupedLists(project.Get("optional-dependencies"), standardSources, declaration{section: "project.optional-dependencies"})
+	c.groupedLists(root.Get("dependency-groups"), standardSources, declaration{section: "root.dependency-groups"})
+	c.list(root.Get("build-system").Get("requires"), buildSources, declaration{section: "build-system.requires"})
 
 	for _, table := range poetryTables {
 		c.poetryDependencies(table, sources)
@@ -161,7 +163,7 @@ func (c *tomlCollector) pyproject(root *jsonconfig.Node) {
 	}
 
 	if c.table(uv) {
-		c.list(uv.Get("dev-dependencies"), sources)
+		c.list(uv.Get("dev-dependencies"), sources, declaration{section: "uv.dev-dependencies"})
 	}
 }
 
@@ -214,7 +216,7 @@ func (c *tomlCollector) poetryDependencies(table poetryDependencyTable, sources 
 			c.partial = true
 		}
 
-		c.add(member.Key, version, kind, member.Value, false)
+		c.add(member.Key, version, kind, member.Value, declaration{section: "poetry.dependencies", group: table.group, spec: version})
 	}
 }
 
@@ -259,8 +261,8 @@ func (c *tomlCollector) hatchEnvironments(n *jsonconfig.Node, sources pyprojectS
 			continue
 		}
 
-		c.list(env.Value.Get("dependencies"), sources)
-		c.list(env.Value.Get("extra-dependencies"), sources)
+		c.list(env.Value.Get("dependencies"), sources, declaration{section: "hatch.dependencies", group: env.Key})
+		c.list(env.Value.Get("extra-dependencies"), sources, declaration{section: "hatch.extra-dependencies", group: env.Key})
 
 		valid := visitHatchOverrides(env.Value.Get("overrides"), func(option jsonconfig.Member) {
 			switch strings.TrimPrefix(option.Key, "set-") {
@@ -270,7 +272,7 @@ func (c *tomlCollector) hatchEnvironments(n *jsonconfig.Node, sources pyprojectS
 						item = item.Get("value")
 					}
 
-					c.requirement(item, sources.restrict(false))
+					c.requirement(item, sources.restrict(false), declaration{section: "hatch.overrides", group: env.Key + "." + option.Key})
 				})
 			}
 		})
@@ -307,7 +309,7 @@ func (c *tomlCollector) pipfile(root *jsonconfig.Node) {
 				c.partial = true
 			}
 
-			c.add(member.Key, version, kind, member.Value, false)
+			c.add(member.Key, version, kind, member.Value, declaration{section: "pipfile", group: group.Key, spec: version})
 		}
 	}
 }
@@ -335,7 +337,7 @@ func (c *tomlCollector) lock(root *jsonconfig.Node, name string) {
 			c.partial = true
 		}
 
-		c.add(pn, version, kind, pkg, true)
+		c.add(pn, version, kind, pkg, declaration{section: "package", spec: version, indirect: true})
 	}
 }
 

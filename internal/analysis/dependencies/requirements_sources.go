@@ -2,7 +2,10 @@ package dependencies
 
 import (
 	"context"
+	"iter"
 	"strings"
+
+	"github.com/skarm/scout/internal/syntax/source"
 )
 
 // Source options affect every requirement, including preceding lines. Only
@@ -11,12 +14,11 @@ import (
 func requirementsPublicSource(ctx context.Context, text string) bool {
 	public := true
 
-	for line := range strings.SplitSeq(text, "\n") {
+	for _, line := range RequirementLines(text) {
 		if ctx.Err() != nil {
 			return false
 		}
 
-		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "-") {
 			continue
 		}
@@ -74,4 +76,22 @@ func requirementsSourceLine(line string, public bool) (bool, bool) {
 	}
 
 	return public, true
+}
+
+// RequirementLines strips a single leading UTF-8 BOM for parsing. Spans
+// address the original bytes and include each physical line terminator.
+func RequirementLines(text string) iter.Seq2[source.Span, string] {
+	return func(yield func(source.Span, string) bool) {
+		body := strings.TrimPrefix(text, "\ufeff")
+
+		offset := len(text) - len(body)
+		for line := range strings.Lines(body) {
+			end := offset + len(line)
+			if !yield(source.Span{Start: offset, End: end}, strings.TrimSpace(line)) {
+				return
+			}
+
+			offset = end
+		}
+	}
 }

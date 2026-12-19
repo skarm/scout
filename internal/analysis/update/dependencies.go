@@ -71,9 +71,13 @@ func dependencySignature(d report.Dependency) string {
 	}
 
 	return digest(struct {
+		Section, DeclarationSHA256, Directness                                                                    string
 		Ecosystem, Module, Version, Semantics, Replacement, ReplacementModule, ReplacementVersion, ReplacementSHA string
 		Indirect                                                                                                  bool
 	}{
+		Section:            d.Section,
+		DeclarationSHA256:  d.DeclarationSHA256,
+		Directness:         d.Directness,
 		Ecosystem:          d.Ecosystem,
 		Module:             d.Module,
 		Version:            d.DeclaredVersion,
