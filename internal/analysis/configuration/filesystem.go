@@ -70,36 +70,32 @@ func (r *Registrations) filesystem(ctx context.Context, docs []document.File, ex
 	}
 
 	for _, h := range r.handlers {
-		x := fsTrace{memo: map[visit]string{}, graph: &graph, tool: &r.tools[h.index], visited: map[visit]bool{}, left: remaining}
+		x := fsTrace{memo: map[visit]callSummary{}, graph: &graph, tool: &r.tools[h.index], visited: map[visit]bool{}, left: remaining}
 		x.call(h.s, h.fn, []string{"*"}, nil, nil, nil)
 
 		remaining = x.left
-		if x.left <= 0 {
-			x.issue(h.s, h.fn, "filesystem_limit")
-		}
-
-		if x.unknown {
-			x.issue(h.s, h.fn, "unresolved_path_flow")
-		}
-
-		if len(x.tool.FileAccess) > 0 {
-			x.issue(h.s, h.fn, "runtime_roots_and_permissions")
-		}
+		x.finish(h)
 	}
 }
 
+type callSummary struct {
+	result string
+	causes []report.TraceCause
+}
 type visit struct {
 	fn   *jsNode
 	args string
 }
 type fsTrace struct {
 	opened  map[string]report.SourceRef
-	memo    map[visit]string
+	memo    map[visit]callSummary
 	graph   *fsGraph
 	tool    *report.Registration
 	visited map[visit]bool
 	left    int
-	unknown bool
+	site    *jsNode
+	frame   *frame
+	limited bool
 }
 
 func (x *fsTrace) issue(s *script, n *jsNode, reason string) {
@@ -179,8 +175,13 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 		return ""
 	}
 
-	if len(via) > 24 || x.left <= 0 {
-		x.unknown = true
+	if x.left <= 0 {
+		x.cause(s, fn, via, "analysis_budget")
+		return ""
+	}
+
+	if len(via) > 24 {
+		x.cause(s, fn, via, "call_depth")
 		return ""
 	}
 
@@ -195,21 +196,26 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 	}
 
 	if v, ok := x.memo[key]; ok {
-		return v
+		for _, c := range v.causes {
+			x.recordCause(c.Location, slices.Concat(via, c.Via), c.Reason)
+		}
+
+		return v.result
 	}
 
 	if x.visited[key] {
-		x.unknown = true
+		x.cause(s, fn, via, "recursive_call")
 		return ""
 	}
 
+	beforeCauses := len(x.tool.Causes)
 	beforeEffects := len(x.tool.Effects)
 
 	x.visited[key] = true
 	defer delete(x.visited, key)
 	defer func() {
 		if fn.Kind == "function_declaration" && len(x.tool.Effects) == beforeEffects {
-			x.memo[key] = result
+			x.cache(key, result, via, beforeCauses)
 		}
 	}()
 
@@ -276,6 +282,11 @@ func (f *frame) eval(n *jsNode) string {
 	if n == nil || f.x.left <= 0 || f.s.ctx.Err() != nil {
 		return ""
 	}
+
+	old, site := f.x.frame, f.x.site
+
+	f.x.frame, f.x.site = f, n
+	defer func() { f.x.frame, f.x.site = old, site }()
 
 	f.x.left--
 	s := f.s
@@ -441,13 +452,13 @@ func (f *frame) dispatch(n, target *jsNode, module, name string, values []string
 		}
 
 		if strings.HasPrefix(module, ".") {
-			f.x.unknown = true
+			f.cause(n, "module_target")
 		}
 	}
 
 	origins := f.x.combine(values...)
 	if origins != "" {
-		f.x.unknown = true
+		f.cause(n, "call_effect")
 	}
 
 	return origins
@@ -462,12 +473,12 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 	switch name {
 	case "read", "write", "readFile", "writeFile", "appendFile", "rename", "copyFile", "unlink", "rm", "rmdir", "mkdir", "readdir", "stat", "lstat", "realpath", "access", "open", "createReadStream", "createWriteStream", "truncate", "link", "symlink", "cp", "readlink", "chmod", "chown", "opendir", "ftruncate", "fstat":
 	default:
-		f.x.unknown = true
+		f.cause(n, "fs_operation")
 		return ""
 	}
 
 	if len(f.x.tool.FileAccess) >= 256 {
-		f.x.unknown = true
+		f.cause(n, "operation_limit")
 		return ""
 	}
 
@@ -578,4 +589,61 @@ func (f *frame) member(n *jsNode) string {
 	}
 
 	return v
+}
+
+func (f *frame) cause(n *jsNode, reason string) { f.x.cause(f.s, n, f.via, reason) }
+func (x *fsTrace) cause(s *script, n *jsNode, via []report.SourceRef, reason string) {
+	x.recordCause(s.ref(n), via, reason)
+}
+
+func (x *fsTrace) recordCause(ref report.SourceRef, via []report.SourceRef, reason string) {
+	for _, v := range x.tool.Causes {
+		if v.Reason == reason && v.Location == ref && slices.Equal(v.Via, via) {
+			return
+		}
+	}
+
+	if len(x.tool.Causes) >= 128 {
+		x.limited = true
+		return
+	}
+
+	x.tool.Causes = append(x.tool.Causes, report.TraceCause{Location: ref, Reason: reason, Via: slices.Clone(via)})
+}
+
+func (x *fsTrace) cache(key visit, result string, via []report.SourceRef, start int) {
+	summary := callSummary{result: result}
+
+	for _, c := range x.tool.Causes[start:] {
+		if len(c.Via) < len(via) || !slices.Equal(c.Via[:len(via)], via) {
+			return
+		}
+
+		c.Via = c.Via[len(via):]
+		summary.causes = append(summary.causes, c)
+	}
+
+	x.memo[key] = summary
+}
+
+func (x *fsTrace) finish(h handlerLink) {
+	if x.left <= 0 {
+		x.issue(h.s, h.fn, "filesystem_limit")
+	}
+
+	if x.limited {
+		x.issue(h.s, h.fn, "trace_limit")
+	}
+
+	if slices.ContainsFunc(x.tool.Causes, func(c report.TraceCause) bool { return c.Reason == "effect_limit" }) {
+		x.issue(h.s, h.fn, "effect_limit")
+	}
+
+	if slices.ContainsFunc(x.tool.Causes, func(c report.TraceCause) bool { return c.Reason != "effect_limit" }) {
+		x.issue(h.s, h.fn, "unresolved_path_flow")
+	}
+
+	if len(x.tool.FileAccess) > 0 {
+		x.issue(h.s, h.fn, "runtime_roots_and_permissions")
+	}
 }

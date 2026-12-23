@@ -3131,3 +3131,12 @@ func TestRemoteConfigurationSurvivesInvalidSnapshot(t *testing.T) {
 		t.Fatal(a.RemoteServers)
 	}
 }
+
+func TestTraceCauses(t *testing.T) {
+	const src = `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});function pass(q){return custom(q)} server.registerTool("tool",{},({path})=>{pass(path);pass(path)})`
+	a := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+	c := a.Registrations[0].Causes
+	if len(c) != 2 || slices.Equal(c[0].Via, c[1].Via) || c[0].Reason != "call_effect" || len(c[0].Via) != 1 || src[c[0].Location.ByteStart:c[0].Location.ByteEnd] != "custom(q)" {
+		t.Fatal(c)
+	}
+}

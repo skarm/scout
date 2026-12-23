@@ -497,3 +497,28 @@ func TestPythonCallPreservesGeneratorAsOneArgument(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeYAMLScalarSpans(t *testing.T) {
+	o := frontend.DefaultOptions()
+	o.YAML = true
+	tokens := []string{`"quoted \"x\" \\ end"`, `'don''t'`, `лёд`, `true`, `0xA`}
+	text := "\ufeffvalues: [" + strings.Join(tokens, ", ") + "] # comment\r\nblock: |\r\n  rows\r\nnext: \"path\" # end\r\n"
+	r, err := frontend.Parse(t.Context(), o, "yaml", text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := r.Config.Members
+	for i, want := range tokens {
+		node := fields[0].Value.Elements[i]
+		if got := text[node.Start:node.End]; got != want {
+			t.Errorf("item %d: got %q want %q", i, got, want)
+		}
+	}
+	if fields[1].Value.End != fields[2].Start {
+		t.Error("block scalar extends into sibling")
+	}
+	last := fields[2].Value
+	if got := text[last.Start:last.End]; got != `"path"` {
+		t.Errorf("final token %q", got)
+	}
+}

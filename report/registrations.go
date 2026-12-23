@@ -25,7 +25,13 @@ type StateEffect struct {
 	Parameters []string    `json:"parameters,omitempty"`
 	WholeInput bool        `json:"whole_input,omitempty"`
 }
+type TraceCause struct {
+	Reason   string      `json:"reason"`
+	Location SourceRef   `json:"location"`
+	Via      []SourceRef `json:"via,omitempty"`
+}
 type Registration struct {
+	Causes            []TraceCause  `json:"trace_causes,omitempty"`
 	Effects           []StateEffect `json:"effects,omitempty"`
 	Kind              string        `json:"kind,omitempty"`
 	Wrappers          []SourceRef   `json:"wrappers,omitempty"`

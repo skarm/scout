@@ -42,7 +42,8 @@ func (f *frame) object(n *jsNode) *instance {
 
 	v := f.s.resolve(n)
 	if v != nil && (v.Kind == "required_parameter" || v.Kind == "optional_parameter") {
-		f.x.unknown = true
+		f.cause(n, "parameter_receiver")
+
 		v = v.Child("value")
 	}
 
@@ -108,7 +109,7 @@ func (f *frame) method(obj *instance, n *jsNode, name string, args []string) str
 	}
 
 	if name != "constructor" {
-		f.x.unknown = true
+		f.cause(n, "method_target")
 	}
 
 	return ""
@@ -133,7 +134,7 @@ func (f *frame) fieldKey(n *jsNode) string {
 		return f.s.key(index)
 	}
 
-	f.x.unknown = true
+	f.cause(n, "computed_field")
 
 	return ""
 }

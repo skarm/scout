@@ -24,7 +24,7 @@ func (x *fsTrace) combine(values ...string) string {
 			}
 
 			if len(out) == 32 {
-				x.unknown = true
+				x.frame.cause(x.site, "origin_limit")
 				break
 			}
 
@@ -61,7 +61,8 @@ func (x *fsTrace) sources(value string) ([]string, string, *report.SourceRef) {
 	}
 
 	if count > 1 {
-		x.unknown = true
+		x.frame.cause(x.site, "multiple_descriptors")
+
 		handle = nil
 	}
 
@@ -194,7 +195,7 @@ func (f *frame) checks(op *report.FileAccess, value string, n *jsNode, index int
 func (f *frame) openCallback(n *jsNode, args []*jsNode, values []string) string {
 	cb := f.s.resolve(args[len(args)-1])
 	if cb == nil || cb.Child("body") == nil {
-		f.x.unknown = true
+		f.cause(n, "open_callback")
 		return f.access(n, "open", values)
 	}
 

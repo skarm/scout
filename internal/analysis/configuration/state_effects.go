@@ -39,7 +39,7 @@ func (s *script) environment(n *jsNode, write bool) {
 
 func (f *frame) effect(n, obj *jsNode, kind, scope, op string, values []string) {
 	if len(f.x.tool.Effects) >= 128 {
-		f.x.unknown = true
+		f.cause(n, "effect_limit")
 		return
 	}
 

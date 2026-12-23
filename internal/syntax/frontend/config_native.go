@@ -139,8 +139,8 @@ func (p *configProjection) tomlSequence(out *ConfigNode, values []any, depth int
 	return nil
 }
 
-// yaml.Node has starts, but no end offsets. We report a conservative enclosing
-// range from its real start to the end of the unit. We do not invent token ends.
+// yaml.Node supplies starts only. Bound each node by the following sibling
+// or parent and tighten scalar spans when the raw token can be identified.
 func parseYAML(ctx context.Context, text string) (*ConfigNode, error) {
 	d := yaml.NewDecoder(strings.NewReader(text))
 
@@ -162,7 +162,7 @@ func parseYAML(ctx context.Context, text string) (*ConfigNode, error) {
 
 	p := yamlProjection{configProjection: configProjection{ctx: ctx, text: text}, positions: indexYAMLPositions(text)}
 
-	return p.node(&document, 0)
+	return p.node(&document, 0, len(text))
 }
 
 func indexYAMLPositions(text string) yamlPositions {
@@ -227,7 +227,7 @@ func (p *yamlProjection) offset(line, column int) (int, error) {
 	return at, nil
 }
 
-func (p *yamlProjection) node(n *yaml.Node, depth int) (*ConfigNode, error) {
+func (p *yamlProjection) node(n *yaml.Node, depth, end int) (*ConfigNode, error) {
 	if err := p.step(depth); err != nil {
 		return nil, err
 	}
@@ -241,19 +241,23 @@ func (p *yamlProjection) node(n *yaml.Node, depth int) (*ConfigNode, error) {
 			return nil, &Failure{Category: codeInvalidTree}
 		}
 
-		return p.node(n.Content[0], depth)
+		return p.node(n.Content[0], depth, end)
 	}
 
-	return p.positionedNode(n, depth)
+	return p.positionedNode(n, depth, end)
 }
 
-func (p *yamlProjection) positionedNode(n *yaml.Node, depth int) (*ConfigNode, error) {
+func (p *yamlProjection) positionedNode(n *yaml.Node, depth, end int) (*ConfigNode, error) {
 	start, err := p.offset(n.Line, n.Column)
 	if err != nil {
 		return nil, err
 	}
 
-	out := &ConfigNode{Start: start, End: len(p.text)}
+	if start > end {
+		return nil, &Failure{Category: codeInvalidTree}
+	}
+
+	out := &ConfigNode{Start: start, End: end}
 
 	switch n.Kind {
 	case yaml.AliasNode:
@@ -264,6 +268,7 @@ func (p *yamlProjection) positionedNode(n *yaml.Node, depth int) (*ConfigNode, e
 		err = p.sequence(out, n, depth)
 	case yaml.ScalarNode:
 		err = p.scalar(out, n)
+		out.End = start + yamlScalarWidth(p.text[start:end], n)
 	default:
 		err = &Failure{Category: codeInvalidTree}
 	}
@@ -273,6 +278,44 @@ func (p *yamlProjection) positionedNode(n *yaml.Node, depth int) (*ConfigNode, e
 	}
 
 	return out, nil
+}
+
+func (p *yamlProjection) bound(n *yaml.Node, next, end int) int {
+	if next < len(n.Content) {
+		sibling := n.Content[next]
+		if at, err := p.offset(sibling.Line, sibling.Column); err == nil {
+			return min(at, end)
+		}
+	}
+
+	return end
+}
+
+func yamlScalarWidth(raw string, n *yaml.Node) int {
+	if len(raw) == 0 || n.Anchor != "" || n.Style&yaml.TaggedStyle != 0 {
+		return len(raw)
+	}
+
+	if n.Style == 0 && n.Value != "" && strings.HasPrefix(raw, n.Value) {
+		return len(n.Value)
+	}
+
+	if raw[0] != '"' && raw[0] != '\'' {
+		return len(raw)
+	}
+
+	for i := 1; i < len(raw); i++ {
+		switch {
+		case raw[0] == '"' && raw[i] == '\\':
+			i++
+		case raw[0] == '\'' && raw[i] == '\'' && i+1 < len(raw) && raw[i+1] == '\'':
+			i++
+		case raw[i] == raw[0]:
+			return i + 1
+		}
+	}
+
+	return len(raw)
 }
 
 func (p *yamlProjection) mapping(out *ConfigNode, n *yaml.Node, depth int) error {
@@ -297,7 +340,7 @@ func (p *yamlProjection) mapping(out *ConfigNode, n *yaml.Node, depth int) error
 
 		seen[k.Value] = true
 
-		member, err := p.member(k, v, depth)
+		member, err := p.member(k, v, depth, p.bound(n, i+2, out.End))
 		if err != nil {
 			return err
 		}
@@ -308,7 +351,7 @@ func (p *yamlProjection) mapping(out *ConfigNode, n *yaml.Node, depth int) error
 	return nil
 }
 
-func (p *yamlProjection) member(key, value *yaml.Node, depth int) (Member, error) {
+func (p *yamlProjection) member(key, value *yaml.Node, depth, bound int) (Member, error) {
 	if key.Kind != yaml.ScalarNode || key.ShortTag() != yamlTagString || key.Value == "<<" {
 		return Member{}, &Failure{Category: CodeAmbiguousKey}
 	}
@@ -318,7 +361,7 @@ func (p *yamlProjection) member(key, value *yaml.Node, depth int) (Member, error
 		return Member{}, err
 	}
 
-	child, err := p.node(value, depth+1)
+	child, err := p.node(value, depth+1, bound)
 	if err != nil {
 		return Member{}, err
 	}
@@ -338,8 +381,8 @@ func (p *yamlProjection) sequence(out *ConfigNode, n *yaml.Node, depth int) erro
 
 	out.Kind = jsonconfig.KindArray
 
-	for _, x := range n.Content {
-		child, err := p.node(x, depth+1)
+	for i, x := range n.Content {
+		child, err := p.node(x, depth+1, p.bound(n, i+1, out.End))
 		if err != nil {
 			return err
 		}
