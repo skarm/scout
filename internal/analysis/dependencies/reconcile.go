@@ -15,10 +15,14 @@ import (
 )
 
 type lockIndex struct {
-	specs     map[string]map[[2]string]string
-	packages  map[string]*jsonconfig.Node
-	installed map[string]bool
-	entries   map[int]*report.Dependency
+	sources            map[string]document.File
+	envelope, manifest *jsonconfig.Node
+	supported          bool
+	ownership          map[string]string
+	specs              map[string]map[[2]string]string
+	packages           map[string]*jsonconfig.Node
+	installed          map[string]bool
+	entries            map[int]*report.Dependency
 }
 
 func reconcileNPM(ctx context.Context, docs []document.File, out *report.DependencyReport) {
@@ -74,7 +78,7 @@ func reconcileNPM(ctx context.Context, docs []document.File, out *report.Depende
 			continue
 		}
 
-		linkDeclaration(d, spec, locks)
+		linkDeclaration(d, spec, locks, manifest, sources)
 
 		if d.RangeParsed && d.LockStatus == "" {
 			alternateLock(d, spec, sources, yarn)
@@ -96,32 +100,51 @@ func indexLocks(ctx context.Context, docs []document.File, sources map[string]do
 			continue
 		}
 
-		_, root, status := manifestTree(d, language.JSON)
+		unit, root, status := manifestTree(d, language.JSON)
+		locks[name] = &lockIndex{}
+
 		if status != report.UnitParsedLimited || root == nil {
 			continue
 		}
 
-		idx := &lockIndex{specs: map[string]map[[2]string]string{}, packages: map[string]*jsonconfig.Node{}, installed: map[string]bool{}, entries: entries[name]}
+		idx := &lockIndex{specs: map[string]map[[2]string]string{}, packages: map[string]*jsonconfig.Node{}, installed: map[string]bool{}, entries: map[int]*report.Dependency{}}
 		locks[name] = idx
+		idx.envelope = root
+		idx.sources = sources
 
-		if pkgs := root.Get("packages"); pkgs != nil {
-			for _, m := range pkgs.Members {
-				idx.packages[m.Key] = m.Value
+		idx.ownership = map[string]string{}
+		if manifest, ok := sources[path.Join(path.Dir(name), "package.json")]; ok {
+			_, idx.manifest, _ = manifestTree(manifest, language.JSON)
+		}
 
-				idx.installed[m.Key] = true
-				if dep := idx.entries[m.Value.Span.Start]; dep != nil {
-					if ctx.Err() != nil {
-						return nil
-					}
+		if lv := root.Get("lockfileVersion"); lv != nil && lv.Kind == jsonconfig.KindNumber {
+			version := unit.View.Text()[lv.Span.Start:lv.Span.End]
+			idx.supported = version == "2" || version == "3"
+		}
 
-					dep.IntegrityStatus = integrity(name, m.Value, sources, cache)
-				}
+		pkgs := root.Get("packages")
+		if pkgs == nil {
+			continue
+		}
+
+		for _, m := range pkgs.Members {
+			if ctx.Err() != nil {
+				return nil
 			}
-		} else if deps := root.Get("dependencies"); deps != nil {
-			for _, m := range deps.Members {
-				slot := "node_modules/" + m.Key
-				idx.packages[slot] = m.Value
-				idx.installed[slot] = true
+
+			idx.packages[m.Key] = m.Value
+
+			idx.installed[m.Key] = true
+
+			span, err := unit.View.Original(m.Value.Span)
+			if err != nil {
+				continue
+			}
+
+			if dep := entries[name][span.Start]; dep != nil {
+				idx.entries[m.Value.Span.Start] = dep
+
+				dep.IntegrityStatus = integrity(name, m.Value, sources, cache)
 			}
 		}
 	}
@@ -145,7 +168,7 @@ func indexSpecs(root *jsonconfig.Node) map[[2]string]string {
 	return out
 }
 
-func linkDeclaration(d *report.Dependency, spec string, locks map[string]*lockIndex) {
+func linkDeclaration(d *report.Dependency, spec string, locks map[string]*lockIndex, manifest *jsonconfig.Node, sources map[string]document.File) {
 	dir := path.Dir(d.Source.Path)
 	rel := ""
 
@@ -156,9 +179,37 @@ func linkDeclaration(d *report.Dependency, spec string, locks map[string]*lockIn
 				continue
 			}
 
+			d.LockFile = path.Join(dir, file)
+			if idx.ownership == nil {
+				d.LockStatus = "unverified"
+				return
+			}
+
+			state, found := idx.ownership[rel]
+			if !found {
+				state = idx.belongs(manifest, rel)
+				idx.ownership[rel] = state
+			}
+
+			if state != "" {
+				d.LockStatus = state
+				return
+			}
+
+			if rel != "" && (affectsModule(idx.manifest.Get("overrides"), d.Module) || affectsModule(idx.manifest.Get("resolutions"), d.Module)) {
+				d.LockStatus = "unverified"
+				return
+			}
+
 			idx.link(d, spec, rel)
 
 			return
+		}
+
+		for _, alt := range []string{"yarn.lock", "pnpm-lock.yaml"} {
+			if _, present := sources[path.Join(dir, alt)]; present {
+				return
+			}
 		}
 
 		if dir == "." || path.Dir(dir) == dir {
@@ -295,9 +346,19 @@ func (idx *lockIndex) link(d *report.Dependency, spec, rel string) {
 		return
 	}
 
+	if idx.packages[slot].Get("link") != nil {
+		idx.localCandidate(d, spec, idx.packages[slot])
+		return
+	}
+
 	entry := idx.entries[idx.packages[slot].Span.Start]
 	if entry == nil || entry.VersionSemantics != report.VersionExactLockfile {
 		d.LockStatus = "unverified"
+		return
+	}
+
+	if entry.IntegrityStatus == "mismatch" {
+		d.LockStatus = "conflict"
 		return
 	}
 
@@ -305,6 +366,7 @@ func (idx *lockIndex) link(d *report.Dependency, spec, rel string) {
 		return
 	}
 
+	d.LockVersion = entry.DeclaredVersion
 	d.LockedID = entry.ID
 	d.LockStatus = "matched"
 }

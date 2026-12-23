@@ -3318,3 +3318,30 @@ func TestAmbiguousExamplesRemainObligations(t *testing.T) {
 		t.Fatal(refs)
 	}
 }
+
+func TestBuildAndPackageEvidence(t *testing.T) {
+	files := map[string]string{
+		"package.json":  `{"name":"demo","version":"1.0.0","bin":"dist/start.js","dependencies":{"dep":"^1.0.0"}}`,
+		"tsconfig.json": `{"compilerOptions":{"outDir":"dist","rootDir":"src"}}`,
+		"src/start.ts":  "export const a=1;", "dist/start.js": "export const a=2;",
+		"bom.json": `{"bomFormat":"CycloneDX","specVersion":"1.5","metadata":{"component":{"name":"demo","version":"1.0.0"}},"components":[{"name":"dep","version":"1.2.3","purl":"pkg:npm/dep@1.2.3"}]}`,
+	}
+	s := nativeScanner(t)
+	a := scanNativeFiles(t, s, files).Targets[0].Analysis.Coverage.Assessment
+	if len(a.PackageEvidence) != 1 || !a.PackageEvidence[0].RangeMatch || len(a.BuildTargets) != 1 || a.BuildTargets[0].SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(files["dist/start.js"]))) || len(a.SourceCandidates) != 1 {
+		t.Fatal(a.BuildTargets, a.PackageEvidence, a.SourceCandidates)
+	}
+	files["bom.json"] = strings.Replace(files["bom.json"], "demo", "different", 1)
+	if len(scanNativeFiles(t, s, files).Targets[0].Analysis.Coverage.Assessment.PackageEvidence) != 0 {
+		t.Fatal("unrelated SBOM")
+	}
+}
+
+func TestExportTargetScopeAndCoordinates(t *testing.T) {
+	manifest := "\ufeff" + `{"exports":{"./one":"../other/app.js","./two":"dist/a.js","./valid":"./dist/a.js"}}`
+	files := map[string]string{"pkg/package.json": manifest, "other/app.js": "export default 1", "pkg/dist/a.js": "export default 2"}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	if len(a.BuildTargets) != 1 || manifest[a.BuildTargets[0].Start:a.BuildTargets[0].End] != `"./dist/a.js"` {
+		t.Fatal(a.BuildTargets, a.Gaps)
+	}
+}

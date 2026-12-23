@@ -22,6 +22,7 @@ func npmDirectPackages(ctx context.Context, packages *jsonconfig.Node) (map[stri
 		installed[m.Key] = true
 	}
 
+	root := packages.Get("")
 	direct := map[string]bool{}
 	partial := false
 
@@ -31,6 +32,11 @@ func npmDirectPackages(ctx context.Context, packages *jsonconfig.Node) (map[stri
 		}
 
 		if strings.Contains("/"+m.Key, "/node_modules/") {
+			continue
+		}
+
+		if m.Key != "" && !workspaceMember(root, m.Key) {
+			partial = true
 			continue
 		}
 
@@ -87,7 +93,7 @@ func npmSlot(dir, name string, installed map[string]bool) (string, bool) {
 			slot = dir + "/" + slot
 		}
 
-		if installed[slot] {
+		if dir != "node_modules" && !strings.HasSuffix(dir, "/node_modules") && installed[slot] {
 			return slot, true
 		}
 
@@ -168,11 +174,12 @@ func (g *npmGraph) visit(ctx context.Context, slot string, next *[]string) bool 
 
 			g.budget--
 
-			if _, ok := dep.Value.Text(); !ok || len(dep.Key) > maxDependencyNameBytes || dep.Key == "" {
+			spec, ok := dep.Value.Text()
+			if !ok || len(dep.Key) > maxDependencyNameBytes || dep.Key == "" {
 				continue
 			}
 
-			if child := g.link(slot, dep.Key); child != "" {
+			if child := g.link(slot, dep.Key, spec); child != "" {
 				*next = append(*next, child)
 			}
 		}
@@ -181,7 +188,7 @@ func (g *npmGraph) visit(ctx context.Context, slot string, next *[]string) bool 
 	return true
 }
 
-func (g *npmGraph) link(slot, name string) string {
+func (g *npmGraph) link(slot, name, spec string) string {
 	child, ok := npmSlot(slot, name, g.installed)
 	if !ok || child == "" {
 		return ""
@@ -189,6 +196,11 @@ func (g *npmGraph) link(slot, name string) string {
 
 	i, found := g.slots[child]
 	if !found || g.declarations[i].Directness != "indirect" || g.declarations[i].NPMParentID != "" {
+		return ""
+	}
+
+	entry := &g.declarations[i]
+	if entry.VersionSemantics != report.VersionExactLockfile || !compatible(spec, entry, name, &report.Dependency{}) {
 		return ""
 	}
 

@@ -26,6 +26,9 @@ type (
 
 // Index keeps namespaces separate even if archives contain identical paths.
 type Index struct {
+	digests    map[location]string
+	inherits   map[location][]location
+	incomplete map[location]bool
 	roots      map[location]*jsonconfig.Node
 	configs    map[location]options
 	files      map[location]string
@@ -35,19 +38,34 @@ type Index struct {
 }
 
 func Build(ctx context.Context, docs []document.File, addresses map[string]location, a *report.Assessment) *Index {
-	x := &Index{roots: map[location]*jsonconfig.Node{}, configs: map[location]options{}, files: map[location]string{}, pending: map[location]bool{}, budget: 65536, assessment: a}
+	x := &Index{digests: map[location]string{}, inherits: map[location][]location{}, incomplete: map[location]bool{}, roots: map[location]*jsonconfig.Node{}, configs: map[location]options{}, files: map[location]string{}, pending: map[location]bool{}, budget: 65536, assessment: a}
 
 	var order []location
 
 	for _, d := range docs {
-		name := d.Artifact().Metadata().Path
+		meta := d.Artifact().Metadata()
+		name := meta.Path
 
 		loc, ok := addresses[name]
-		if !ok {
+		if !ok || meta.Status != report.CaptureCaptured {
+			continue
+		}
+
+		if previous, exists := x.files[loc]; exists {
+			if previous != "" {
+				x.gap(loc, nil, "ambiguous_project_address")
+			}
+
+			x.files[loc] = ""
+			delete(x.roots, loc)
+			delete(x.digests, loc)
+
 			continue
 		}
 
 		x.files[loc] = name
+
+		x.digests[loc] = meta.SHA256
 		if path.Ext(loc.Name) != ".json" {
 			continue
 		}
@@ -68,13 +86,16 @@ func Build(ctx context.Context, docs []document.File, addresses map[string]locat
 			break
 		}
 
-		x.resolve(loc, 0)
+		if x.files[loc] != "" {
+			x.resolve(loc, 0)
+		}
 	}
 
 	return x
 }
 
 func (x *Index) gap(l location, n *jsonconfig.Node, reason string) {
+	x.incomplete[l] = true
 	if x.assessment == nil {
 		return
 	}
@@ -122,7 +143,7 @@ func (x *Index) resolve(l location, depth int) options {
 				break
 			}
 
-			x.parent(l, r.Get("path"), depth)
+			x.parent(l, r.Get("path"), depth, false)
 		}
 	}
 
@@ -197,7 +218,7 @@ func (x *Index) parents(l location, n *jsonconfig.Node, depth int, v *options) {
 			return
 		}
 
-		parent := x.parent(l, p, depth)
+		parent := x.parent(l, p, depth, true)
 		if parent.base != "" {
 			v.base = parent.base
 		}
@@ -214,23 +235,49 @@ func (x *Index) parents(l location, n *jsonconfig.Node, depth int, v *options) {
 	}
 }
 
-func (x *Index) parent(l location, p *jsonconfig.Node, depth int) options {
+func (x *Index) parent(l location, p *jsonconfig.Node, depth int, inherit bool) options {
 	ref, ok := p.Text()
-	if ok && strings.HasPrefix(ref, ".") && len(ref) <= 4096 {
-		name := path.Join(path.Dir(l.Name), ref)
-		if local(name) {
-			for _, s := range []string{name, name + ".json", path.Join(name, "tsconfig.json")} {
-				parent := location{Namespace: l.Namespace, Name: s}
-				if x.roots[parent] != nil {
-					return x.resolve(parent, depth+1)
-				}
+	if !ok || ref == "" || len(ref) > 4096 || path.IsAbs(ref) || strings.ContainsAny(ref, "\\:") || inherit && !strings.HasPrefix(ref, ".") {
+		x.gap(l, p, "unsupported_config_reference")
+		return options{}
+	}
+
+	name := path.Join(path.Dir(l.Name), ref)
+	if local(name) {
+		for _, candidate := range configTargets(name, inherit) {
+			parent := location{Namespace: l.Namespace, Name: candidate}
+			if _, exists := x.files[parent]; !exists {
+				continue
 			}
+
+			if x.files[parent] == "" {
+				x.gap(l, p, "ambiguous_project_address")
+				return options{}
+			}
+
+			if inherit {
+				x.inherits[l] = append(x.inherits[l], parent)
+			}
+
+			return x.resolve(parent, depth+1)
 		}
 	}
 
 	x.gap(l, p, "config_not_captured")
 
 	return options{}
+}
+
+func configTargets(name string, inherit bool) []string {
+	if path.Ext(name) == ".json" {
+		return []string{name}
+	}
+
+	if !inherit {
+		return []string{path.Join(name, "tsconfig.json")}
+	}
+
+	return []string{name, name + ".json", path.Join(name, "tsconfig.json")}
 }
 
 func local(s string) bool {
@@ -325,6 +372,8 @@ func (x *Index) Target(l location, name string) string {
 }
 
 func (x *Index) validate(l location, v options) {
+	x.validateFlags(l)
+
 	for _, key := range []string{"module", "moduleResolution", "rootDir", "outDir", "include", "exclude", "files"} {
 		n := v.settings[key]
 		if n != x.roots[l].Get(key) && n != x.roots[l].Get("compilerOptions").Get(key) {
@@ -373,6 +422,19 @@ func (x *Index) validatePaths(l location, v options) {
 
 		if len(m.Value.Elements) == 0 || len(m.Value.Elements) > 32 || strings.Count(m.Key, "*") > 1 {
 			x.gap(l, m.Value, "unsupported_mapping")
+		}
+	}
+}
+
+func (x *Index) validateFlags(l location) {
+	opt := x.roots[l].Get("compilerOptions")
+	if opt != nil && opt.Kind != jsonconfig.KindObject {
+		x.gap(l, opt, "invalid_compiler_option")
+	}
+
+	for _, key := range []string{"noEmit", "allowJs", "emitDeclarationOnly"} {
+		if flag := opt.Get(key); flag != nil && flag.Kind != jsonconfig.KindBool {
+			x.gap(l, flag, "invalid_compiler_option")
 		}
 	}
 }

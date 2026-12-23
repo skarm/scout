@@ -265,6 +265,7 @@ func (run *execution) finish() (report.Analysis, error) {
 	projects := tsconfig.Build(run.ctx, run.documents, addresses, r.Coverage.Assessment)
 	metadata.RemoteServers(run.ctx, run.documents, addresses, r.Coverage.Assessment)
 	metadata.HostDeclarations(run.ctx, run.documents, addresses, r.Coverage.Assessment, run.options.Harness.Host, r.Artifact.Files)
+	dependencies.PackageEvidence(run.ctx, run.documents, addresses, r)
 	dependencies.Entrypoints(run.ctx, run.documents, addresses, r.Coverage.Assessment, projects)
 
 	return *r, run.ctx.Err()

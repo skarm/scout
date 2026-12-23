@@ -336,6 +336,7 @@ func collectNPMLock(ctx context.Context, root *jsonconfig.Node, text string, add
 
 func collectNPMPackages(ctx context.Context, n *jsonconfig.Node, add dependencyAdder) bool {
 	direct, known, partial := npmDirectPackages(ctx, n)
+	root := n.Get("")
 
 	for _, m := range n.Members {
 		if ctx.Err() != nil {
@@ -343,6 +344,14 @@ func collectNPMPackages(ctx context.Context, n *jsonconfig.Node, add dependencyA
 		}
 
 		if m.Key == "" {
+			continue
+		}
+
+		if !strings.Contains("/"+m.Key, "/node_modules/") && workspaceMember(root, m.Key) {
+			continue
+		}
+
+		if validWorkspaceLink(n, m.Value, m.Key) {
 			continue
 		}
 

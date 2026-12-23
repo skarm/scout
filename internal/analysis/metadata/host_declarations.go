@@ -317,7 +317,7 @@ func (f *hostFile) resource(kind, name string, ref report.SourceRef) {
 	}
 
 	if r.Captured != "" {
-		r.Status = "captured"
+		r.Status = report.CaptureCaptured
 	} else if r.Status == "illustration" {
 		f.a.Observe("host", false)
 	} else {

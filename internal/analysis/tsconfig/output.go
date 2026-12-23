@@ -9,7 +9,7 @@ import (
 )
 
 func (x *Index) SourceCandidates(pkg location, value, key string, start, end int) {
-	if x == nil || x.assessment == nil || path.IsAbs(value) || strings.ContainsAny(value, "*\\") {
+	if x == nil || x.assessment == nil || x.files[pkg] == "" || path.IsAbs(value) || strings.ContainsAny(value, "*\\") {
 		return
 	}
 
@@ -67,7 +67,9 @@ func (x *Index) SourceCandidates(pkg location, value, key string, start, end int
 			continue
 		}
 
-		name := x.files[location{Namespace: pkg.Namespace, Name: file}]
+		source := location{Namespace: pkg.Namespace, Name: file}
+
+		name := x.files[source]
 		if name == "" || !x.inProject(config, v, file) {
 			continue
 		}
@@ -77,7 +79,7 @@ func (x *Index) SourceCandidates(pkg location, value, key string, start, end int
 			return
 		}
 
-		x.assessment.SourceCandidates = append(x.assessment.SourceCandidates, report.SourceCandidate{Manifest: x.files[pkg], Config: x.files[config], Source: name, Field: key, Start: start, End: end})
+		x.assessment.SourceCandidates = append(x.assessment.SourceCandidates, report.SourceCandidate{Project: x.projectInputs(config, pkg, source), Manifest: x.files[pkg], Config: x.files[config], Source: name, Field: key, Start: start, End: end})
 	}
 }
 func (v options) enabled(k string) bool { return v.settings[k] != nil && v.settings[k].Bool }

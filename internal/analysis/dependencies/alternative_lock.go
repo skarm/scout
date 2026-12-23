@@ -78,6 +78,10 @@ func alternateLock(d *report.Dependency, spec string, sources map[string]documen
 			var v string
 
 			if yok {
+				if !yarnMember(sources, dir, rel, d.Module) {
+					return
+				}
+
 				v = yarnCandidate(cache, yarn, y, d.Module, spec)
 				d.LockFile = yarn
 			} else {
@@ -131,4 +135,19 @@ func yarnCandidate(cache map[string]yarnVersions, yarn string, y document.File, 
 	}
 
 	return b
+}
+
+func yarnMember(sources map[string]document.File, dir, rel, name string) bool {
+	if rel == "." {
+		return true
+	}
+
+	owner, present := sources[path.Join(dir, "package.json")]
+	if !present {
+		return false
+	}
+
+	_, root, _ := manifestTree(owner, language.JSON)
+
+	return workspaceMember(root, rel) && !affectsModule(root.Get("resolutions"), name)
 }
