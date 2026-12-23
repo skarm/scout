@@ -3088,3 +3088,46 @@ func TestHostPatternScopeAndReferenceContext(t *testing.T) {
 		t.Fatal(pairs, kinds)
 	}
 }
+
+func TestRemoteCatalogBindingAndEvidence(t *testing.T) {
+	snapshot := `{"schema":"scout.mcp-snapshot/v1","source":"https://private.invalid/m","initialize":{"protocolVersion":"1","serverInfo":{"name":"opaque","version":"1"},"capabilities":{"tools":{},"prompts":{}}},"tools":{"tools":[]}}`
+	files := map[string]string{
+		".mcp.json":                `{"mcpServers":{"x":{"url":"https://private.invalid/m"}}}`,
+		"server.mcp-snapshot.json": snapshot,
+		"prompts.json":             fmt.Sprintf(`{"schema":"scout.mcp-catalog/v1","snapshot_sha256":"%x","method":"prompts/list","result":{"prompts":[{"name":"confidential"}]}}`, sha256.Sum256([]byte(snapshot))),
+		"package.json":             `{"dependencies":{"alpha":"^1.0.0"}}`,
+	}
+	scanner := nativeScanner(t)
+	for i := range 4 {
+		a := scanNativeFiles(t, scanner, files).Targets[0].Analysis.Coverage.Assessment
+		data, _ := json.Marshal(a)
+		if strings.Contains(string(data), "private.invalid") || strings.Contains(string(data), "confidential") || len(a.RemoteServers) != 1 {
+			t.Fatalf("%s", data)
+		}
+		s := a.RemoteServers[0]
+		if (s.Snapshot != nil) != (i < 3) || (len(s.Catalogs) == 1) != (i == 0) {
+			t.Fatalf("%+v", s)
+		}
+		e := a.Evidence
+		if e == nil || e.Advisories != "disabled" || len(e.Manifests) != 1 || e.Manifests[0].Declarations != 1 || e.Manifests[0].AdvisoryAnswers != 0 {
+			t.Fatal(e)
+		}
+		switch i {
+		case 0:
+			files["prompts.json"] = strings.Replace(files["prompts.json"], `"result":`, `"error":{},"result":`, 1)
+		case 1:
+			files["prompts.json"] = strings.Replace(files["prompts.json"], `"error":{},`, "", 1)
+			files["server.mcp-snapshot.json"] += "\n"
+		default:
+			files["copy.json"] = snapshot
+		}
+	}
+}
+
+func TestRemoteConfigurationSurvivesInvalidSnapshot(t *testing.T) {
+	files := map[string]string{".mcp.json": `{"schema":"scout.mcp-snapshot/v1","projects":{"demo":{"mcpServers":{"x":{"httpUrl":"https://example.invalid"}}}}}`}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	if len(a.RemoteServers) != 1 || a.RemoteServers[0].Snapshot != nil {
+		t.Fatal(a.RemoteServers)
+	}
+}

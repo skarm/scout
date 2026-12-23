@@ -372,6 +372,7 @@ func (s *Scanner) describeAnalysis(analysis *report.Analysis, source *fetch.Prov
 		}
 	}
 
+	analysis.SummarizeEvidence()
 	analysis.SchemaVersion = report.AnalysisSchema
 	analysis.EngineVersion = s.identity.Version
 	analysis.RulepackDigest = s.identity.RulepackDigest

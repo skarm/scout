@@ -26,6 +26,8 @@ type PythonOperation struct {
 // Assessment separates successful execution from resolved analysis obligations.
 // Absent dimensions have no observations, never an implied completeness claim.
 type Assessment struct {
+	RemoteServers    []RemoteServer    `json:"remote_servers,omitempty"`
+	Evidence         *ExternalEvidence `json:"external_evidence,omitempty"`
 	SourceCandidates []SourceCandidate `json:"source_candidates,omitempty"`
 	EnvironmentReads []SchemaField     `json:"environment_reads,omitempty"`
 	Endpoints        []Registration    `json:"mcp_endpoints,omitempty"`
