@@ -3136,7 +3136,7 @@ func TestTraceCauses(t *testing.T) {
 	const src = `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});function pass(q){return custom(q)} server.registerTool("tool",{},({path})=>{pass(path);pass(path)})`
 	a := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
 	c := a.Registrations[0].Causes
-	if len(c) != 2 || slices.Equal(c[0].Via, c[1].Via) || c[0].Reason != "call_effect" || len(c[0].Via) != 1 || src[c[0].Location.ByteStart:c[0].Location.ByteEnd] != "custom(q)" {
+	if len(c) != 1 || len(c[0].OtherRoutes) != 1 || slices.Equal(c[0].Via, c[0].OtherRoutes[0].Via) || c[0].Reason != "call_effect" || len(c[0].Via) != 1 || src[c[0].Location.ByteStart:c[0].Location.ByteEnd] != "custom(q)" {
 		t.Fatal(c)
 	}
 }
@@ -3195,5 +3195,23 @@ func TestNestedMutationScope(t *testing.T) {
 		if len(ops) != 1 || len(ops[0].Sources) != want {
 			t.Fatal(body, ops)
 		}
+	}
+}
+
+func TestBuiltinReceiverIdentity(t *testing.T) {
+	for body, want := range map[string]bool{"const seen=new Set();seen.add(x)": false, "JSON.parse(x)": false, "const JSON=unknown;JSON.parse(x)": true, "const seen=unknown;seen.add(x)": true} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});server.registerTool("t",{},({x})=>{` + body + `})`
+		a := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+		if (len(a.Registrations[0].Causes) > 0) != want {
+			t.Fatal(body, a.Registrations)
+		}
+	}
+}
+
+func TestMutatedBuiltinAndArrayCallback(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});server.registerTool("t",{},({x})=>{const s=new Set();const alias=s;alias.add=custom;s.add(x);Array.from([x],p=>fs.readFile(p))})`
+	reg := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(reg.Causes) == 0 || len(reg.FileAccess) != 1 || len(reg.FileAccess[0].Sources) != 1 {
+		t.Fatal(reg)
 	}
 }

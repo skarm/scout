@@ -30,10 +30,14 @@ type CapturedBinding struct {
 	Initial *SourceRef  `json:"initial,omitempty"`
 	Writes  []SourceRef `json:"writes"`
 }
+type CallRoute struct {
+	Via []SourceRef `json:"via"`
+}
 type TraceCause struct {
-	Reason   string      `json:"reason"`
-	Location SourceRef   `json:"location"`
-	Via      []SourceRef `json:"via,omitempty"`
+	OtherRoutes []CallRoute `json:"other_routes,omitempty"`
+	Reason      string      `json:"reason"`
+	Location    SourceRef   `json:"location"`
+	Via         []SourceRef `json:"via,omitempty"`
 }
 type Registration struct {
 	Causes            []TraceCause  `json:"trace_causes,omitempty"`

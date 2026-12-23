@@ -75,6 +75,7 @@ func (r *Registrations) filesystem(ctx context.Context, docs []document.File, ex
 
 		remaining = x.left
 		x.finish(h)
+		x.groupCauses()
 	}
 }
 
@@ -87,6 +88,7 @@ type visit struct {
 	args string
 }
 type fsTrace struct {
+	traceCost int
 	returns   map[visit]string
 	recursive map[visit]bool
 	changed   bool
@@ -328,7 +330,7 @@ func (f *frame) eval(n *jsNode) string {
 			return ""
 		}
 
-		if s.text(n.Child("constructor")) == "Promise" {
+		if s.builtinGlobal(n.Child("constructor")) == "Promise" {
 			if cb := firstJS(n.Child("arguments")); cb != nil {
 				return f.follow(n, s, cb, nil)
 			}
@@ -431,12 +433,18 @@ func (f *frame) invoke(n *jsNode) string {
 			return f.access(n, method, []string{v})
 		}
 
-		if preservesText(method) && v != "" {
+		if result, ok := f.builtinCall(n, receiver, method, v, args, values); ok {
+			return result
+		}
+
+		if preservesText(method) && v != "" && s.imports[s.resolve(receiver)] == "" {
+			f.cause(n, "unverified_receiver")
 			return f.x.combine(v, f.x.combine(values...))
 		}
 
 		if (method == "map" || method == "forEach") && len(args) > 0 {
 			if cb := s.resolve(args[0]); cb != nil {
+				f.cause(n, "unverified_receiver")
 				return f.follow(n, s, cb, []string{v})
 			}
 		}
@@ -474,6 +482,10 @@ func (f *frame) dispatch(n, target *jsNode, module, name string, values []string
 	switch module {
 	case "fs", "fs/promises":
 		return f.access(n, name, values)
+	case "url":
+		if name == "pathToFileURL" || name == "fileURLToPath" {
+			return f.x.combine(values...)
+		}
 	case "path", "path/posix", "path/win32":
 		return f.x.combine(values...)
 	case "":
@@ -649,7 +661,8 @@ func (x *fsTrace) recordCause(ref report.SourceRef, via []report.SourceRef, reas
 		}
 	}
 
-	if len(x.tool.Causes) >= 128 {
+	x.traceCost += len(via) + 1
+	if x.traceCost > 128*25 {
 		x.limited = true
 		return
 	}
@@ -686,7 +699,12 @@ func (x *fsTrace) finish(h handlerLink) {
 	}
 
 	if slices.ContainsFunc(x.tool.Causes, func(c report.TraceCause) bool { return c.Reason != "effect_limit" }) {
-		x.issue(h.s, h.fn, "unresolved_path_flow")
+		if len(x.tool.FileAccess) > 0 {
+			x.issue(h.s, h.fn, "unresolved_path_flow")
+		} else {
+			ref := h.s.ref(h.fn)
+			h.s.r.recordGap(report.AnalysisGap{Area: "capabilities", Check: "call", Reason: "unresolved_call_effect", Path: ref.Path, Start: ref.ByteStart, End: ref.ByteEnd, Review: true})
+		}
 	}
 
 	if len(x.tool.FileAccess) > 0 {
@@ -737,4 +755,30 @@ func (s *script) callTargets(fn *jsNode) (*jsNode, alternatives) {
 	}
 
 	return nil, a
+}
+
+// Keep the same aggregate evidence budget as 128 full-depth traces.
+// Group by expression after computing summaries, so memoization sees all routes.
+func (x *fsTrace) groupCauses() {
+	type site struct {
+		ref    report.SourceRef
+		reason string
+	}
+
+	index := map[site]int{}
+
+	var grouped []report.TraceCause
+
+	for _, c := range x.tool.Causes {
+		key := site{c.Location, c.Reason}
+		if j, ok := index[key]; ok {
+			grouped[j].OtherRoutes = append(grouped[j].OtherRoutes, report.CallRoute{Via: c.Via})
+			continue
+		}
+
+		index[key] = len(grouped)
+		grouped = append(grouped, c)
+	}
+
+	x.tool.Causes = grouped
 }

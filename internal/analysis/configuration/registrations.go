@@ -89,23 +89,26 @@ type scope struct {
 	values   map[string]*jsNode
 }
 type script struct {
-	recorded  map[*jsNode]bool
-	actuals   map[*jsNode]*jsNode
-	writes    []*jsNode
-	wrappers  []wrapper
-	flow      *scriptsyntax.Flow
-	resolving map[*jsNode]bool
-	root      *jsNode
-	inParams  map[*jsNode]bool
-	ctx       context.Context
-	d         document.File
-	u         document.Unit
-	r         *Registrations
-	scopes    map[*jsNode]*scope
-	imports   map[*jsNode]string
-	calls     []*jsNode
-	seen      map[*jsNode]map[string]report.SourceRef
-	left      int
+	computedTargets map[*jsNode]bool
+	mutations       map[string]bool
+	types           map[*jsNode]string
+	recorded        map[*jsNode]bool
+	actuals         map[*jsNode]*jsNode
+	writes          []*jsNode
+	wrappers        []wrapper
+	flow            *scriptsyntax.Flow
+	resolving       map[*jsNode]bool
+	root            *jsNode
+	inParams        map[*jsNode]bool
+	ctx             context.Context
+	d               document.File
+	u               document.Unit
+	r               *Registrations
+	scopes          map[*jsNode]*scope
+	imports         map[*jsNode]string
+	calls           []*jsNode
+	seen            map[*jsNode]map[string]report.SourceRef
+	left            int
 }
 
 func SourceTools(ctx context.Context, docs []document.File, checks []check.Analyzer, quota uint64, extraction report.ExtractionReport) Registrations {
