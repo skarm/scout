@@ -49,6 +49,10 @@ func (b *bundleAnalysis) recordEndpoint(ref report.SourceRef, resolved bool) {
 
 func joinBranchValue(a, c bundleValue) bundleValue {
 	v := mergeBundleValue(a, c)
+	if a.listID != c.listID || a.listVersion != c.listVersion {
+		v.items, v.argvPrefix, v.listID = nil, nil, nil
+	}
+
 	if a.origin != c.origin {
 		v.origin = ""
 	}

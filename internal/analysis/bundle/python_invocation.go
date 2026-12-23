@@ -11,7 +11,7 @@ import (
 func (p *PythonEffects) command(op *report.PythonOperation, n *bundleNode, args []bundleValue) {
 	cmd := commandShape(op, n, args)
 	for _, old := range op.Invocations {
-		if old.Program == cmd.Program && old.Action == cmd.Action && old.Dynamic == cmd.Dynamic && slices.Equal(old.Options, cmd.Options) {
+		if old.ArgumentCount == cmd.ArgumentCount && old.OpenTail == cmd.OpenTail && slices.Equal(old.UnknownPositions, cmd.UnknownPositions) && old.Program == cmd.Program && old.Action == cmd.Action && old.Dynamic == cmd.Dynamic && slices.Equal(old.Options, cmd.Options) {
 			return
 		}
 	}
@@ -48,6 +48,7 @@ func commandShape(op *report.PythonOperation, n *bundleNode, args []bundleValue)
 				argv = v.items
 				if argv == nil {
 					argv = v.argvPrefix
+					cmd.OpenTail = true
 					cmd.Dynamic = true
 				}
 			} else {
@@ -82,6 +83,8 @@ func commandShape(op *report.PythonOperation, n *bundleNode, args []bundleValue)
 		classifyCommand(&cmd, argv)
 	}
 
+	commandRuntime(&cmd)
+
 	return cmd
 }
 
@@ -101,7 +104,7 @@ func classifyCommand(c *report.ProcessInvocation, v []bundleValue) {
 		case "auth status":
 			c.Action = action
 			c.Effects = []string{"auth_status"}
-		case "pr view", "pr checks", "run view", "api graphql":
+		case "repo view", "issue view", "release view", "workflow view", "pr view", "pr checks", "run view", "api graphql":
 			c.Action = action
 			c.Effects = []string{"network"}
 		default:
@@ -279,9 +282,17 @@ func usesNode(n *frontend.Node, match func(*frontend.Node) bool) bool {
 }
 
 func commandOptions(cmd *report.ProcessInvocation, argv []bundleValue) {
-	for _, v := range argv {
+	cmd.ArgumentCount = len(argv)
+	for i, v := range argv {
 		if !v.known {
+			if len(cmd.UnknownPositions) < 64 {
+				cmd.UnknownPositions = append(cmd.UnknownPositions, i)
+			} else {
+				cmd.PositionsTruncated = true
+			}
+
 			cmd.Dynamic = true
+
 			continue
 		}
 
@@ -322,5 +333,109 @@ func (p *PythonEffects) fileOrigin(site pySite, fn bundleValue, args []bundleVal
 		}
 
 		p.fileOrigins[site] = append(refs, origin.ref)
+	}
+}
+
+func processGap(op report.PythonOperation) string {
+	for _, v := range op.Invocations {
+		if v.Dynamic || v.Action == "" {
+			return "process_effects_unknown"
+		}
+	}
+
+	return "process_runtime_unknown"
+}
+
+func (b *bundleAnalysis) updateList(n *bundleNode, env map[string]bundleValue, args []bundleValue) {
+	fn := n.children[0]
+	if fn == nil || fn.kind != nodeMember || len(fn.children) == 0 || fn.children[0] == nil || fn.children[0].kind != nodeName {
+		return
+	}
+
+	v := env[fn.children[0].name].currentList()
+	if v.listID == nil {
+		return
+	}
+
+	openTail := v.items == nil
+
+	var extra []bundleValue
+
+	switch fn.name {
+	case "append":
+		if len(args) == 1 {
+			extra = args
+		}
+	case "extend":
+		if len(args) == 1 {
+			extra = args[0].items
+		}
+	case "clear":
+		openTail = false
+		v.argvPrefix = nil
+		v.items = []bundleValue{}
+		extra = []bundleValue{}
+	case "insert", "remove", "reverse", "pop", "sort":
+		v.items = nil
+	default:
+		return
+	}
+
+	*v.listID++
+
+	v.listVersion = *v.listID
+	if openTail {
+		if fn.name != "append" && fn.name != "extend" {
+			v.argvPrefix = nil
+		}
+	} else if extra == nil {
+		v.argvPrefix, v.items = v.items, nil
+	} else if b.spend(len(v.items) + len(extra)) {
+		v.items = slices.Concat(v.items, extra)
+	}
+
+	for _, arg := range args {
+		v = mergeBundleValue(v, arg)
+	}
+
+	if !b.spend(len(env)) {
+		return
+	}
+
+	for name, old := range env {
+		if old.listID == v.listID {
+			env[name] = v
+		}
+	}
+}
+
+func commandRuntime(cmd *report.ProcessInvocation) {
+	cmd.Runtime = []string{"executable_identity", "environment", "exit_status"}
+	if slices.Contains(cmd.Effects, "network") || slices.Contains(cmd.Effects, "possible_network") {
+		cmd.Runtime = append(cmd.Runtime, "remote_response")
+	}
+
+	if cmd.Action == "auth status" {
+		cmd.Runtime = append(cmd.Runtime, "credentials_state")
+	}
+}
+
+func (v bundleValue) currentList() bundleValue {
+	if v.listID != nil && *v.listID != v.listVersion {
+		v.items, v.argvPrefix = nil, nil
+	}
+
+	return v
+}
+
+func (v *bundleValue) invalidateCompound(previous bundleValue) {
+	previous.invalidateList()
+
+	v.items, v.argvPrefix, v.listID = nil, nil, nil
+}
+
+func (v bundleValue) invalidateList() {
+	if v.listID != nil {
+		*v.listID++
 	}
 }

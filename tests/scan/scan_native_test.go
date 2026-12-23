@@ -3241,3 +3241,36 @@ func TestValidationEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestMutableCommandArguments(t *testing.T) {
+	files := map[string]string{"app.py": `import subprocess
+cmd=["gh"]
+alias=cmd
+alias.append("repo")
+cmd.extend(["view","--json","name"])
+subprocess.run(args=cmd)
+subprocess.run(["git"]+["status"])
+`}
+	var actions []string
+	for _, op := range scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Python {
+		for _, v := range op.Invocations {
+			if v.Dynamic || len(v.Runtime) == 0 {
+				t.Fatal(v)
+			}
+			actions = append(actions, v.Action)
+		}
+	}
+	if !slices.Equal(actions, []string{"repo view", "status"}) {
+		t.Fatal(actions)
+	}
+}
+
+func TestMutatedCommandNotAssumedExact(t *testing.T) {
+	for _, mutation := range []string{"cmd[0]=other", "cmd+=['git','status']", "cmd.extend(external)\ncmd.reverse()", "def change(a):\n    a.reverse()\nchange(cmd)", "if condition:\n    cmd.append('extra')"} {
+		files := map[string]string{"app.py": "import subprocess\ncmd=['git','status']\n" + mutation + "\nsubprocess.run(cmd)\n"}
+		ops := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Python
+		if len(ops) == 0 || !ops[len(ops)-1].Invocations[0].Dynamic {
+			t.Fatal(mutation, ops)
+		}
+	}
+}

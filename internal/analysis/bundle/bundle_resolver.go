@@ -175,6 +175,8 @@ func (b *bundleAnalysis) resolverWrite(p *bundleProgram, n *bundleNode, env map[
 
 	receiver := b.eval(p, n.children[0], env, depth+1)
 
+	receiver.invalidateList()
+
 	property, known := n.name, n.known
 	if !known && len(n.children) > 2 {
 		key := b.eval(p, n.children[1], env, depth+1)

@@ -41,6 +41,8 @@ type bundleValue struct {
 	origin            string
 	name, text        string
 	refs              []report.SourceRef
+	listID            *int
+	listVersion       int
 	argvPrefix        []bundleValue
 	items             []bundleValue
 	thrown            bool
@@ -409,7 +411,7 @@ func (b *bundleAnalysis) eval(p *bundleProgram, n *bundleNode, env map[string]bu
 
 		return bundleValue{secret: seq.secret, remote: seq.remote, remoteKind: seq.remoteKind, refs: seq.refs}
 	case nodeName:
-		return b.name(p, n.name, env)
+		return b.name(p, n.name, env).currentList()
 	case nodeLiteral:
 		return b.literalValue(p, n)
 	case nodeFields:
@@ -486,7 +488,11 @@ func (b *bundleAnalysis) evalOperation(p *bundleProgram, n *bundleNode, env map[
 		return v
 	case nodeConcat:
 		a, c := child(0), child(1)
+
 		v := mergeBundleValue(a, c)
+		if p.language == language.Python {
+			b.concatList(&v, a, c)
+		}
 
 		v.known = a.known && c.known && len(a.text)+len(c.text) <= maxBundleConcatBytes
 		if v.known {
@@ -599,6 +605,10 @@ func (b *bundleAnalysis) evalAggregate(p *bundleProgram, n *bundleNode, env map[
 	var v bundleValue
 	if n.kind == nodeArray {
 		v.items = make([]bundleValue, 0, len(n.children))
+		if p.language == language.Python && n.mutableList {
+			v.listID = new(int)
+			v.listVersion = 0
+		}
 	}
 
 	for _, child := range n.children {
@@ -725,6 +735,10 @@ func (b *bundleAnalysis) assignValue(p *bundleProgram, n *bundleNode, env map[st
 	}
 
 	if n.kind == nodeMutate {
+		if p.language == language.Python {
+			v.invalidateCompound(previous)
+		}
+
 		v = mergeBundleValue(v, previous)
 		if previous.hasCallableIdentity() || v.hasCallableIdentity() {
 			b.gap = errors.New("compound bundle function write is unresolved")
@@ -1108,6 +1122,7 @@ func (b *bundleAnalysis) evalCall(p *bundleProgram, n *bundleNode, env map[strin
 
 	result := b.externalCall(p, n, callee, args, ref)
 	if p.language == language.Python && b.python != nil {
+		b.updateList(n, env, args)
 		b.python.call(callee, args, n, ref, &result)
 	}
 
@@ -1749,5 +1764,20 @@ func (b *bundleAnalysis) appendElement(v *bundleValue, child *bundleNode, x bund
 		v.items = append(v.items, x.items...)
 	} else {
 		v.argvPrefix, v.items = v.items, nil
+	}
+}
+
+func (b *bundleAnalysis) concatList(v *bundleValue, a, c bundleValue) {
+	if a.items != nil {
+		v.listID = nil
+		if c.items != nil && b.spend(len(a.items)+len(c.items)) {
+			v.items = slices.Concat(a.items, c.items)
+			if a.listID != nil && c.listID != nil {
+				v.listVersion = 0
+				v.listID = new(int)
+			}
+		} else {
+			v.argvPrefix, v.items = a.items, nil
+		}
 	}
 }

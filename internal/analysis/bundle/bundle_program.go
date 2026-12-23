@@ -63,6 +63,7 @@ const (
 )
 
 type bundleNode struct {
+	mutableList                      bool
 	record                           *pyRecord
 	trueLiteral, boolLiteral, spread bool
 	kind, name, text                 string
@@ -327,6 +328,8 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 
 		return inner
 	case frontend.List, frontend.Tuple:
+		out.mutableList = n.Kind() == frontend.List
+
 		out.kind = nodeArray
 		out.children = b.pythonNodes(p, n.List(frontend.Elts), depth+1)
 	case frontend.Attribute:

@@ -38,7 +38,7 @@ func (p *PythonEffects) Report(a *report.Assessment) {
 		case "archive.extract", "archive.extractall", "shutil.unpack_archive", "tarfile.extractall":
 			a.Missing(report.AnalysisGap{Area: "python_effects", Check: op.Kind, Path: op.Location.Path, Start: op.Location.ByteStart, End: op.Location.ByteEnd, Reason: "archive_members_unknown", Review: true})
 		case "subprocess.getoutput", "subprocess.run", "subprocess.Popen", "subprocess.check_output", "subprocess.check_call", "subprocess.call", "os.system":
-			a.Missing(report.AnalysisGap{Area: "python_effects", Check: op.Kind, Path: op.Location.Path, Start: op.Location.ByteStart, End: op.Location.ByteEnd, Reason: "process_effects_unknown", Review: true})
+			a.Missing(report.AnalysisGap{Area: "python_effects", Check: op.Kind, Path: op.Location.Path, Start: op.Location.ByteStart, End: op.Location.ByteEnd, Reason: processGap(op), Review: true})
 		}
 	}
 
