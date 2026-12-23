@@ -71,7 +71,7 @@ func correlateSignatures(r *report.Analysis, docs []document.File) {
 
 func flowEndpoints(f *report.Finding) (report.SourceRef, report.SourceRef, bool) {
 	var src, sink report.SourceRef
-	if f.RuleID == "XF001" && slices.Contains(f.ContextSignals, check.SensitiveDataFlow) && len(f.RelatedEvidence) > 0 {
+	if f.RuleID == ruleXF001 && slices.Contains(f.ContextSignals, check.SensitiveDataFlow) && len(f.RelatedEvidence) > 0 {
 		src = f.RelatedEvidence[0]
 		sink = flowRef(f.Location, f.Evidence)
 	} else if f.Category == report.CategoryCredentialEgress {

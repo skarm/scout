@@ -4,6 +4,7 @@ package engine
 const (
 	ruleMAL001 = "MAL001"
 	ruleOSV001 = "OSV001"
+	ruleXF001  = "XF001"
 	ruleYR1    = "YR1"
 	ruleYR2    = "YR2"
 	ruleYR3    = "YR3"
