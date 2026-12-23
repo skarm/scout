@@ -541,6 +541,8 @@ func (c *nativeSpanCollector) add(source nativeSource, rule, pattern string, hit
 		return false, nil
 	}
 
+	span.Role = patternRole(rule, pattern)
+
 	return c.appendSpan(span), nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/languages/literals"
 	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/report"
@@ -1150,7 +1151,7 @@ func (b *bundleAnalysis) evalCallArguments(p *bundleProgram, n *bundleNode, env 
 	return callee, args
 }
 
-func (b *bundleAnalysis) crossFlow(sink, origin report.SourceRef, via []report.SourceRef) {
+func (b *bundleAnalysis) crossFlow(sink, origin report.SourceRef, via []report.SourceRef, signals ...string) {
 	cross := sink.Path != origin.Path
 	for _, r := range via {
 		cross = cross || r.Path != sink.Path
@@ -1163,7 +1164,7 @@ func (b *bundleAnalysis) crossFlow(sink, origin report.SourceRef, via []report.S
 	refs := make([]report.SourceRef, 0, 1+len(via))
 	refs = append(refs, origin)
 	refs = append(refs, via...)
-	b.emit(ruleCrossFile, sink, refs...)
+	b.emitObservation(ruleCrossFile, sink, "", signals, refs...)
 }
 
 func bundleEnvironment(name string) bool {
@@ -1485,7 +1486,7 @@ func (b *bundleAnalysis) externalCall(p *bundleProgram, n *bundleNode, callee bu
 
 		for _, v := range args {
 			if v.secret != nil {
-				b.crossFlow(ref, *v.secret, v.refs)
+				b.crossFlow(ref, *v.secret, v.refs, check.SensitiveDataFlow)
 			}
 		}
 

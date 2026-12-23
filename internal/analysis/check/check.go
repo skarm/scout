@@ -38,6 +38,7 @@ const (
 	ShellHostEnvironment = "shell_host_environment"
 	// ShellHostUpdatedInput marks shell command text returned in hook output.
 	ShellHostUpdatedInput = "shell_host_updated_input"
+	SensitiveDataFlow     = "sensitive_data_flow"
 	// RegistryAssertion marks evidence inferred from a registry claim.
 	RegistryAssertion = "registry_assertion"
 	// EvidenceUnavailable marks a registry claim whose evidence could not be inspected.

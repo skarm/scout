@@ -92,6 +92,7 @@ type (
 		RelatedEvidence   []SourceRef         `json:"relatedEvidence"`
 		RuleVersion       string              `json:"ruleVersion"`
 		Severity          Severity            `json:"severity"`
+		SignatureLinks    []SignatureLink     `json:"signatureLinks,omitempty"`
 		SignatureNames    []string            `json:"signatureNames"`
 		SourceLocation    Location            `json:"sourceLocation"`
 	}
@@ -528,7 +529,7 @@ func sarifFindings(r Analysis, evaluation Evaluation, files map[string]File) []r
 				RuleVersion: f.RuleVersion, Evidence: f.Evidence, SourceLocation: f.Location,
 				ComponentContexts: f.Contexts, ContextSignals: f.ContextSignals,
 				AdvisoryIDs: f.AdvisoryIDs, RelatedEvidence: f.RelatedEvidence,
-				HookSources: f.HookSources, SignatureNames: f.SignatureNames,
+				HookSources: f.HookSources, SignatureNames: f.SignatureNames, SignatureLinks: f.SignatureLinks,
 			},
 		}
 		if _, matched := suppressed[f.ID]; matched {

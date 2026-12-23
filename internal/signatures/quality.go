@@ -174,7 +174,9 @@ func (q *Quality) record(c Case, out Outcome) {
 		q.Scores.TP++
 
 		e := c.Expected[i]
-		if e.Category != "" && e.Category != m.Category || e.Severity != "" && e.Severity != m.Severity || e.Spans != nil && !slices.Equal(e.Spans, m.Spans) {
+		if e.Category != "" && e.Category != m.Category || e.Severity != "" && e.Severity != m.Severity || e.Spans != nil && !slices.EqualFunc(e.Spans, m.Spans, func(want, got Span) bool {
+			return want.Start == got.Start && want.End == got.End && (want.Role == "" || want.Role == got.Role)
+		}) {
 			r.Mismatch = append(r.Mismatch, m.Rule)
 		}
 	}

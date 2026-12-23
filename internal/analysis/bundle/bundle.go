@@ -360,6 +360,10 @@ func (b *bundleAnalysis) emit(id string, ref report.SourceRef, related ...report
 }
 
 func (b *bundleAnalysis) emitSeverity(id string, ref report.SourceRef, severity report.Severity, related ...report.SourceRef) {
+	b.emitObservation(id, ref, severity, nil, related...)
+}
+
+func (b *bundleAnalysis) emitObservation(id string, ref report.SourceRef, severity report.Severity, signals []string, related ...report.SourceRef) {
 	facts := b.results[id]
 	if facts == nil {
 		return
@@ -375,7 +379,7 @@ func (b *bundleAnalysis) emitSeverity(id string, ref report.SourceRef, severity 
 	if len(out.Matches) >= b.limit {
 		out.Truncated = true
 	} else {
-		m := match{Start: ref.ByteStart, End: ref.ByteEnd, Severity: severity}
+		m := match{Start: ref.ByteStart, End: ref.ByteEnd, Severity: severity, ContextSignals: signals}
 		for _, r := range related {
 			if r.Path != "" && r != ref {
 				m.Related = append(m.Related, r)

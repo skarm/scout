@@ -189,6 +189,9 @@ type SignatureCapability struct {
 // SignatureSpan is a zero-based, half-open byte interval in the scanned
 // object.
 type SignatureSpan struct {
+	// Role identifies a Scout-classified pattern family, without asserting flow.
+	Role string `json:"role,omitempty"`
+
 	// Start is the inclusive, zero-based byte offset.
 	Start int `json:"start"`
 	// End is the exclusive, zero-based byte offset.
@@ -198,8 +201,8 @@ type SignatureSpan struct {
 // SignatureMatch records a named signature and the source intervals that
 // matched it.
 type SignatureMatch struct {
- // View names the static transformation. Spans always address the original input.
- View string `json:"view,omitempty"`
+	// View names the static transformation. Spans always address the original input.
+	View string `json:"view,omitempty"`
 	// Rule names the signature whose condition matched the scanned object.
 	Rule string `json:"rule"`
 	// Category is the category assigned to the matching signature.

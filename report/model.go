@@ -145,9 +145,18 @@ type Evidence struct {
 	SpanSHA256 string `json:"span_sha256"`
 }
 
+// SignatureLink relates a retained signature finding to independently established flow evidence.
+type SignatureLink struct {
+	FindingID string `json:"finding_id"`
+	Role      string `json:"role"`
+}
+
 // Finding records a source-bound security observation. Approvals and model
 // assessments do not remove it.
 type Finding struct {
+	// SignatureLinks provide corroboration without changing finding identity or severity.
+	SignatureLinks []SignatureLink `json:"signature_links,omitempty"`
+
 	// ContextSignals records context hints for interpretation without lowering
 	// severity or granting trust.
 	ContextSignals []string `json:"context_signals,omitempty"`

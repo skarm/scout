@@ -64,6 +64,10 @@ func writeRelatedExtras(b *strings.Builder, r Analysis, q func(string) string) {
 			_, _ = fmt.Fprintf(b, "%s bytes %d..%d, SHA256 %s.\n\n", q(ref.Path), ref.ByteStart, ref.ByteEnd, q(ref.SpanSHA256))
 		}
 
+		for _, link := range f.SignatureLinks {
+			_, _ = fmt.Fprintf(b, "YARA finding %s overlaps %s evidence for %s.\n\n", q(link.FindingID), q(link.Role), q(f.ID))
+		}
+
 		if len(f.SignatureNames) > 0 {
 			_, _ = fmt.Fprintf(b, "YARA signature names for %s: %s.\n\n", q(f.ID), q(strings.Join(f.SignatureNames, ", ")))
 		}

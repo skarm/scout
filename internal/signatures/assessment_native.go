@@ -107,3 +107,20 @@ func (s nativeSource) metadataProhibited(span Span) bool {
 
 	return promptguard.Prohibited(string(window), start, end)
 }
+
+func patternRole(rule, pattern string) string {
+	if rule != webhookRule && rule != "Scout_Cisco_CredentialRead_NetworkWrite" {
+		return ""
+	}
+
+	switch {
+	case strings.HasPrefix(pattern, "$secret_"), strings.HasPrefix(pattern, "$read_"):
+		return report.TraceSource
+	case strings.HasPrefix(pattern, "$send_"), pattern == "$write":
+		return report.TraceSink
+	case strings.HasPrefix(pattern, "$collector_"), pattern == "$destination":
+		return "destination"
+	default:
+		return ""
+	}
+}

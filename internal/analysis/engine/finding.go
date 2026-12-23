@@ -211,7 +211,7 @@ func findingContext(doc document.File, m check.Match) ([]string, error) {
 
 	for _, signal := range m.ContextSignals {
 		switch signal {
-		case check.RegistryAssertion, check.EvidenceUnavailable, check.ShellEval, check.ShellCommandText, check.ShellHostEnvironment, check.ShellPackageScript, check.ShellHostUpdatedInput:
+		case check.SensitiveDataFlow, check.RegistryAssertion, check.EvidenceUnavailable, check.ShellEval, check.ShellCommandText, check.ShellHostEnvironment, check.ShellPackageScript, check.ShellHostUpdatedInput:
 			signals = append(signals, signal)
 		default:
 			return nil, errors.New("invalid analyzer context signal")

