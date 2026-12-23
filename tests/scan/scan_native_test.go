@@ -2943,3 +2943,18 @@ func TestImportedInstanceFlow(t *testing.T) {
 		t.Fatalf("missing instance path %+v", tools)
 	}
 }
+
+func TestSourceResourceHandlers(t *testing.T) {
+	files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";
+ import {bind} from "./resources.js";
+ const server=new McpServer({});
+ bind(server);server.server.setRequestHandler("event",async (r)=>r);
+ const add=server.registerTool.bind(server);
+ server.registerTool=(name,config,cb)=>add(name,config,cb);
+ server.registerTool("open",{},()=>{});
+ `, "resources.ts": `import fs from "fs";export function bind(app:any){app.registerResource("file","file://test",{},async (uri)=>fs.readFileSync(uri.path))}`}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	if len(a.Registrations) != 1 || len(a.Registrations[0].Wrappers) != 1 || len(a.Endpoints) != 2 || len(a.Endpoints[0].FileAccess) != 1 {
+		t.Fatalf("missing endpoint links %+v", a.Endpoints)
+	}
+}

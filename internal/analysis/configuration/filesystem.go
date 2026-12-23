@@ -24,14 +24,14 @@ type fsGraph struct {
 }
 
 func (r *Registrations) filesystem(ctx context.Context, docs []document.File, ex report.ExtractionReport, remaining int) {
-	if len(r.handlers) == 0 {
+	if len(r.scripts) == 0 {
 		return
 	}
 
 	graph := fsGraph{document.CapturedAddresses(docs, ex), map[document.Address]*script{}}
-	for _, h := range r.handlers {
-		if addr, ok := graph.addresses[h.s.d.Artifact().Metadata().Path]; ok {
-			graph.modules[addr] = h.s
+	for _, s := range r.scripts {
+		if addr, ok := graph.addresses[s.d.Artifact().Metadata().Path]; ok {
+			graph.modules[addr] = s
 		}
 	}
 
@@ -47,10 +47,18 @@ func (r *Registrations) filesystem(ctx context.Context, docs []document.File, ex
 				continue
 			}
 
-			s := &script{ctx: ctx, u: u, d: d, r: r, root: tree.Root, left: remaining, scopes: map[*jsNode]*scope{}, imports: map[*jsNode]string{}, inParams: map[*jsNode]bool{}}
+			s := &script{ctx: ctx, u: u, d: d, r: r, root: tree.Root, left: remaining, seen: map[*jsNode]map[string]report.SourceRef{}, scopes: map[*jsNode]*scope{}, imports: map[*jsNode]string{}, inParams: map[*jsNode]bool{}}
 			s.index(tree.Root, nil)
 			remaining = s.left
 			graph.modules[addr] = s
+		}
+	}
+
+	graph.endpoints(r)
+
+	for _, d := range docs {
+		if s := graph.modules[graph.addresses[d.Artifact().Metadata().Path]]; s != nil && s.left <= 0 {
+			s.gap(s.root, "source_limit")
 		}
 	}
 

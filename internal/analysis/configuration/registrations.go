@@ -14,6 +14,7 @@ import (
 type (
 	jsNode        = scriptsyntax.Node
 	Registrations struct {
+		scripts  []*script
 		seenGaps map[report.AnalysisGap]struct{}
 		omitted  int
 		handlers []handlerLink
@@ -27,8 +28,13 @@ func (r Registrations) Report(a *report.Assessment) {
 	a.Omitted += r.omitted
 	a.OmittedReview += r.omitted
 
-	a.Registrations = r.tools
-	for range r.tools {
+	for _, t := range r.tools {
+		if t.Kind == "" {
+			a.Registrations = append(a.Registrations, t)
+		} else {
+			a.Endpoints = append(a.Endpoints, t)
+		}
+
 		a.Observe("mcp_registration", true)
 	}
 
@@ -73,6 +79,9 @@ type scope struct {
 	values  map[string]*jsNode
 }
 type script struct {
+	actuals   map[*jsNode]*jsNode
+	writes    []*jsNode
+	wrappers  []wrapper
 	flow      *scriptsyntax.Flow
 	resolving map[*jsNode]bool
 	root      *jsNode
@@ -107,6 +116,8 @@ func SourceTools(ctx context.Context, docs []document.File, checks []check.Analy
 
 			start := s.left
 			s.index(tree.Root, nil)
+			r.scripts = append(r.scripts, s)
+			s.indexWrappers()
 
 			for _, n := range s.calls {
 				if !s.step() {
@@ -126,6 +137,8 @@ func SourceTools(ctx context.Context, docs []document.File, checks []check.Analy
 	r.filesystem(ctx, docs, extraction, remaining)
 
 	r.handlers = nil
+
+	r.scripts = nil
 	for i, c := range checks {
 		if hits := r.hits[c.Rule().ID]; hits != nil {
 			checks[i] = sourceCheck{c, hits}
@@ -235,13 +248,14 @@ func (s *script) index(n *jsNode, sc *scope) {
 			s.inParams[c] = true
 		}
 	case "assignment_expression":
+		s.writes = append(s.writes, n)
 		s.assignment(n, sc)
 	case "shorthand_property_identifier_pattern":
 		sc.values[s.text(n)] = nil
 	case "variable_declarator":
 		sc.values[s.text(n.Child("name"))] = n.Child("value")
 	case "required_parameter", "optional_parameter":
-		sc.values[s.text(n.Child("pattern"))] = nil
+		sc.values[s.text(n.Child("pattern"))] = n
 		if v := n.Child("value"); v != nil {
 			sc.values[s.text(n.Child("pattern"))] = n
 		}
@@ -439,6 +453,15 @@ func (s *script) register(n *jsNode) {
 		return
 	}
 
+	s.registerOn(n, fn, server)
+}
+
+func (s *script) registerOn(n, fn, server *jsNode) {
+	if len(s.r.tools) >= 1024 {
+		s.gap(n, "source_limit")
+		return
+	}
+
 	for _, id := range []string{ruleMC003, ruleMC004, ruleTC001} {
 		path := s.d.Artifact().Metadata().Path
 		if s.r.hits[id] == nil {
@@ -456,6 +479,10 @@ func (s *script) register(n *jsNode) {
 		return
 	}
 
+	if s.forwarded(server, n, args) {
+		return
+	}
+
 	name := s.resolve(args[0])
 	if name == nil || (name.Kind != "string" && name.Kind != "template_string") || s.key(name) == "" || len(s.key(name)) > 128 {
 		s.gap(n, "dynamic_name")
@@ -465,6 +492,7 @@ func (s *script) register(n *jsNode) {
 	}
 
 	t := report.Registration{NameSHA256: identifierHash(s.key(name)), Location: s.ref(args[0])}
+	s.decorate(server, n, &t)
 	s.collision(server, t)
 
 	handler := s.resolve(args[len(args)-1])
@@ -557,6 +585,16 @@ func (s *script) binding(n *jsNode) *jsNode {
 		v, ok := sc.values[name]
 		if !ok {
 			continue
+		}
+
+		if len(sc.changed[name]) == 0 && v != nil && (v.Kind == "required_parameter" || v.Kind == "optional_parameter") {
+			if arg, found := s.actuals[v]; found {
+				return arg
+			}
+
+			if v.Child("value") == nil {
+				return nil
+			}
 		}
 
 		if len(sc.changed[name]) == 0 {

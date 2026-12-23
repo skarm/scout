@@ -9,14 +9,18 @@ type FileAccess struct {
 	Via               []SourceRef `json:"via,omitempty"`
 }
 type Registration struct {
-	Conditions   []SourceRef   `json:"throw_conditions,omitempty"`
-	FileAccess   []FileAccess  `json:"file_access,omitempty"`
-	NameSHA256   string        `json:"name_sha256"`
-	Location     SourceRef     `json:"location"`
-	Handler      *SourceRef    `json:"handler,omitempty"`
-	Input        []SchemaField `json:"input,omitempty"`
-	Output       []SchemaField `json:"output,omitempty"`
-	ReadOnlyHint *bool         `json:"read_only_hint,omitempty"`
+	Kind              string        `json:"kind,omitempty"`
+	Wrappers          []SourceRef   `json:"wrappers,omitempty"`
+	RemovalConditions []SourceRef   `json:"removal_conditions,omitempty"`
+	Target            *SourceRef    `json:"target,omitempty"`
+	Conditions        []SourceRef   `json:"throw_conditions,omitempty"`
+	FileAccess        []FileAccess  `json:"file_access,omitempty"`
+	NameSHA256        string        `json:"name_sha256"`
+	Location          SourceRef     `json:"location"`
+	Handler           *SourceRef    `json:"handler,omitempty"`
+	Input             []SchemaField `json:"input,omitempty"`
+	Output            []SchemaField `json:"output,omitempty"`
+	ReadOnlyHint      *bool         `json:"read_only_hint,omitempty"`
 }
 type SchemaField struct {
 	NameSHA256 string    `json:"name_sha256"`
