@@ -3140,3 +3140,23 @@ func TestTraceCauses(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestDispatchAlternatives(t *testing.T) {
+	files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});function read(x){return fs.readFile(x)}function remove(x){return fs.unlink(x)}function through(cb,x){return cb(x)}
+ server.registerTool("t",{},({target})=>{let run=read;if(flag){run=remove}return through(run,target)})`}
+	ops := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Registrations[0].FileAccess
+	if len(ops) != 2 || ops[0].Operation == ops[1].Operation || len(ops[0].Sources) != 1 || len(ops[1].Sources) != 1 {
+		t.Fatal(ops)
+	}
+}
+
+func TestCallbackAcrossModules(t *testing.T) {
+	files := map[string]string{
+		"app.ts":    `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});import {invoke} from "./worker.js";function read(x){return fs.readFile(x)}server.registerTool("t",{},({target})=>{const run=flag?read:read;run(target);invoke(read,target)})`,
+		"worker.ts": strings.Repeat(" ", 512) + `export function invoke(cb,p){cb(p)}`,
+	}
+	ops := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Registrations[0].FileAccess
+	if len(ops) == 0 || len(ops[0].Sources) != 1 {
+		t.Fatal(ops)
+	}
+}

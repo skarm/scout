@@ -71,7 +71,7 @@ func (r *Registrations) filesystem(ctx context.Context, docs []document.File, ex
 
 	for _, h := range r.handlers {
 		x := fsTrace{memo: map[visit]callSummary{}, graph: &graph, tool: &r.tools[h.index], visited: map[visit]bool{}, left: remaining}
-		x.call(h.s, h.fn, []string{"*"}, nil, nil, nil)
+		x.call(h.s, h.fn, []string{"*"}, nil, nil, nil, nil)
 
 		remaining = x.left
 		x.finish(h)
@@ -153,8 +153,9 @@ func (g *fsGraph) target(s *script, module, name string) (*script, *jsNode) {
 }
 
 type callback struct {
-	frame *frame
-	fn    *jsNode
+	frame   *frame
+	targets []*jsNode
+	unknown bool
 }
 type frame struct {
 	negated    []bool
@@ -170,7 +171,7 @@ type frame struct {
 	callbacks  map[string]callback
 }
 
-func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.SourceRef, parent *frame, actual []*jsNode) (result string) {
+func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.SourceRef, parent, caller *frame, actual []*jsNode) (result string) {
 	if fn == nil || fn.Child("body") == nil {
 		return ""
 	}
@@ -187,12 +188,8 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 
 	key := visit{fn, strings.Join(args, "\x00")}
 
-	if parent != nil {
-		for _, a := range actual {
-			if v := parent.s.resolve(a); v != nil && v.Child("body") != nil {
-				key.args += fmt.Sprintf(":%p", v)
-			}
-		}
+	if caller != nil {
+		key.args += caller.callbackKey(actual)
 	}
 
 	if v, ok := x.memo[key]; ok {
@@ -234,7 +231,7 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 		f.instances = maps.Clone(parent.instances)
 	}
 
-	f.parameters(fn, args, parent, actual)
+	f.parameters(fn, args, caller, actual)
 	body := fn.Child("body")
 
 	v := f.eval(body)
@@ -377,13 +374,22 @@ func (f *frame) invoke(n *jsNode) string {
 	}
 
 	if cb, ok := f.callbacks[s.text(fn)]; ok {
-		return f.x.call(cb.frame.s, cb.fn, values, append(f.via, s.ref(n)), cb.frame, args)
+		return f.forward(n, cb, values, args)
 	}
 
 	receiver := fn.Child("object")
 	f.observeEffect(n, fn, receiver, values)
+
 	method := s.text(fn.Child("property"))
+
 	target := s.resolve(fn)
+	if fn.Kind == "identifier" {
+		a := s.choices(fn)
+		if a.multiple(target) {
+			return f.invokeChoices(n, values, a)
+		}
+	}
+
 	binding := s.imports[target]
 
 	if receiver != nil {
@@ -465,7 +471,7 @@ func (f *frame) dispatch(n, target *jsNode, module, name string, values []string
 }
 
 func (f *frame) follow(n *jsNode, s *script, fn *jsNode, args []string) string {
-	return f.x.call(s, fn, args, append(f.via, f.s.ref(n)), f, jsArgs(n.Child("arguments")))
+	return f.x.call(s, fn, args, append(f.via, f.s.ref(n)), f, f, jsArgs(n.Child("arguments")))
 }
 
 func (f *frame) access(n *jsNode, name string, values []string) string {
@@ -545,8 +551,9 @@ func (f *frame) parameters(fn *jsNode, args []string, parent *frame, actual []*j
 				continue
 			}
 
-			if cb := parent.s.resolve(actual[i]); cb != nil && cb.Child("body") != nil {
-				f.callbacks[f.s.text(p)] = callback{parent, cb}
+			a := parent.s.choices(actual[i])
+			if targets := a.functions(); len(targets) > 0 {
+				f.callbacks[f.s.text(p)] = callback{parent, targets, a.unknown || len(targets) != len(a.nodes)}
 			}
 		}
 	}
@@ -566,7 +573,14 @@ func (f *frame) callbacksFor(n *jsNode, module, method string, args []*jsNode) {
 
 	if module == "fs" || module == "fs/promises" || method == "then" || method == "catch" || method == "finally" {
 		for _, a := range args {
-			if cb := s.resolve(a); cb != nil && cb.Child("body") != nil {
+			opts := s.choices(a)
+
+			targets := opts.functions()
+			if len(targets) > 0 && (opts.unknown || len(targets) != len(opts.nodes)) {
+				f.cause(n, "callback_target")
+			}
+
+			for _, cb := range targets {
 				f.follow(n, s, cb, nil)
 			}
 		}
@@ -646,4 +660,46 @@ func (x *fsTrace) finish(h handlerLink) {
 	if len(x.tool.FileAccess) > 0 {
 		x.issue(h.s, h.fn, "runtime_roots_and_permissions")
 	}
+}
+
+func (f *frame) forward(n *jsNode, cb callback, values []string, args []*jsNode) string {
+	var result string
+	for _, target := range cb.targets {
+		result = f.x.combine(result, f.x.call(cb.frame.s, target, values, append(f.via, f.s.ref(n)), cb.frame, f, args))
+	}
+
+	if cb.unknown {
+		f.cause(n, "callback_target")
+		result = f.x.combine(result, f.x.combine(values...))
+	}
+
+	return result
+}
+
+func (f *frame) callbackKey(actual []*jsNode) string {
+	var key string
+
+	var keySb677 strings.Builder
+
+	var keySb683 strings.Builder
+	for i, a := range actual {
+		if cb, ok := f.callbacks[f.s.text(a)]; ok {
+			fmt.Fprintf(&keySb677, ":%d:%p:%t:%p", i, cb.frame, cb.unknown, cb.targets)
+			continue
+		}
+
+		choices := f.s.choices(a)
+
+		var keySb683 strings.Builder
+		for _, v := range choices.functions() {
+			fmt.Fprintf(&keySb683, ":%d:%p:%t", i, v, choices.unknown)
+		}
+
+		keySb683.WriteString(keySb683.String())
+	}
+	key += keySb683.String()
+
+	key += keySb677.String()
+
+	return key
 }
