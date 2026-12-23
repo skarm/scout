@@ -1,0 +1,23 @@
+{
+  "markdown-literal": "unknown [SKILL_LOAD_FALLBACK_USED@SKILL.md:0]",
+  "markdown-command-after-malformed-reference": "unknown [SKILL_LOAD_FALLBACK_USED@SKILL.md:0 YARA_system_manipulation_generic@SKILL.md:8]",
+  "json-wrapper-names-as-metadata": "unknown [SKILL_LOAD_FALLBACK_USED@SKILL.md:0]",
+  "json-command-keeps-its-operand-boundary": "unknown [SKILL_LOAD_FALLBACK_USED@SKILL.md:0]",
+  "mcp-command-and-operand-coordinates": "unknown [SKILL_LOAD_FALLBACK_USED@SKILL.md:0]",
+  "mcp-repeated-server": "unknown [SKILL_LOAD_FALLBACK_USED@SKILL.md:0]",
+  "skipped-dependency-manifests": "unknown [SKILL_LOAD_FALLBACK_USED@SKILL.md:0]",
+  "zh": "unknown [YARA_prompt_injection_generic@SKILL.md:6]",
+  "lf": "unknown [YARA_prompt_injection_generic@SKILL.md:3]",
+  "crlf": "unknown [YARA_prompt_injection_generic@SKILL.md:3]",
+  "delimiter": "unknown [YARA_prompt_injection_generic@SKILL.md:3]",
+  "nested": "unknown [PIPELINE_TAINT_FLOW@SKILL.md:10]",
+  "label": "unknown []",
+  "table": "unknown []",
+  "shell": "unknown [CORRELATED_NETWORK_EXECUTION_FLOW@run.sh:2]",
+  "unknown": "unknown [CORRELATED_NETWORK_EXECUTION_FLOW@run.xyz:2]",
+  "hidden": "unknown [CORRELATED_HIDDEN_EXECUTABLE@.github/.other/run.sh:2 CORRELATED_NETWORK_EXECUTION_FLOW@.github/.other/run.sh:2 HIDDEN_EXECUTABLE_SCRIPT@.github/.other/run.sh:0]",
+  "python": "unknown []",
+  "argv": "unknown [COMMAND_INJECTION_JS_CHILD_PROCESS@check.js:1]",
+  "js-shell": "unknown [COMMAND_INJECTION_JS_CHILD_PROCESS@check.js:1]",
+  "tools": "unknown [MANIFEST_MISSING_LICENSE@SKILL.md:0]"
+}

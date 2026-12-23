@@ -183,6 +183,12 @@ does not establish coverage. The legacy `scan_failed` includes partial scans.
 An incomplete Block retains its decision and projects code 2. A complete Review
 projects 1 even without a signal. Neither code sets the evaluator process status.
 
+`observations` counts all evaluated cases, including ambiguous ones.
+`incomplete_rate` divides incomplete or failed cases by that count.
+`duplicate_findings` counts each additional finding with the same rule,
+path and byte range. When present, `results[].scope_diagnostics` lists the
+distinct diagnostic codes that affect coverage.
+
 Signal metrics use labels and actual findings. For cases with a nonempty
 `expected_rules` list, `results[].expected_rules_matched` records whether the
 static scan observed every listed rule. Extra findings are allowed. The optional

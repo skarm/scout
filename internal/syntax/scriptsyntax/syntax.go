@@ -61,3 +61,24 @@ func ParseWithTimeout(ctx context.Context, language, text string, timeout time.D
 
 	return tree, err
 }
+
+// ForParts separates the one-time initializer from the repeated steps in
+// execution order. Omitted clauses are nil.
+func (n *Node) ForParts() (initializer *Node, steps [3]*Node) {
+	return n.Child("initializer"), [3]*Node{n.Child(FieldCondition), n.Child(FieldBody), n.Child("increment")}
+}
+
+// IteratesKeys distinguishes for-in property names from for-of elements.
+func (n *Node) IteratesKeys() bool {
+	if n == nil || n.Kind != KindForInStatement {
+		return false
+	}
+
+	for _, c := range n.Children {
+		if c.Kind == OpIn {
+			return true
+		}
+	}
+
+	return false
+}

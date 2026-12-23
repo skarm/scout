@@ -158,6 +158,10 @@ func collectFields(d document.File, u document.Unit, root *jsonconfig.Node, f *r
 			f.Issues = append(f.Issues, "trigger_declaration_type_unverified")
 		}
 
+		if !known && u.Origin == "frontmatter" {
+			known = copilotField(f, m.Key, m.Value)
+		}
+
 		if repository && !known {
 			known = repositoryField(artifact.RepositoryHost(f.Path), m.Key)
 		}
@@ -198,7 +202,7 @@ func collectFields(d document.File, u document.Unit, root *jsonconfig.Node, f *r
 					f.Issues = append(f.Issues, "permission_type_unverified")
 				}
 			}
-		} else if slices.Contains([]string{"permissions", "allowed-tools", valueTriggers}, m.Key) {
+		} else if slices.Contains([]string{"permissions", "allowed-tools", "tools", valueTriggers}, m.Key) {
 			collectListItems(m.Value, &field)
 		}
 
@@ -356,4 +360,26 @@ func repositoryField(host, key string) bool {
 	}
 
 	return false
+}
+
+// Copilot fields have meaning only in the matching document kind. Retain
+// source evidence for malformed values without treating them as permissions.
+func copilotField(f *report.MetadataFile, key string, value *jsonconfig.Node) bool {
+	name := strings.ToLower(f.Path)
+
+	agent := strings.HasSuffix(name, ".agent.md")
+	switch {
+	case key == "applyTo" && strings.HasSuffix(name, ".instructions.md"), agent && (key == "argument-hint" || key == "mode"):
+		if value.Kind != jsonconfig.KindString || strings.TrimSpace(value.String) == "" {
+			f.Issues = append(f.Issues, "copilot_string_field_invalid")
+		}
+	case agent && key == "tools":
+		if !stringArray(value) {
+			f.Issues = append(f.Issues, "tool_declaration_type_unverified")
+		}
+	default:
+		return false
+	}
+
+	return true
 }

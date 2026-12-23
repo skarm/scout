@@ -35,10 +35,11 @@ type (
 )
 
 type bundleCheck struct {
-	id       string
-	facts    map[string]result
-	fileGaps map[string]error
-	err      error
+	id          string
+	facts       map[string]result
+	fileGaps    map[string]error
+	flowLimited bool
+	err         error
 }
 type bundleScope struct {
 	file, ns, root string
@@ -57,6 +58,14 @@ type bundleAnalysis struct {
 	err               error
 	gap               error
 	globalWriteStop   bool
+	handler           *exceptionHandler
+	pendingEndpoints  map[endpointContext]bool
+	callers           []*bundleNode
+	paths             map[callPath]int
+	recursion         []callFrame
+	requests          *requestBranch
+	summaries         map[*bundleFunction]bundleValue
+	observerErr       error
 	active            map[*bundleFunction]struct{}
 	endpoints         map[string][]bundleEndpoint
 	secrets           map[string][]report.SourceRef
@@ -136,11 +145,13 @@ func (a bundleCheck) Rule() report.Rule {
 
 func (a bundleCheck) AppliesTo(d document.File) bool {
 	_, ok := a.facts[d.Artifact().Metadata().Path]
-	return ok || a.err != nil
+	return ok || a.err != nil || a.flowLimited
 }
 
 func (a bundleCheck) Find(ctx context.Context, d document.File, budget int) (result, error) {
 	out := a.facts[d.Artifact().Metadata().Path]
+
+	out.BundleLimited = a.flowLimited
 	if len(out.Matches) > budget {
 		out.Matches = out.Matches[:max(0, budget)]
 		out.Truncated = true
@@ -163,13 +174,15 @@ func (a bundleCheck) Find(ctx context.Context, d document.File, budget int) (res
 }
 
 func Consumers(checks []analyzer) int {
+	count := 0
+
 	for _, a := range checks {
 		if _, ok := a.(bundleCheck); ok {
-			return 1
+			count++
 		}
 	}
 
-	return 0
+	return count
 }
 
 // Bind owns one quota-charged prepass. Its observations are immutable
@@ -244,28 +257,45 @@ func bind(ctx context.Context, checks []analyzer, docs []document.File, extracti
 		b.inspectProgram(p)
 	}
 
+	for _, resolved := range b.pendingEndpoints {
+		if !resolved {
+			b.gap = errors.New("no resolved caller for parameterized destination")
+		}
+	}
+
 	b.finishScopes()
 
 	if surface != nil {
-		surface.Complete = b.err == nil && b.gap == nil && !surface.Limited && ctx.Err() == nil
+		surface.Complete = b.observerErr == nil && b.err == nil && b.gap == nil && !surface.Limited && ctx.Err() == nil
+	}
+
+	return b.bindChecks(checks)
+}
+
+func (b *bundleAnalysis) bindChecks(checks []analyzer) []analyzer {
+	err, limited := b.err, b.gap != nil
+	// A namespace write ends this flow pass deliberately. Preserve independent observer errors.
+	if b.globalWriteStop && b.ctx.Err() == nil {
+		err, limited = nil, true
+	}
+
+	if b.observerErr != nil {
+		err = errors.Join(err, b.observerErr)
 	}
 
 	out := append([]analyzer(nil), checks...)
 	for i, a := range out {
-		if a, ok := a.(bundleCheck); ok {
-			a.facts = b.results[a.id]
-			a.err = b.err
-
-			if b.gap != nil {
-				a.err = errors.Join(b.err, b.gap)
-			}
-
-			if _, intent := intentRule(a.id); intent {
-				a.fileGaps = b.intentGaps
-			}
-
-			out[i] = a
+		c, ok := a.(bundleCheck)
+		if !ok {
+			continue
 		}
+
+		c.facts, c.err, c.flowLimited = b.results[c.id], err, limited
+		if _, intent := intentRule(c.id); intent {
+			c.fileGaps = b.intentGaps
+		}
+
+		out[i] = c
 	}
 
 	return out
@@ -284,6 +314,7 @@ func (b *bundleAnalysis) beginEmbedded() bool {
 	}
 
 	b.defaultResolver = nil
+	b.summaries = nil
 
 	for _, p := range b.programs {
 		if !b.step() {
@@ -304,7 +335,12 @@ func (b *bundleAnalysis) spend(units int) bool {
 		return false
 	}
 
-	if units < 0 || units > maxBundleOperations-b.operations {
+	limit := maxBundleOperations
+	if len(b.results) > 1 {
+		limit *= len(b.results)
+	}
+
+	if units < 0 || units > limit-b.operations {
 		b.err = errors.New("captured bundle analysis budget exceeded")
 		return false
 	}

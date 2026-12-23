@@ -196,8 +196,36 @@ func (w *pyWalker) functionStatement(n *frontend.Node, s *pyState, depth int) {
 		return
 	}
 
-	w.frames = append(w.frames, &pyFrame{})
+	frame := &pyFrame{}
+	w.frames = append(w.frames, frame)
 	w.block(n.List(frontend.Body), child, depth+1)
+
+	if len(w.frames) == 1 {
+		if w.returnWidths == nil {
+			w.returnWidths = map[string]int{}
+		}
+
+		name := n.String(frontend.FieldName)
+		width := 0
+
+		for i, v := range frame.values {
+			if i == 0 {
+				width = len(v.elements())
+			}
+
+			if len(v.elements()) != width {
+				width = 0
+				break
+			}
+		}
+
+		if _, duplicate := w.returnWidths[name]; duplicate {
+			width = 0
+		}
+
+		w.returnWidths[name] = width
+	}
+
 	w.frames = w.frames[:len(w.frames)-1]
 }
 
@@ -306,10 +334,10 @@ func (w *pyWalker) mergeTryHandlers(handlers []*frontend.Node, entry, merged *py
 }
 
 func (w *pyWalker) loopStatement(n *frontend.Node, s *pyState, depth int) {
-	w.expr(n.Child(frontend.Iter), s, depth+1)
+	iter := w.expr(n.Child(frontend.Iter), s, depth+1)
 	w.expr(n.Child(frontend.Test), s, depth+1)
 	a := w.forkState(s)
-	w.assign(n.Child(frontend.Target), pyValue{}, a, n)
+	w.assign(n.Child(frontend.Target), joinPy(iter), a, n)
 	w.block(n.List(frontend.Body), a, depth+1)
 	// Explore a second possible iteration so loop-carried sources can
 	// reach earlier sinks. The parser still reports limited loop semantics.

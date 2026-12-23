@@ -21,14 +21,15 @@ type scriptCheck struct {
 }
 
 type scriptValue struct {
-	name, text        string
-	known, dynamic    bool
-	shell             bool
-	platformCondition bool
-	stringValue       bool
-	primitive         bool // number, boolean, null or undefined; never an object coercion
-	valueType         scriptType
-	secret            *scriptsyntax.Node
+	name, text                  string
+	known, dynamic              bool
+	shell                       bool
+	platformCondition           bool
+	stringValue                 bool
+	primitive                   bool // number, boolean, null or undefined; never an object coercion
+	valueType                   scriptType
+	secret                      *scriptsyntax.Node
+	projected, unresolvedSource bool
 }
 type scriptType uint8
 
@@ -38,6 +39,8 @@ const (
 	scriptPromiseResponse
 	scriptResponse
 	scriptPromiseText
+	scriptSequence
+	scriptArray
 )
 
 type scriptScope struct {
@@ -53,6 +56,9 @@ const (
 )
 
 type scriptWalk struct {
+	arrays     map[string]bool
+	thrown     *scriptValue
+	emitted    map[scriptSite]bool
 	ctx        context.Context
 	unit       document.Unit
 	facts      *check.FileLanguageFacts
@@ -95,7 +101,7 @@ func Collect(ctx context.Context, doc document.File, facts *check.FileLanguageFa
 
 	for _, id := range ids {
 		if f := facts.Rules[id]; f != nil {
-			f.Finish(w.err, w.limited)
+			f.FinishFlow(w.err, w.limited)
 		}
 	}
 }
@@ -262,7 +268,17 @@ func (w *scriptWalk) emit(id string, n, origin *scriptsyntax.Node, signals ...st
 		}}
 	}
 
-	f.Add(m)
+	site := scriptSite{id, n}
+
+	if w.emitted == nil {
+		w.emitted = map[scriptSite]bool{}
+	}
+
+	if !w.emitted[site] {
+		w.emitted[site] = true
+
+		f.Add(m)
+	}
 }
 
 func (w *scriptWalk) statement(n *scriptsyntax.Node, s *scriptScope, depth int) bool {
@@ -285,14 +301,17 @@ func (w *scriptWalk) statement(n *scriptsyntax.Node, s *scriptScope, depth int) 
 	case scriptsyntax.KindLexicalDeclaration, scriptsyntax.KindVariableDeclaration:
 		for _, c := range n.Children {
 			if c.Kind == scriptsyntax.KindVariableDeclarator {
-				w.bind(c.Child(scriptsyntax.FieldName), w.expr(c.Child(scriptsyntax.FieldValue), s, depth+1), s, true)
+				w.declare(c, s, depth)
 			}
 		}
 	case scriptsyntax.KindFunctionDeclaration, scriptsyntax.KindGeneratorFunctionDeclaration:
 		w.function(n, s, depth+1)
 	case scriptsyntax.KindReturnStatement, scriptsyntax.KindThrowStatement:
 		for _, c := range n.Children {
-			w.expr(c, s, depth+1)
+			v := w.expr(c, s, depth+1)
+			if n.Kind == scriptsyntax.KindThrowStatement && w.thrown != nil {
+				*w.thrown = joinScriptValues(*w.thrown, v)
+			}
 		}
 
 		return false
@@ -334,7 +353,12 @@ func (w *scriptWalk) predeclare(n *scriptsyntax.Node, s *scriptScope) {
 	for _, c := range n.Children {
 		switch c.Kind {
 		case scriptsyntax.KindFunctionDeclaration, scriptsyntax.KindClassDeclaration, scriptsyntax.KindVariableDeclarator:
-			w.bind(c.Child(scriptsyntax.FieldName), scriptValue{}, s, true)
+			target := c.Child(scriptsyntax.FieldName)
+			if target != nil && target.Kind == scriptsyntax.KindArrayPattern {
+				w.bindElements(target, scriptValue{}, s, 0, true)
+			} else {
+				w.bind(target, scriptValue{}, s, true)
+			}
 		case scriptsyntax.KindLexicalDeclaration, scriptsyntax.KindVariableDeclaration:
 			w.predeclare(c, s)
 		}
@@ -346,6 +370,11 @@ func (w *scriptWalk) predeclare(n *scriptsyntax.Node, s *scriptScope) {
 }
 
 func (w *scriptWalk) function(n *scriptsyntax.Node, s *scriptScope, depth int) {
+	outer := w.thrown
+
+	w.thrown = nil
+	defer func() { w.thrown = outer }()
+
 	local := newScriptScope(w.cloneScope(s))
 	if w.err != nil {
 		return
@@ -375,7 +404,12 @@ func (w *scriptWalk) joinScopes(dst, left, right *scriptScope) {
 		}
 
 		for k := range dst.values {
-			dst.values[k] = joinScriptValues(left.values[k], right.values[k])
+			a, b := left.values[k], right.values[k]
+			if a.name != b.name && (scriptNetwork(a.name) || scriptNetwork(b.name) || scriptShellCall(a.name, nil) || scriptShellCall(b.name, nil)) {
+				w.limited = true
+			}
+
+			dst.values[k] = joinScriptValues(a, b)
 		}
 
 		dst, left, right = dst.parent, left.parent, right.parent
@@ -385,6 +419,8 @@ func (w *scriptWalk) joinScopes(dst, left, right *scriptScope) {
 func joinScriptValues(a, b scriptValue) scriptValue {
 	v := scriptValue{secret: a.secret, dynamic: a.dynamic || b.dynamic, shell: a.shell || b.shell, primitive: a.primitive && b.primitive}
 	v.platformCondition = a.platformCondition || b.platformCondition
+	v.projected = a.projected || b.projected
+	v.unresolvedSource = a.unresolvedSource || b.unresolvedSource
 
 	if v.secret == nil {
 		v.secret = b.secret
@@ -421,26 +457,15 @@ func (w *scriptWalk) bind(n *scriptsyntax.Node, v scriptValue, s *scriptScope, d
 
 		s.set(w.text(n), v, declare)
 	case scriptsyntax.KindObjectPattern:
-		if !w.chargeOperations(0, len(n.Children)) {
-			return
-		}
-
-		for _, c := range n.Children {
-			if c.Kind == scriptsyntax.KindShorthandPropertyIdentifierPattern {
-				w.bind(c, w.patternProperty(v, c), s, declare)
-			}
-
-			if c.Kind == scriptsyntax.KindPairPattern {
-				w.bind(c.Child(scriptsyntax.FieldValue), w.patternProperty(v, c.Child(scriptsyntax.FieldKey)), s, declare)
-			}
-
-			if c.Kind == scriptsyntax.KindRestPattern || c.Kind == scriptsyntax.KindObjectAssignmentPattern {
-				w.shadowPattern(c, s, declare, 0)
-			}
-		}
+		w.bindObject(n, v, s, declare)
 	case scriptsyntax.KindArrayPattern:
 		w.shadowPattern(n, s, declare, 0)
 	case scriptsyntax.KindRequiredParameter, scriptsyntax.KindOptionalParameter, scriptsyntax.KindAssignmentPattern, scriptsyntax.KindRestPattern:
+		if pattern := n.Child(scriptsyntax.FieldPattern); pattern != nil && pattern.Kind == scriptsyntax.KindArrayPattern {
+			w.bindElements(pattern, v, s, 0, declare)
+			return
+		}
+
 		if !w.chargeOperations(0, len(n.Children)) {
 			return
 		}
@@ -483,7 +508,7 @@ func (w *scriptWalk) patternProperty(value scriptValue, key *scriptsyntax.Node) 
 		name = decoded
 	}
 
-	property := scriptValue{name: value.name + "." + name}
+	property := scriptValue{name: value.name + "." + name, projected: value.projected || value.unresolvedSource}
 	if value.name == "process.env" && literals.SensitiveName(name) {
 		property.secret = key
 	}
@@ -541,6 +566,47 @@ func (w *scriptWalk) importStatement(n *scriptsyntax.Node, s *scriptScope) {
 	for _, c := range n.Children {
 		if c.Kind == scriptsyntax.KindImportClause {
 			walk(c)
+		}
+	}
+}
+
+func (w *scriptWalk) declare(c *scriptsyntax.Node, s *scriptScope, depth int) {
+	target, value := c.Child(scriptsyntax.FieldName), c.Child(scriptsyntax.FieldValue)
+
+	v := w.expr(value, s, depth+1)
+	if target != nil && target.Kind == scriptsyntax.KindArrayPattern && v.valueType == scriptSequence {
+		w.bindElements(target, v, s, depth+1, true)
+	} else {
+		w.bind(target, v, s, true)
+	}
+}
+
+func (w *scriptWalk) bindObject(n *scriptsyntax.Node, v scriptValue, s *scriptScope, declare bool) {
+	if !w.chargeOperations(0, len(n.Children)) {
+		return
+	}
+
+	for _, c := range n.Children {
+		if c.Kind == scriptsyntax.KindShorthandPropertyIdentifierPattern {
+			w.bind(c, w.patternProperty(v, c), s, declare)
+		}
+
+		if c.Kind == scriptsyntax.KindPairPattern {
+			w.bind(c.Child(scriptsyntax.FieldValue), w.patternProperty(v, c.Child(scriptsyntax.FieldKey)), s, declare)
+		}
+
+		if c.Kind == scriptsyntax.KindObjectAssignmentPattern {
+			left, right := c.Child(scriptsyntax.FieldLeft), c.Child(scriptsyntax.FieldRight)
+			if left != nil && right != nil && (right.Kind == scriptsyntax.KindNumber || right.Kind == scriptsyntax.KindString || emptyArray(right)) {
+				prop := w.patternProperty(v, left)
+				w.bind(left, joinScriptValues(prop, w.expr(right, s, 1)), s, declare)
+
+				continue
+			}
+		}
+
+		if c.Kind == scriptsyntax.KindRestPattern || c.Kind == scriptsyntax.KindObjectAssignmentPattern {
+			w.shadowPattern(c, s, declare, 0)
 		}
 	}
 }

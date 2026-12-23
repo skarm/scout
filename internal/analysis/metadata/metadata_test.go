@@ -234,3 +234,32 @@ func TestWorkflowPermissionTypes(t *testing.T) {
 		t.Fatalf("workflow fields: %+v", field)
 	}
 }
+
+func TestCopilotFrontmatterFields(t *testing.T) {
+	if !frontend.BackendFor("yaml").Available {
+		t.Skip("YAML parser unavailable in this build")
+	}
+	options := frontend.DefaultOptions()
+	options.YAML = true
+	registry, err := parse.WithFrontends(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, body string
+		complete   bool
+	}{
+		{"instructions/sample.instructions.md", "applyTo: '**/*.go'", true},
+		{"agents/sample.agent.md", "argument-hint: task\nmode: subagent\ntools: [read, edit]", true},
+		{"agents/sample.agent.md", "tools: [read, 42]", false},
+		{"instructions/sample.instructions.md", "applyTo: true", false},
+		{"SKILL.md", "applyTo: '**/*.go'", false},
+	} {
+		docs := document.PrepareAllWithRegistry(t.Context(), []artifact.File{artifact.NewFile(tc.name, []byte("---\n"+tc.body+"\n---\n"), false)}, registry)
+		r := Collect(t.Context(), docs, "auto")
+		if len(r.Files) != 1 || (r.Completeness == report.Complete) != tc.complete {
+			t.Errorf("%s: %+v", tc.name, r.Files)
+		}
+	}
+}

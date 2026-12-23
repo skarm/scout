@@ -70,6 +70,9 @@ type counts struct {
 	Incomplete               int `json:"incomplete"`
 }
 type Metrics struct {
+	Observations      int      `json:"observations"`
+	DuplicateFindings int      `json:"duplicate_findings"`
+	IncompleteRate    *float64 `json:"incomplete_rate"`
 	counts
 	SignalPrecision   *float64             `json:"signal_precision"`
 	SignalRecall      *float64             `json:"signal_recall"`
@@ -94,6 +97,8 @@ type Execution struct {
 }
 
 type Result struct {
+	ScopeDiagnostics     []string              `json:"scope_diagnostics,omitempty"`
+	DuplicateFindings    int                   `json:"duplicate_findings"`
 	ID                   string                `json:"id"`
 	Category             string                `json:"category"`
 	Label                string                `json:"label"`
@@ -396,6 +401,9 @@ func (r *Report) finish(durations []int64) {
 }
 
 func add(m *Metrics, r Result) {
+	m.Observations++
+
+	m.DuplicateFindings += r.DuplicateFindings
 	if r.ExpectedRulesMatched != nil {
 		if m.ExpectedRules == nil {
 			m.ExpectedRules = &ExpectedRuleMetrics{}
@@ -443,6 +451,11 @@ func addPositive(m *Metrics, signal, incomplete bool) {
 }
 
 func finish(m *Metrics) {
+	if m.Observations > 0 {
+		rate := float64(m.Incomplete) / float64(m.Observations)
+		m.IncompleteRate = &rate
+	}
+
 	if expected := m.ExpectedRules; expected != nil {
 		expected.MatchRate = float64(expected.CasesMatched) / float64(expected.CasesMatched+expected.CasesMissed)
 	}
@@ -494,8 +507,30 @@ func scanCase(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, tc
 		Engine:       run.Engine,
 	}
 
+	for _, diagnostic := range analysis.Diagnostics {
+		if diagnostic.AffectsScope {
+			result.ScopeDiagnostics = append(result.ScopeDiagnostics, diagnostic.Code)
+		}
+	}
+
+	slices.Sort(result.ScopeDiagnostics)
+	result.ScopeDiagnostics = slices.Compact(result.ScopeDiagnostics)
 	seen := map[string]bool{}
+
+	type occurrence struct {
+		rule, path string
+		start, end int
+	}
+
+	observed := make(map[occurrence]bool, len(analysis.Findings))
 	for _, f := range analysis.Findings {
+		key := occurrence{f.RuleID, f.Location.Path, f.Location.ByteStart, f.Location.ByteEnd}
+		if observed[key] {
+			result.DuplicateFindings++
+		}
+
+		observed[key] = true
+
 		if !seen[f.RuleID] {
 			result.Rules = append(result.Rules, f.RuleID)
 			seen[f.RuleID] = true

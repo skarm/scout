@@ -2,6 +2,7 @@ package configuration
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -15,4 +16,13 @@ func FuzzRegistryVersionWildcard(f *testing.F) {
 			t.Fatalf("wildcard %q: got %v want %v", s, got, want)
 		}
 	})
+}
+
+func TestContainerPins(t *testing.T) {
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	for ref, want := range map[string]bool{"demo:1.0.0": false, "demo:latest": false, "demo" + digest: true, "demo:1" + digest: true, "demo" + digest + "0": false, "demo@sha256:bad": false, "demo@other" + digest: false} {
+		if pinnedContainerDigest(ref) != want {
+			t.Errorf("pin classification %q", ref)
+		}
+	}
 }

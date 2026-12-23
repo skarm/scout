@@ -167,25 +167,14 @@ func acceptAnalyzerResult(ctx context.Context, out *outcome, rule report.Rule, d
 
 	valid := out.appendMatches(rule, doc, result.Matches, byPath)
 
-	if result.Truncated {
-		if out.check.Status != report.OutcomeFailed {
-			out.check.Status = report.OutcomePartial
-		}
-
-		out.diagnostics = append(out.diagnostics, report.Diagnostic{
-			Code:         codeFindingLimit,
-			Path:         f.Metadata().Path,
-			Message:      rule.ID + ": additional matches omitted at the finding budget.",
-			AffectsScope: true,
-		})
-	}
+	out.recordLimit(rule.ID, f.Metadata().Path, result)
 
 	switch {
 	case failed || !valid:
 		out.fileStatuses[index] = report.OutcomeFailed
 	case cancelled:
 		out.cancelCheck(index)
-	case limited || result.Truncated:
+	case limited || result.Truncated || result.BundleLimited:
 		out.fileStatuses[index] = report.OutcomePartial
 	default:
 		out.fileStatuses[index] = report.OutcomeCompleted
@@ -241,4 +230,30 @@ func (out *outcome) appendMatches(rule report.Rule, doc document.File, matches [
 	}
 
 	return valid
+}
+
+func (out *outcome) recordLimit(id, path string, r check.Result) {
+	if !r.Truncated && !r.BundleLimited {
+		return
+	}
+
+	if out.check.Status != report.OutcomeFailed {
+		out.check.Status = report.OutcomePartial
+	}
+
+	if r.BundleLimited && !out.bundleGapReported {
+		out.bundleGapReported = true
+		out.diagnostics = append(out.diagnostics, report.Diagnostic{Code: "bundle_flow_incomplete", Message: id + ": some cross-file bindings or destinations could not be resolved.", AffectsScope: true})
+	}
+
+	if !r.Truncated {
+		return
+	}
+
+	code, message := codeFindingLimit, ": additional matches omitted at the finding budget."
+	if r.FlowLimited {
+		code, message = "language_flow_incomplete", ": control flow or value bindings could not be fully resolved."
+	}
+
+	out.diagnostics = append(out.diagnostics, report.Diagnostic{Code: code, Path: path, Message: id + message, AffectsScope: true})
 }

@@ -45,10 +45,11 @@ type Block struct {
 }
 
 type Result struct {
-	Blocks  []Block
-	Opaque  []source.Span
-	HTML    bool
-	Failure string
+	Blocks                         []Block
+	Opaque                         []source.Span
+	HTML                           bool
+	HasList, HasHeading, BlockHTML bool
+	Failure                        string
 }
 
 type rawBlock struct {
@@ -127,11 +128,22 @@ func ParseOpaque(ctx context.Context, original string, span source.Span) Result 
 }
 
 func parseRange(ctx context.Context, original string, span source.Span, inspectHTML, skill bool) Result {
-	p, _, failure := prepareMarkdown(ctx, original, span, inspectHTML)
+	p, root, failure := prepareMarkdown(ctx, original, span, inspectHTML)
 
 	result := Result{Failure: failure}
 	if p == nil {
 		return result
+	}
+
+	if root != nil {
+		for child := root.FirstChild(); child != nil; child = child.NextSibling() {
+			switch child.Kind() {
+			case ast.KindHeading:
+				result.HasHeading = true
+			case ast.KindList:
+				result.HasList = true
+			}
+		}
 	}
 
 	for _, raw := range p.blocks {
@@ -149,6 +161,10 @@ func parseRange(ctx context.Context, original string, span source.Span, inspectH
 		}
 
 		result.HTML = true
+		if html, ok := raw.node.(*ast.HTMLBlock); ok && html.HTMLBlockType != ast.HTMLBlockType7 {
+			result.BlockHTML = true
+		}
+
 		result.Opaque = append(result.Opaque, region)
 	}
 

@@ -90,7 +90,7 @@ func (b *bundleAnalysis) shellEndpoints(d document.File) {
 
 	err := shell.Observe(b.ctx, d, observers)
 	if err != nil {
-		b.gap = errors.Join(b.gap, err)
+		b.observerErr = errors.Join(b.observerErr, err)
 	}
 }
 

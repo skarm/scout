@@ -42,7 +42,7 @@ func (w *pyWalker) stateReady() bool {
 }
 
 func (w *pyWalker) stateWork() *pyStateWork {
-	return &pyStateWork{next: func() bool { return w.charge(0) }}
+	return &pyStateWork{next: w.chargeState}
 }
 
 func (w *pyWalker) contents(value pyValue) pyValue {

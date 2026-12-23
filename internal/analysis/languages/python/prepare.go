@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/skarm/scout/internal/analysis/analysisbudget"
+	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/parse"
@@ -77,12 +78,23 @@ func collectPythonInto(ctx context.Context, units []document.Unit, facts *python
 		}
 
 		facts.beginUnit()
-		walker := pyWalker{ctx: ctx, unit: unit, facts: facts}
+		walker := pyWalker{metered: analysisbudget.HasLimit(ctx), ctx: ctx, unit: unit, facts: facts}
 		walker.block(tree.Root.List(frontend.Body), newPyState(), 0)
+
+		for name, width := range walker.projections {
+			if walker.returnWidths[name] != width {
+				walker.limited = true
+			}
+		}
 
 		limited = limited || walker.limited
 		if walker.err != nil || walker.truncated {
-			facts.finish(walker.err, walker.truncated)
+			if walker.truncated && walker.err == nil {
+				walker.err = check.ErrOperationLimit
+			}
+
+			facts.finish(walker.err, false)
+
 			return
 		}
 
@@ -91,5 +103,7 @@ func collectPythonInto(ctx context.Context, units []document.Unit, facts *python
 		}
 	}
 
-	facts.finish(ctx.Err(), limited)
+	for _, rule := range facts.outputs {
+		rule.FinishFlow(ctx.Err(), limited)
+	}
 }

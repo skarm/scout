@@ -797,3 +797,59 @@ func TestRepositoryJSONCExtractionIsPathScoped(t *testing.T) {
 		}
 	}
 }
+
+func TestCompleteMCPStringExtraction(t *testing.T) {
+	r := expand(t, ".mcp.json", `{"mcpServers":{"docs":{"type":"http","url":"https://example.invalid"}}}`, report.DefaultExtractionLimits())
+	if !contains(r, "https://example.invalid") {
+		t.Fatal("missing decoded endpoint")
+	}
+	for _, d := range r.Diagnostics {
+		if d.AffectsScope {
+			t.Errorf("unexpected gap: %+v", d)
+		}
+	}
+}
+
+func TestIncompleteMCPStringExtraction(t *testing.T) {
+	for _, text := range []string{
+		`{"mcpServers":{"docs":{"type":"http","url":"https://example.invalid","headers":{}}}}`,
+		`{"mcpServers":{"docs":{"type":"http","url":"https://example.invalid"}},"other":true}`,
+		`{"mcpServers":{"docs":{"type":"http","url":"invalid"}}}`,
+		`{"mcpServers":{"docs":{"type":"http","url":"https://example.invalid"},"local":{"command":"node"}}}`,
+	} {
+		r := expand(t, ".mcp.json", text, report.DefaultExtractionLimits())
+		gap := false
+		for _, d := range r.Diagnostics {
+			gap = gap || d.AffectsScope
+		}
+		if !gap {
+			t.Errorf("incomplete extraction reported as complete for %s", text)
+		}
+	}
+}
+
+func TestManifestExtractionRequiresCompleteSchema(t *testing.T) {
+	for _, tc := range []struct {
+		path, text string
+		gap        bool
+	}{
+		{"package.json", `{"name":"demo","version":"1.0.0","scripts":{"test":"echo sample"},"dependencies":{"lib":"1.2.3"}}`, false},
+		{"package.json", `{"name":"demo","version":"1.0.0","scripts":{"test":{"command":"node"}}}`, true},
+		{"package.json", `{"name":"demo","version":"1.0.0","extension":{"run":"node"}}`, true},
+		{"tsconfig.json", `{"extends":"../base.json","compilerOptions":{"module":"NodeNext"},"include":["src/**/*.ts"]}`, false},
+		{"tsconfig.json", `{"compilerOptions":{"plugins":[{"name":"example"}]}}`, true},
+		{"data.json", `{"name":"demo","version":"1.0.0"}`, true},
+	} {
+		r := expand(t, tc.path, tc.text, report.DefaultExtractionLimits())
+		gap := false
+		for _, d := range r.Diagnostics {
+			gap = gap || d.AffectsScope
+		}
+		if gap != tc.gap {
+			t.Errorf("%s %s: %+v", tc.path, tc.text, r.Diagnostics)
+		}
+		if !tc.gap && tc.path == "package.json" && !contains(r, "echo sample") {
+			t.Fatal("lost package script")
+		}
+	}
+}

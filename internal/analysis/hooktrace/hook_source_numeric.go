@@ -14,6 +14,7 @@ const (
 type hookVariableKind uint8
 
 type hookVariableFact struct {
+	literalArray   *shellsyntax.Word
 	utilities      *shellsyntax.Command
 	fixedArraySize int
 	kind           hookVariableKind
@@ -39,6 +40,10 @@ func (fact hookVariableFact) indexedArray() bool {
 
 // Different initializers can still agree on the element type or length.
 func (fact hookVariableFact) joinArray(other hookVariableFact) hookVariableFact {
+	if fact.literalArray != other.literalArray {
+		fact.literalArray = nil
+	}
+
 	if fact.kind != other.kind {
 		fact.kind = hookIndexedArray
 	}
@@ -418,7 +423,12 @@ func (s *hookSourceState) markDecimal(name string) {
 
 func (s *hookSourceState) markAssignmentKind(assignment shellsyntax.Assignment, kind hookVariableKind) {
 	fact := hookVariableFact{kind: kind}
+
 	if assignment.Value != nil && assignment.Value.IndexedArray {
+		if v := assignment.Value; v.LiteralElements && !v.ArrayAppend && len(v.ArrayWords) > 0 && v.FixedArraySize == len(v.ArrayWords)+1 {
+			fact.literalArray = v
+		}
+
 		fact.fixedArraySize = assignment.Value.FixedArraySize
 		fact.nonemptyArray = fact.fixedArraySize > 1
 		fact.notifierAction = hookNotifierAction(assignment.Value.ArrayWords)

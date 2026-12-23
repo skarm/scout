@@ -10,13 +10,22 @@ import (
 
 const (
 	maxRequiredLiteralGroups = 16
+	maxLiteralChoices        = 64
 )
 
-// PatternFilter checks necessary conditions for an RE2 match. Every accepted input
-// still goes through the original RE2 expression, guards and source mapping.
-// Only the ASCII variant can discard alternatives impossible on ASCII input.
+// PatternFilter checks necessary conditions for an RE2 match. Every accepted
+// input still goes through the original expression, guards and source mapping.
 type PatternFilter struct {
-	ascii, universal [][]string
+	ascii, universal *condition
+}
+
+// An internal node requires all children for concatenation or any child for
+// alternation. A leaf checks a literal and any proven adjacent separators.
+type condition struct {
+	literal       string
+	children      []*condition
+	anyOf         bool
+	before, after bool
 }
 
 // NewPatternFilter derives mandatory literals. A nil filter always allows
@@ -27,42 +36,12 @@ func NewPatternFilter(expression string) *PatternFilter {
 		return nil
 	}
 
-	filter := PatternFilter{ascii: requiredLiteralGroups(tree, true), universal: requiredLiteralGroups(tree, false)}
-	if len(filter.ascii) == 0 && len(filter.universal) == 0 {
+	filter := PatternFilter{ascii: required(tree, true, false, false), universal: required(tree, false, false, false)}
+	if filter.ascii == nil && filter.universal == nil {
 		return nil
 	}
 
 	return &filter
-}
-
-// A concatenation must satisfy each mandatory group. Within a group any
-// alternative suffices. Keep only a bounded subset: omitting a condition can
-// admit extra RE2 work, but can never suppress a match.
-func requiredLiteralGroups(tree *syntax.Regexp, ascii bool) [][]string {
-	switch tree.Op {
-	case syntax.OpCapture, syntax.OpPlus:
-		return requiredLiteralGroups(tree.Sub[0], ascii)
-	case syntax.OpRepeat:
-		if tree.Min > 0 {
-			return requiredLiteralGroups(tree.Sub[0], ascii)
-		}
-	case syntax.OpConcat:
-		var groups [][]string
-		for _, child := range tree.Sub {
-			groups = append(groups, requiredLiteralGroups(child, ascii)...)
-			if len(groups) >= maxRequiredLiteralGroups {
-				return groups[:maxRequiredLiteralGroups]
-			}
-		}
-
-		return groups
-	default:
-		if literals := requiredLiterals(tree, ascii); len(literals) > 0 {
-			return [][]string{literals}
-		}
-	}
-
-	return nil
 }
 
 // Allows checks text returned by FoldPattern. Unavailable views (such
@@ -72,75 +51,170 @@ func (filter *PatternFilter) Allows(text string, ascii bool) bool {
 		return true
 	}
 
-	groups := filter.universal
 	if ascii {
-		groups = filter.ascii
+		return filter.ascii.allows(text)
 	}
 
-	for _, literals := range groups {
-		if !containsPatternLiteral(text, literals) {
-			return false
-		}
-	}
-
-	return true
+	return filter.universal.allows(text)
 }
 
-func requiredLiterals(tree *syntax.Regexp, ascii bool) []string {
-	switch tree.Op {
-	case syntax.OpLiteral:
-		if !ascii && len(tree.Rune) > 0 {
-			folded, _ := FoldPattern(string(tree.Rune))
-			return []string{folded}
-		}
+func (c *condition) allows(text string) bool {
+	return c == nil || c.earliestEnd(text, 0) >= 0
+}
 
-		return asciiLiteral(tree.Rune)
-	case syntax.OpCapture, syntax.OpPlus:
-		return requiredLiterals(tree.Sub[0], ascii)
-	case syntax.OpRepeat:
-		if tree.Min > 0 {
-			return requiredLiterals(tree.Sub[0], ascii)
-		}
-	case syntax.OpConcat:
-		var best []string
+// Return a lower bound on the end of any match, or -1 when impossible.
+// Starting the next search at the earliest possible end preserves every
+// later candidate. Offsets refer only to folded text, never to evidence.
+func (c *condition) earliestEnd(text string, start int) int {
+	if c.literal != "" {
+		return c.literalEnd(text, start)
+	}
 
-		for _, child := range tree.Sub {
-			literals := requiredLiterals(child, ascii)
-			if literalScore(literals) > literalScore(best) {
-				best = literals
+	if c.anyOf {
+		best := -1
+
+		for _, child := range c.children {
+			end := child.earliestEnd(text, start)
+			if end >= 0 && (best < 0 || end < best) {
+				best = end
 			}
 		}
 
 		return best
-	case syntax.OpAlternate:
-		const maxLiteralChoices = 64
+	}
 
-		var choices []string
+	for _, child := range c.children {
+		start = child.earliestEnd(text, start)
+		if start < 0 {
+			break
+		}
+	}
 
-		for _, child := range tree.Sub {
-			if ascii && !canMatchASCII(child) {
-				continue
-			}
+	return start
+}
 
-			literals := requiredLiterals(child, ascii)
-			if len(literals) == 0 || len(choices)+len(literals) > maxLiteralChoices {
-				return nil
-			}
+const separators = " \t\r\n\f\v"
 
-			choices = append(choices, literals...)
+func (c *condition) literalEnd(text string, start int) int {
+	// Bound work on repetitive text. Advance by one byte so overlapping
+	// occurrences remain eligible. Drop this constraint if the cap is hit.
+	const maxOccurrences = 64
+
+	pos := start
+	for range maxOccurrences {
+		offset := strings.Index(text[pos:], c.literal)
+		if offset < 0 {
+			return -1
 		}
 
-		return choices
-	default:
-		// Other regexp operations prove no mandatory literal.
-		return nil
+		i := pos + offset
+
+		end := i + len(c.literal)
+		if (!c.before || i > 0 && strings.IndexByte(separators, text[i-1]) >= 0) &&
+			(!c.after || end < len(text) && strings.IndexByte(separators, text[end]) >= 0) {
+			return end
+		}
+
+		pos = i + 1
+	}
+
+	return start
+}
+
+// Only require whitespace when every rune in a mandatory character class
+// belongs to this set. Folding leaves these bytes unchanged.
+func separator(tree *syntax.Regexp) bool {
+	switch tree.Op {
+	case syntax.OpPlus, syntax.OpCapture:
+		return separator(tree.Sub[0])
+	case syntax.OpRepeat:
+		return tree.Min > 0 && separator(tree.Sub[0])
+	case syntax.OpCharClass:
+		for i := 0; i < len(tree.Rune); i += 2 {
+			lo, hi := tree.Rune[i], tree.Rune[i+1]
+			if !(lo >= '\t' && hi <= '\r' || lo == ' ' && hi == ' ') {
+				return false
+			}
+		}
+
+		return true
+	}
+
+	return false
+}
+
+func required(tree *syntax.Regexp, ascii, before, after bool) *condition {
+	switch tree.Op {
+	case syntax.OpLiteral:
+		literal, _ := FoldPattern(string(tree.Rune))
+		if literal != "" {
+			return &condition{literal: literal, before: before, after: after}
+		}
+	case syntax.OpCapture:
+		return required(tree.Sub[0], ascii, before, after)
+	case syntax.OpPlus, syntax.OpRepeat:
+		// The first occurrence need not be the last one.
+		if tree.Op == syntax.OpPlus || tree.Min > 0 {
+			return required(tree.Sub[0], ascii, before, false)
+		}
+	case syntax.OpConcat, syntax.OpAlternate:
+		return combineConditions(tree, ascii, before, after)
 	}
 
 	return nil
 }
 
-// Filters run only on ASCII input. An alternative requiring a non-ASCII
-// literal cannot match that input and need not disable its siblings' hints.
+func combineConditions(tree *syntax.Regexp, ascii, before, after bool) *condition {
+	group := &condition{anyOf: tree.Op == syntax.OpAlternate}
+	for i, child := range tree.Sub {
+		left, right := before, after
+
+		if group.anyOf {
+			if ascii && !canMatchASCII(child) {
+				continue
+			}
+
+			if len(group.children) >= maxLiteralChoices {
+				return nil
+			}
+		} else {
+			if i > 0 {
+				left = separator(tree.Sub[i-1])
+			}
+
+			if i+1 < len(tree.Sub) {
+				right = separator(tree.Sub[i+1])
+			}
+		}
+
+		part := required(child, ascii, left, right)
+		if part == nil {
+			// A single unrestricted alternative defeats the whole OR.
+			if group.anyOf {
+				return nil
+			}
+
+			continue
+		}
+
+		group.children = append(group.children, part)
+		if !group.anyOf && len(group.children) >= maxRequiredLiteralGroups {
+			break
+		}
+	}
+
+	switch len(group.children) {
+	case 0:
+		return nil
+	case 1:
+		return group.children[0]
+	default:
+		return group
+	}
+}
+
+// Only the ASCII filter may discard alternatives that require non-ASCII
+// input. The universal filter must retain them.
 // This is a conservative possibility check, not a replacement for RE2.
 func canMatchASCII(tree *syntax.Regexp) bool {
 	switch tree.Op {
@@ -192,54 +266,4 @@ func hasASCIIFold(r rune) bool {
 	}
 
 	return false
-}
-
-func literalScore(literals []string) int {
-	if len(literals) == 0 {
-		return 0
-	}
-
-	score := len(literals[0])
-	for _, literal := range literals[1:] {
-		score = min(score, len(literal))
-	}
-
-	return score
-}
-
-func containsPatternLiteral(text string, literals []string) bool {
-	if len(literals) == 0 {
-		return true
-	}
-
-	for _, literal := range literals {
-		if strings.Contains(text, literal) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func asciiLiteral(runes []rune) []string {
-	// A non-ASCII literal can still have a mandatory ASCII substring.
-	longest, start := "", 0
-
-	for i := 0; i <= len(runes); i++ {
-		if i < len(runes) && runes[i] < utf8.RuneSelf {
-			continue
-		}
-
-		if i-start > len(longest) {
-			longest = strings.ToLower(string(runes[start:i]))
-		}
-
-		start = i + 1
-	}
-
-	if longest != "" {
-		return []string{longest}
-	}
-
-	return nil
 }

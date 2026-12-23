@@ -82,6 +82,10 @@ type Result struct {
 	// Truncated reports a retention or analysis limit; existing matches remain
 	// available.
 	Truncated bool
+	// FlowLimited distinguishes unresolved values from a full match buffer.
+	FlowLimited bool
+	// BundleLimited refers to one shared pass over all files.
+	BundleLimited bool
 }
 
 // Analyzer implementations are trusted scanner code, NOT sandboxed plugins.

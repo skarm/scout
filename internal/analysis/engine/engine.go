@@ -34,10 +34,11 @@ type Engine struct {
 	workers    int
 }
 type outcome struct {
-	findings     []report.Finding
-	check        report.Check
-	diagnostics  []report.Diagnostic
-	fileStatuses []string
+	findings          []report.Finding
+	check             report.Check
+	diagnostics       []report.Diagnostic
+	fileStatuses      []string
+	bundleGapReported bool
 }
 
 // RunOptions contains validated per-target configuration and borrowed services

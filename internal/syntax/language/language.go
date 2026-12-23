@@ -213,6 +213,12 @@ func Detect(name, data string) []Hint {
 
 	prefix = strings.TrimPrefix(prefix, "\ufeff")
 	if hint, ok := Shebang(strings.TrimPrefix(data, "\ufeff")); ok {
+		// Node is a compatible launcher for typed source. Keep its
+		// provenance without scheduling a second, JavaScript-only parse.
+		if hint.Language == JavaScript && Normalize(ext) == TypeScript {
+			hint.Language = TypeScript
+		}
+
 		add(hint.Language, hint.Basis)
 	}
 

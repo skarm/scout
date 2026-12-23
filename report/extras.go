@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -80,14 +81,11 @@ func writeVulnerabilityExtras(b *strings.Builder, r Analysis, q func(string) str
 			}
 		}
 
+		byID := dependencyIndex(r.Dependencies.Declarations)
 		for _, v := range r.Vulnerabilities.Matches {
 			packages := make([]string, 0, len(v.DependencyIDs))
 			for _, id := range v.DependencyIDs {
-				label := coordinates[id]
-				if label == "" {
-					label = id
-				}
-
+				label := advisoryLabel(id, coordinates, byID)
 				packages = append(packages, label)
 			}
 
@@ -116,4 +114,47 @@ func writeAdvisoryDetail(b *strings.Builder, v Vulnerability, q func(string) str
 	if v.Severity != "" || v.Summary != "" || len(v.Aliases) > 0 {
 		_, _ = fmt.Fprintf(b, "Advisory details (%s): %s %s\n\n", q(string(v.Severity)), q(v.Summary), q(strings.Join(v.Aliases, ", ")))
 	}
+}
+
+// Bound traversal even for reports supplied by external callers.
+func npmAdvisoryPath(d Dependency, byID map[string]Dependency) string {
+	var names []string
+	for len(names) < 32 && d.NPMParentID != "" {
+		parent, ok := byID[d.NPMParentID]
+		if !ok || parent.Source.Path != d.Source.Path || parent.Source.SHA256 != d.Source.SHA256 || parent.Ecosystem != EcosystemNPM {
+			break
+		}
+
+		names = append(names, parent.Module+"@"+parent.DeclaredVersion)
+		if parent.Directness == "direct" {
+			slices.Reverse(names)
+			return " via " + strings.Join(names, " -> ")
+		}
+
+		d = parent
+	}
+
+	return " (indirect, path unknown)"
+}
+
+func dependencyIndex(declarations []Dependency) map[string]Dependency {
+	byID := make(map[string]Dependency, len(declarations))
+	for _, d := range declarations {
+		byID[d.ID] = d
+	}
+
+	return byID
+}
+
+func advisoryLabel(id string, coordinates map[string]string, byID map[string]Dependency) string {
+	label := coordinates[id]
+	if label == "" {
+		label = id
+	}
+
+	if d := byID[id]; d.Ecosystem == EcosystemNPM && d.Directness == "indirect" {
+		label += npmAdvisoryPath(d, byID)
+	}
+
+	return label
 }

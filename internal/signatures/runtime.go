@@ -124,6 +124,10 @@ func (r *Runtime) checkParallel(ctx context.Context, inputs []Input) (Report, er
 			for i := range jobs {
 				select {
 				case <-ctx.Done():
+					if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+						result.Outcomes[i].Status = scanreport.OutcomeDeadline
+					}
+
 					continue
 				case session := <-r.available:
 					scanInput(ctx, session, inputs[i], r.options.Timeout, &result.Outcomes[i], result.Engine)

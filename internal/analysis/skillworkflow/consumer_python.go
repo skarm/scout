@@ -94,6 +94,8 @@ func pythonConsumerLayout(code string, body []*frontend.Node) bool {
 func pythonKeyCheck(code string, check *frontend.Node) (object, key *frontend.Node) {
 	value := check.Child(frontend.FieldValue)
 	switch {
+	case check.Kind() == frontend.Assert && len(check.List(frontend.Targets)) == 1 && value.Kind() == frontend.Compare && value.String(frontend.Op) == "in":
+		return value.Child(frontend.Right), value.Child(frontend.Left)
 	case check.Kind() == frontend.Assert && len(check.List(frontend.Targets)) == 1 &&
 		value.Kind() == frontend.UnsupportedExpression:
 		parts := value.List(frontend.Body)

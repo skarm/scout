@@ -158,7 +158,7 @@ var nodeSchemas = [...]nodeSchema{
 	AsyncWith: {name: "AsyncWith", fields: []fieldSpec{listField(Body), listField(Items)}},
 	WithItem:  {name: "withitem", fields: []fieldSpec{childField(ContextExpr), childField(OptionalVars)}},
 	Return:    {name: "Return", fields: []fieldSpec{childField(FieldValue), listField(Targets)}},
-	raise: {
+	Raise: {
 		name:   "Raise",
 		fields: []fieldSpec{childField(FieldValue), listField(Targets), childField(exc), childField(cause)},
 	},
@@ -202,6 +202,11 @@ var nodeSchemas = [...]nodeSchema{
 		name:   "ExceptHandler",
 		fields: []fieldSpec{listField(Body), childField(Test), textField(FieldName)},
 	},
+	GenericType:           {name: "GenericType", fields: []fieldSpec{listField(Values)}},
+	TypeArguments:         {name: "TypeArguments", fields: []fieldSpec{listField(Values)}},
+	UnionType:             {name: "UnionType", fields: []fieldSpec{listField(Values)}},
+	ComparisonChain:       {name: "ComparisonChain", fields: []fieldSpec{listField(Values), {kind: Op, shapes: shape(valueStrings)}}},
+	SliceExpression:       {name: "SliceExpression", fields: []fieldSpec{listField(Values)}},
 	UnsupportedExpression: {name: "UnsupportedExpression", fields: []fieldSpec{listField(Body), listField(Values)}},
 	UnsupportedStatement:  {name: "UnsupportedStatement", fields: []fieldSpec{listField(Body)}},
 }
@@ -251,7 +256,7 @@ const (
 	AsyncWith
 	WithItem
 	Return
-	raise
+	Raise
 	Assert
 	Delete
 	Pass
@@ -271,6 +276,11 @@ const (
 	UnsupportedExpression
 	UnsupportedStatement
 	Compare
+	GenericType
+	TypeArguments
+	UnionType
+	SliceExpression
+	ComparisonChain
 )
 
 // FieldKind is a structural selector, not an arbitrary property name. The schema

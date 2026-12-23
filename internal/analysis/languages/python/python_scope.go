@@ -119,7 +119,7 @@ func (s *pyState) resolve(name string) string {
 	}
 
 	switch name {
-	case "exec", "eval", "compile", "__import__", "getattr", "vars", "input", "open", "str", "bytes", "bytearray", "repr", "dict", "list", "tuple", "set", "len", "print", "staticmethod", "classmethod", "object", "super":
+	case "exec", "eval", "compile", "__import__", "getattr", "vars", "input", "open", "str", "bytes", "bytearray", "repr", "dict", "list", "tuple", "set", "len", "print", "staticmethod", "classmethod", "object", "super", "Exception", "BaseException":
 		return name
 	}
 
@@ -179,20 +179,69 @@ func (w *pyWalker) storeSubscript(target *frontend.Node, base, index, v pyValue,
 	if mapping := base.mapping(); mapping != nil {
 		if key, ok := reflectionKey(index, target.Child(frontend.Slice)); ok && len(mapping.entries) < maxDictionaryEntries {
 			mapping.entries[key] = transformed(v, statement)
+		} else if !ok && len(mapping.entries) < maxDictionaryEntries && v.meaning == nil {
+			// A dynamic string key may overwrite any existing entry. Keep the
+			// union of possible origins and invalidate exact identities.
+			for k, previous := range mapping.entries {
+				if !w.chargeState() {
+					return
+				}
+
+				if previous.function() != nil || previous.symbol() != "" {
+					w.limited = true
+				}
+
+				mapping.entries[k] = joinPy(previous, v)
+			}
+
+			mapping.entries[unknownMappingKey] = joinPy(mapping.entries[unknownMappingKey], v)
 		} else {
 			w.limited = true
 		}
 	}
 }
 
+// Invalid UTF-8 cannot collide with a decoded Python string.
+const unknownMappingKey = "\xff"
+
+func splitResult(n *frontend.Node) bool {
+	if n.Kind() != frontend.Call {
+		return false
+	}
+
+	f := n.Child(frontend.Func)
+
+	return f.Kind() == frontend.Attribute && (f.String(frontend.Attr) == "split" || f.String(frontend.Attr) == "rsplit")
+}
+
 func (w *pyWalker) assignSequence(target *frontend.Node, v pyValue, s *pyState, statement *frontend.Node) {
 	items := target.List(frontend.Elts)
 	for i, n := range items {
-		item := pyValue{}
+		item := joinPy(v)
 		if len(items) == len(v.elements()) && len(items) <= maxSequenceItems {
 			item = v.elements()[i]
-		} else {
-			w.limited = true
+		} else if splitResult(statement.Child(frontend.FieldValue)) {
+			receiver := statement.Child(frontend.FieldValue).Child(frontend.Func).Child(frontend.FieldValue)
+			if receiver.Kind() != frontend.Constant {
+				item.meaning = pyUnresolvedItem{}
+			}
+		} else if statement.Kind() != frontend.For && statement.Kind() != frontend.AsyncFor {
+			call := statement.Child(frontend.FieldValue)
+			if call.Kind() == frontend.Call && call.Child(frontend.Func).Kind() == frontend.Name && len(w.frames) == 1 && len(v.elements()) == 0 {
+				name := call.Child(frontend.Func).String(frontend.ID)
+
+				if w.projections == nil {
+					w.projections = map[string]int{}
+				}
+
+				if width, ok := w.projections[name]; ok && width != len(items) {
+					w.limited = true
+				}
+
+				w.projections[name] = len(items)
+			} else {
+				w.limited = true
+			}
 		}
 
 		w.assign(n, item, s, statement)

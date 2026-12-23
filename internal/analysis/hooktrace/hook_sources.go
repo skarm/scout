@@ -808,6 +808,8 @@ func hookSourceAssignment(cmd *shellsyntax.Command, state hookSourceState) bool 
 }
 
 func (w *hookSourceWalk) simpleStatement(e *File, view source.View, cmd *shellsyntax.Command, chain []report.SourceRef, entrypoint bool, state *hookSourceState) bool {
+	cmd = expandLiteralCommandArray(cmd, state)
+
 	name, literal := cmd.Words[0].Literal()
 	if continued, handled := w.dispatchKnownCommand(e, view, cmd, chain, state, name, literal); handled {
 		return continued
@@ -2067,4 +2069,26 @@ func (w *hookSourceWalk) gap(ref report.SourceRef, code, message string) {
 		trace.seen[diagnostic] = struct{}{}
 		trace.sources.Diagnostics = append(trace.sources.Diagnostics, diagnostic)
 	}
+}
+
+// Only a standalone quoted expansion preserves one argument per element.
+func expandLiteralCommandArray(cmd *shellsyntax.Command, state *hookSourceState) *shellsyntax.Command {
+	if !state.explicitBash || len(cmd.Words[0].Parts) != 1 {
+		return cmd
+	}
+
+	part := cmd.Words[0].Parts[0]
+	if !part.Quoted || part.Kind != shellsyntax.PartParameterArrayAll {
+		return cmd
+	}
+
+	value := state.kinds[part.Text].literalArray
+	if value == nil {
+		return cmd
+	}
+
+	expanded := *cmd
+	expanded.Words = append(slices.Clone(value.ArrayWords), cmd.Words[1:]...)
+
+	return &expanded
 }

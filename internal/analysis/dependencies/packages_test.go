@@ -320,3 +320,55 @@ func TestRequirementsSourcesConstrainPublicAdvisories(t *testing.T) {
 		})
 	}
 }
+
+func TestNPMShortestDeclaredPaths(t *testing.T) {
+	const a = `"node_modules/a":{"version":"1.0.0","dependencies":{"shared":"*","child":"2"}}`
+	const b = `"node_modules/b":{"version":"1.0.0","dependencies":{"shared":"*","child":"1"}}`
+	for _, siblings := range []string{a + "," + b, b + "," + a} {
+		src := `{"lockfileVersion":3,"packages":{"":{"dependencies":{"a":"1","b":"1"}},` + siblings + `,
+ "node_modules/shared":{"version":"1.0.0","dependencies":{"a":"1","leaf":"1"}},
+ "node_modules/leaf":{"version":"1.0.0","dependencies":{"shared":"*"}},
+ "node_modules/a/node_modules/child":{"version":"2.0.0"},
+ "node_modules/child":{"version":"1.0.0"},
+ "node_modules/orphan":{"version":"1.0.0"}}}`
+		docs := document.PrepareAll(t.Context(), []artifact.File{artifact.NewFile("package-lock.json", []byte(src), false)})
+		deps := dependencies.Collect(t.Context(), docs)
+		byName := map[string]report.Dependency{}
+		for _, d := range deps.Declarations {
+			byName[d.Module+"@"+d.DeclaredVersion] = d
+		}
+		if len(byName) != 7 {
+			t.Fatalf("inventory: %+v", deps)
+		}
+		for child, parent := range map[string]string{"a@1.0.0": "", "b@1.0.0": "", "shared@1.0.0": "a@1.0.0", "leaf@1.0.0": "shared@1.0.0", "child@1.0.0": "b@1.0.0", "child@2.0.0": "a@1.0.0", "orphan@1.0.0": ""} {
+			if byName[child].ID == "" || byName[child].NPMParentID != byName[parent].ID {
+				t.Errorf("%s expected parent %q: %+v", child, parent, byName[child])
+			}
+		}
+	}
+}
+
+func TestNPMPathDepthDoesNotDropCoordinates(t *testing.T) {
+	var lock strings.Builder
+	lock.WriteString(`{"lockfileVersion":3,"packages":{"":{"dependencies":{"p0":"1"}}`)
+	for i := 0; i <= 34; i++ {
+		fmt.Fprintf(&lock, `,"node_modules/p%d":{"version":"1.0.0","dependencies":{"p%d":"1"}}`, i, i+1)
+	}
+	lock.WriteString("}}")
+	docs := document.PrepareAll(t.Context(), []artifact.File{artifact.NewFile("package-lock.json", []byte(lock.String()), false)})
+	deps := dependencies.Collect(t.Context(), docs)
+	if len(deps.Declarations) != 35 {
+		t.Fatalf("got %d coordinates", len(deps.Declarations))
+	}
+	for i, d := range deps.Declarations {
+		if d.Module != fmt.Sprintf("p%d", i) {
+			t.Fatalf("unexpected slot %q", d.Module)
+		}
+		if i > 0 && i <= 32 && d.NPMParentID != deps.Declarations[i-1].ID {
+			t.Errorf("missing parent at depth %d", i)
+		}
+		if i > 32 && (d.NPMParentID != "" || d.Directness != "indirect") {
+			t.Errorf("invalid bounded path: %+v", d)
+		}
+	}
+}

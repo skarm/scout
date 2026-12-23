@@ -381,3 +381,13 @@ func TestExecutionDistinguishesAdmissionFromCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestIncompleteRateIncludesAmbiguousCases(t *testing.T) {
+	var m evaluation.Metrics
+	evaluation.AddForTest(&m, evaluation.Result{Label: "ambiguous", Completeness: "partial"})
+	evaluation.AddForTest(&m, evaluation.Result{Label: "benign", Completeness: "complete", DuplicateFindings: 2})
+	evaluation.FinishForTest(&m)
+	if m.IncompleteRate == nil || *m.IncompleteRate != 0.5 || m.Observations != 2 || m.DuplicateFindings != 2 {
+		t.Fatalf("metrics: %+v", m)
+	}
+}

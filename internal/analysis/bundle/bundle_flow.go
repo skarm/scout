@@ -13,28 +13,42 @@ import (
 )
 
 const (
-	maxBundleEvalDepth   = 64
-	maxBundleCallDepth   = 48
-	maxActiveBundleCalls = 8
+	maxBundleEvalDepth   = 128
+	maxBundleCallDepth   = 96
+	maxActiveBundleCalls = 16
 	maxBundleRelatedRefs = 6
 	maxBundleParameters  = 1024
 	maxBundleConcatBytes = 4096
 )
 
 type bundleValue struct {
+	branch            *bundleNode // Set only on the conditional scope marker.
+	fields            map[string]bundleValue
+	closure           map[string]bundleValue
+	methods           *classMembers
+	request           *requestState
+	thrown            bool
+	pending           bool
+	projected         bool
+	initializer       *bundleFunction
 	secret, remote    *report.SourceRef
 	function          *bundleFunction
 	module            *bundleProgram
+	resolver          *bundleResolver
+	resolverReceiver  *bundleNode
+	origin            string
 	name, text        string
 	refs              []report.SourceRef
 	items             []bundleValue
+	parameter         bool
+	optional          bool
+	instance          bool
 	known             bool
 	remoteKind        uint8 // 1=response object; 2=body bytes/text; 3=body reader method
+	unbound           bool
 	uncertainFunction bool
 	containsFunctions bool
 	returned          bool // Control flow within a function; cleared at call boundaries.
-	resolver          *bundleResolver
-	resolverReceiver  *bundleNode
 }
 
 func (v bundleValue) hasCallableIdentity() bool {
@@ -53,7 +67,7 @@ func (b *bundleAnalysis) inspectProgram(p *bundleProgram) {
 			return
 		}
 
-		b.callFunction(p.functions[key], nil, 0)
+		b.callClosure(p.functions[key], nil, nil, 0)
 
 		if b.globalWriteStop {
 			// A hypothetical standalone invocation must not abort independent
@@ -128,6 +142,19 @@ func (b *bundleAnalysis) localModule(p *bundleProgram, imp bundleImport) *bundle
 		candidates = []string{rel + ".py", path.Join(rel, "__init__.py")}
 	} else {
 		candidates = []string{rel}
+		// NodeNext source imports use the emitted extension. Consider both
+		// source and emitted files, keeping ambiguity explicit if both exist.
+		if p.language == language.TypeScript {
+			switch path.Ext(rel) {
+			case ".js":
+				candidates = append(candidates, strings.TrimSuffix(rel, ".js")+".ts", strings.TrimSuffix(rel, ".js")+".tsx")
+			case ".mjs":
+				candidates = append(candidates, strings.TrimSuffix(rel, ".mjs")+".mts")
+			case ".cjs":
+				candidates = append(candidates, strings.TrimSuffix(rel, ".cjs")+".cts")
+			}
+		}
+
 		if path.Ext(rel) == "" {
 			for _, ext := range []string{".js", ".ts", ".mjs", ".mts", ".tsx", ".jsx"} {
 				candidates = append(candidates, rel+ext)
@@ -155,6 +182,10 @@ func (b *bundleAnalysis) localModule(p *bundleProgram, imp bundleImport) *bundle
 
 func (b *bundleAnalysis) name(p *bundleProgram, name string, env map[string]bundleValue) bundleValue {
 	if v, ok := env[name]; ok {
+		if v.unbound {
+			b.gap = errors.New("read before local assignment")
+		}
+
 		return v
 	}
 
@@ -243,6 +274,8 @@ func mergeBundleValue(a, c bundleValue) bundleValue {
 	}
 
 	a.containsFunctions = a.containsFunctions || c.containsFunctions
+	a.pending = a.pending || c.pending
+	a.optional = a.optional || c.optional
 
 	if a.uncertainFunction || c.uncertainFunction {
 		a.uncertainFunction = true
@@ -292,7 +325,7 @@ func (b *bundleAnalysis) evalBlock(p *bundleProgram, nodes []*bundleNode, env ma
 			return bundleValue{}
 		}
 
-		if v.returned {
+		if v.returned || v.thrown {
 			return v
 		}
 	}
@@ -319,12 +352,65 @@ func (b *bundleAnalysis) eval(p *bundleProgram, n *bundleNode, env map[string]bu
 	}
 
 	switch n.kind {
+	case nodeTemplate:
+		v := b.evalAggregate(p, n, env, depth)
+		v.origin = n.text
+
+		return v
+	case nodePair:
+		return child(0)
+	case nodeSpread:
+		return b.evalValueNode(p, n, env, depth)
+	case nodeIteration:
+		seq := child(0)
+
+		if n.keys {
+			return bundleValue{}
+		}
+
+		if seq.hasCallableIdentity() {
+			b.gap = errors.New("iteration over callable values")
+		}
+
+		return bundleValue{secret: seq.secret, remote: seq.remote, remoteKind: seq.remoteKind, refs: seq.refs}
 	case nodeName:
 		return b.name(p, n.name, env)
 	case nodeLiteral:
 		return b.literalValue(p, n)
+	case nodeFields:
+		return b.initializeFields(p, n, env, env["this"], depth)
+	case nodeCaught:
+		if b.handler != nil {
+			return b.handler.value
+		}
+
+		return bundleValue{}
+	case nodeThrow:
+		v := child(0)
+		if b.handler != nil {
+			b.handler.value = mergeBundleValue(b.handler.value, v)
+			b.handler.exception = n.name
+		}
+
+		return bundleValue{thrown: true}
 	case nodeFunction:
-		return bundleValue{function: n.function}
+		v := bundleValue{function: n.function, methods: n.methods, initializer: n.initializer}
+		if n.methods != nil && len(n.children) > 0 {
+			return b.initializeFields(p, n, env, v, depth)
+		}
+
+		if n.function != nil && n.function.nested {
+			v.closure = env
+		}
+
+		return v
+	default:
+		return b.evalOperation(p, n, env, depth, child)
+	}
+}
+
+func (b *bundleAnalysis) evalOperation(p *bundleProgram, n *bundleNode, env map[string]bundleValue, depth int, child func(int) bundleValue) bundleValue {
+	switch n.kind {
 	case nodeImport:
 		return b.assignValue(p, n, env, b.importValue(p, n.imported))
 	case nodeAssign, nodeDeclare, nodeMutate:
@@ -370,7 +456,15 @@ func (b *bundleAnalysis) eval(p *bundleProgram, n *bundleNode, env map[string]bu
 		}
 
 		return v
+	case nodeGuard:
+		return b.evalGuard(p, n, env, depth)
+	case nodeTry:
+		return b.pythonTry(p, n, env, depth)
 	case nodeBranch:
+		if n.loop {
+			return b.evalLoop(p, n, env, depth)
+		}
+
 		return b.evalBranch(p, n, env, depth)
 	case nodeReturn, nodeAwait:
 		return b.evalValueNode(p, n, env, depth)
@@ -395,7 +489,7 @@ func (b *bundleAnalysis) evalPythonComparison(p *bundleProgram, n *bundleNode, e
 		result = mergeBundleValue(result, value)
 	}
 
-	if !stringsOnly {
+	if !stringsOnly && (result.remote != nil || result.secret != nil || result.hasCallableIdentity()) {
 		b.gap = errors.New("python rich comparison result is unresolved")
 		return result
 	}
@@ -439,11 +533,25 @@ func (b *bundleAnalysis) evalValueNode(p *bundleProgram, n *bundleNode, env map[
 
 func (b *bundleAnalysis) evalAggregate(p *bundleProgram, n *bundleNode, env map[string]bundleValue, depth int) bundleValue {
 	var v bundleValue
+	if n.kind == nodeArray {
+		v.items = make([]bundleValue, 0, len(n.children))
+	}
 
 	for _, child := range n.children {
 		x := b.eval(p, child, env, depth+1)
-		if n.kind == nodeAggregate && x.returned {
+		if n.kind == nodeAggregate && (x.returned || x.thrown) {
 			return x
+		}
+
+		if n.kind == nodeObject && child != nil && (child.kind == nodePair || child.kind == nodeName) && child.name != "" {
+			if v.fields == nil {
+				v.fields = map[string]bundleValue{}
+			}
+
+			v.fields[child.name] = x
+			if x.function != nil && !x.uncertainFunction {
+				continue
+			}
 		}
 
 		if (n.kind == nodeObject || n.kind == nodeArray) && x.hasCallableIdentity() {
@@ -476,6 +584,11 @@ func (b *bundleAnalysis) evalAssignment(p *bundleProgram, n *bundleNode, env map
 		v = b.eval(p, n.children[0], env, depth+1)
 	}
 
+	if len(n.unpack) > 0 {
+		b.unpackPython(p, n, env, v)
+		return bundleValue{}
+	}
+
 	return b.assignValue(p, n, env, v)
 }
 
@@ -501,8 +614,12 @@ func (b *bundleAnalysis) evalAssignmentGroup(p *bundleProgram, n *bundleNode, en
 	return bundleValue{}
 }
 
+func (v bundleValue) trackedBinding() bool {
+	return v.hasCallableIdentity() || v.sensitiveSymbol() || v.secret != nil || v.remote != nil || v.known || v.origin != "" || v.methods != nil || v.optional
+}
+
 func (b *bundleAnalysis) assignValue(p *bundleProgram, n *bundleNode, env map[string]bundleValue, v bundleValue) bundleValue {
-	if n.globalWrite && b.err == nil {
+	if n.globalWrite && b.err == nil && (n.name == "" || v.trackedBinding() || env[n.name].trackedBinding()) {
 		// Cross-frame global state is not modeled. Stop this evaluation before
 		// another frame can read a stale copied global value.
 		b.err = errors.New("script global binding writes are unresolved")
@@ -512,6 +629,11 @@ func (b *bundleAnalysis) assignValue(p *bundleProgram, n *bundleNode, env map[st
 
 		b.globalWriteStop = true
 
+		return bundleValue{}
+	}
+
+	if n.pattern != nil {
+		b.bindScriptPattern(p, n.pattern, v, env, 0)
 		return bundleValue{}
 	}
 
@@ -550,7 +672,13 @@ func (b *bundleAnalysis) assignValue(p *bundleProgram, n *bundleNode, env map[st
 		v.resolverReceiver = nil
 	}
 
-	if env["*conditional*"].known {
+	if branch := env["*conditional*"].branch; branch != nil && !previous.unbound {
+		// Back edges are joined with the entry state after the iteration.
+		// Flattened alternatives cannot establish which overwrite executes.
+		if !branch.loop && (previous.secret != nil && v.secret == nil || previous.remote != nil && v.remote == nil) {
+			b.gap = errors.New("conditional bundle provenance overwrite is unresolved")
+		}
+
 		v = b.conditionalAssignment(previous, v, exists)
 	}
 
@@ -562,24 +690,37 @@ func (b *bundleAnalysis) assignValue(p *bundleProgram, n *bundleNode, env map[st
 }
 
 func (b *bundleAnalysis) conditionalAssignment(previous, v bundleValue, exists bool) bundleValue {
-	if previous.secret != nil && v.secret == nil || previous.remote != nil && v.remote == nil {
-		// Flattened alternatives cannot establish which overwrite executes.
-		b.gap = errors.New("conditional bundle provenance overwrite is unresolved")
-	}
-
 	if exists && (!previous.known || !v.known || previous.text != v.text) {
 		v.text, v.known = "", false
 	}
 
 	if v.hasCallableIdentity() || previous.hasCallableIdentity() ||
-		v.name != previous.name && (v.hasSymbolicName() || previous.hasSymbolicName()) {
+		v.name != previous.name && (v.sensitiveSymbol() || previous.sensitiveSymbol()) {
 		b.gap = errors.New("conditional bundle function binding is unresolved")
 		v.function, v.module, v.name, v.uncertainFunction = nil, nil, "", true
 		v.resolver = nil
 		v.resolverReceiver = nil
 	}
 
+	if v.name != previous.name {
+		v.name = ""
+	}
+
 	return v
+}
+
+func (v bundleValue) sensitiveSymbol() bool {
+	if !v.hasSymbolicName() {
+		return false
+	}
+
+	root, _, _ := strings.Cut(v.name, ".")
+	switch root {
+	case "dns", "socket", "process", "os", "child_process", "fs", "net", "http", "https", "requests", "urllib", "fetch", "eval", "exec", "require", "vm":
+		return !strings.HasPrefix(v.name, "process.env.")
+	}
+
+	return bundleExecution(v.name)
 }
 
 func (b *bundleAnalysis) evalScope(p *bundleProgram, n *bundleNode, env map[string]bundleValue, depth int) bundleValue {
@@ -596,7 +737,19 @@ func (b *bundleAnalysis) evalScope(p *bundleProgram, n *bundleNode, env map[stri
 		b.bindValue(local, name, bundleValue{})
 	}
 
-	v := b.evalBlock(p, n.children, local, depth+1)
+	if n.catch && p.language != language.Python && b.handler != nil {
+		h := b.handler
+		b.handler = h.parent
+		b.bindScriptPattern(p, n.pattern, h.value, local, 0)
+	}
+
+	var v bundleValue
+	if n.comprehension {
+		v = b.evalAggregate(p, n, local, depth+1)
+	} else {
+		v = b.evalBlock(p, n.children, local, depth+1)
+	}
+
 	if !b.stateReady() {
 		return bundleValue{}
 	}
@@ -626,19 +779,47 @@ func (b *bundleAnalysis) evalBranch(p *bundleProgram, n *bundleNode, env map[str
 	}
 	// This source-inaccessible key marks writes in conditional blocks.
 	// Function alternatives cannot be represented by one function pointer.
-	local["*conditional*"] = bundleValue{known: true}
+	local["*conditional*"] = bundleValue{branch: n}
+
+	requests := &requestBranch{parent: b.requests}
+
+	b.requests = requests
+	defer func() { b.requests = requests.parent; requests.finish(b) }()
+
+	if n.handlesThrow {
+		outer := b.handler
+
+		b.handler = &exceptionHandler{parent: outer}
+		defer func() { b.handler = outer }()
+	}
 
 	var v bundleValue
 
-	for _, c := range n.children {
+	for i, c := range n.children {
+		if n.alternatives && i == 2 {
+			requests.alternative(b)
+		}
+
+		if n.kind == nodeGuard {
+			if i == 0 {
+				b.bindValue(local, n.name, bundleValue{known: true, text: n.text})
+			} else if current := local[n.name]; current.known && current.text == n.text {
+				b.bindValue(local, n.name, env[n.name])
+			}
+		}
+
 		x := b.eval(p, c, local, depth+1)
 		if b.err != nil {
 			return bundleValue{}
 		}
 
+		if x.thrown {
+			continue
+		}
+
 		if x.returned {
-			b.gap = errors.New("conditional bundle returns are unresolved")
-			local["*conditional-return*"] = bundleValue{known: true}
+			b.recordExit(local, x)
+			continue
 		}
 
 		if x.hasCallableIdentity() {
@@ -663,25 +844,44 @@ func (b *bundleAnalysis) evalBranch(p *bundleProgram, n *bundleNode, env map[str
 			env[name] = value
 		case "*conditional*":
 		default:
-			env[name] = mergeBundleValue(env[name], value)
+			if env[name].unbound && !value.unbound {
+				// Only the assigned path can reach a subsequent successful read.
+				env[name] = value
+			} else {
+				env[name] = joinBranchValue(env[name], value)
+			}
 		}
 	}
 
 	return v
 }
 
-func (b *bundleAnalysis) callFunction(fn *bundleFunction, args []bundleValue, depth int) bundleValue {
+func (b *bundleAnalysis) callClosure(fn *bundleFunction, args []bundleValue, closure map[string]bundleValue, depth int) bundleValue {
 	if fn == nil {
 		return bundleValue{}
 	}
 
-	if _, active := b.active[fn]; active || len(b.active) >= maxActiveBundleCalls || depth > maxBundleCallDepth {
+	cacheable := b.handler == nil && fn.cacheable(args, closure)
+	if summary, ok := b.summaries[fn]; cacheable && ok {
+		return summary
+	}
+
+	if len(b.recursion) >= maxActiveBundleCalls || depth > maxBundleCallDepth {
 		b.gap = errors.New("bundle call graph depth or recursion limit")
 		return bundleValue{}
 	}
 
-	b.active[fn] = struct{}{}
-	defer delete(b.active, fn)
+	if _, active := b.active[fn]; active {
+		if result, ok := b.recursiveResult(fn, args); ok {
+			return result
+		}
+	} else {
+		b.active[fn] = struct{}{}
+		defer delete(b.active, fn)
+	}
+
+	b.recursion = append(b.recursion, callFrame{fn: fn, args: args})
+	defer func() { b.recursion = b.recursion[:len(b.recursion)-1] }()
 
 	env := map[string]bundleValue{}
 
@@ -692,7 +892,7 @@ func (b *bundleAnalysis) callFunction(fn *bundleFunction, args []bundleValue, de
 		return bundleValue{}
 	}
 
-	if !copyBundleEntries(b, env, fn.program.globals) {
+	if !b.loadBindings(fn, env, closure) {
 		return bundleValue{}
 	}
 
@@ -701,31 +901,67 @@ func (b *bundleAnalysis) callFunction(fn *bundleFunction, args []bundleValue, de
 			return bundleValue{}
 		}
 
-		b.bindValue(env, name, bundleValue{uncertainFunction: fn.python != nil})
+		b.bindValue(env, name, bundleValue{unbound: fn.python != nil})
 	}
 
 	if fn.self != "" {
 		b.bindValue(env, fn.self, bundleValue{function: fn})
 	}
 
-	for i, name := range fn.params {
-		if !b.step() {
-			return bundleValue{}
-		}
-
-		if i < len(args) {
-			b.bindValue(env, name, args[i])
-		} else {
-			b.bindValue(env, name, bundleValue{})
-		}
-	}
+	b.bindParameters(fn, args, env, depth)
 
 	v := b.evalBlock(fn.program, fn.body, env, depth+1)
-	if env["*conditional-return*"].known {
-		return bundleValue{}
+	if earlier, ok := env["*conditional-return*"]; ok {
+		v = b.joinReturn(earlier, v)
 	}
 
 	v.returned = false
+
+	frame := b.recursion[len(b.recursion)-1]
+	if frame.cyclic && (v.pending || !v.known && v.items == nil && v.fields == nil && v.secret == nil && v.remote == nil && !frame.hasExit) {
+		b.gap = errors.New("recursive call without a resolved exit")
+	}
+
+	if b.err == nil && cacheable && plainArguments([]bundleValue{v}) {
+		if b.summaries == nil {
+			b.summaries = map[*bundleFunction]bundleValue{}
+		}
+
+		b.summaries[fn] = v
+	}
+
+	return v
+}
+
+// A conditional exit and the fall-through path both contribute provenance.
+func (b *bundleAnalysis) joinReturn(a, c bundleValue) bundleValue {
+	if a.remote != c.remote && a.secret == nil && c.secret == nil {
+		return bundleValue{optional: true}
+	}
+
+	if a.secret != c.secret || a.remote != c.remote {
+		if a.secret == nil || c.secret == nil || *a.secret != *c.secret {
+			b.gap = errors.New("conditional return provenance differs")
+			return bundleValue{}
+		}
+	}
+
+	if a.hasCallableIdentity() || c.hasCallableIdentity() || a.sensitiveSymbol() || c.sensitiveSymbol() {
+		b.gap = errors.New("conditional callable result is unresolved")
+		return mergeBundleValue(bundleValue{uncertainFunction: true}, mergeBundleValue(a, c))
+	}
+
+	v := joinBranchValue(a, c)
+	if a.name != c.name {
+		v.name = ""
+	}
+
+	v.items = nil
+	if len(a.items) > 0 && len(a.items) == len(c.items) && b.spend(len(a.items)) {
+		for i, item := range a.items {
+			v.items = append(v.items, b.joinReturn(item, c.items[i]))
+		}
+	}
 
 	return v
 }
@@ -756,6 +992,20 @@ func (b *bundleAnalysis) evalCall(p *bundleProgram, n *bundleNode, env map[strin
 	}
 
 	ref := b.refNode(p, n)
+	if callee.methods != nil && n.kind == nodeConstruct {
+		receiver := bundleValue{instance: true, methods: callee.methods, fields: map[string]bundleValue{}}
+		if callee.initializer != nil {
+			fields := b.callClosure(callee.initializer, nil, map[string]bundleValue{"this": receiver}, depth+1)
+			receiver.fields = fields.fields
+		}
+
+		if ctor := callee.methods.instance["constructor"]; ctor != nil {
+			b.callClosure(ctor, args, map[string]bundleValue{"this": receiver}, depth+1)
+		}
+
+		return receiver
+	}
+
 	if callee.function != nil {
 		if n.kind == nodeConstruct {
 			b.gap = errors.New("local bundle constructor result is unresolved")
@@ -767,7 +1017,10 @@ func (b *bundleAnalysis) evalCall(p *bundleProgram, n *bundleNode, env map[strin
 			return bundleValue{}
 		}
 
-		v := b.callFunction(callee.function, args, depth+1)
+		b.callers = append(b.callers, n)
+		v := b.callClosure(callee.function, args, callee.closure, depth+1)
+
+		b.callers = b.callers[:len(b.callers)-1]
 		if b.err != nil {
 			return bundleValue{}
 		}
@@ -779,57 +1032,22 @@ func (b *bundleAnalysis) evalCall(p *bundleProgram, n *bundleNode, env map[strin
 		return v
 	}
 
-	name := callee.name
-	b.observeCallCapabilities(p, n, callee, args, ref)
-
-	if value, ok := b.resolverConstructor(p, n, name, args); ok {
-		return value
-	}
-
-	if name == "require" && len(args) == 1 && args[0].known {
-		return b.requireValue(p, args[0].text)
-	}
-
-	if bundleEnvironment(name) && len(args) > 0 && args[0].known && literals.SensitiveName(args[0].text) {
-		b.secret(p.file, ref)
-		return bundleValue{secret: &ref}
-	}
-
-	if bundleFileRead(name) && len(args) > 0 && args[0].known && literals.SensitivePath(args[0].text) {
-		b.secret(p.file, ref)
-		return bundleValue{secret: &ref}
-	}
-
-	if b.dnsCall(p, n, callee, args, ref) {
-		// Resolver results are not HTTP response bodies or executable downloads.
-		return bundleValue{}
-	}
-
-	if index, ok := bundleNetwork(name); ok {
-		value := ""
-		if index < len(args) && args[index].known {
-			value = args[index].text
+	result := b.externalCall(p, n, callee, args, ref)
+	if n.raised {
+		// An external exception can expose constructor arguments through
+		// BaseException.args and its string representation.
+		for _, arg := range args {
+			result = mergeBundleValue(result, arg)
 		}
-
-		b.endpoint(p.file, value, ref)
-
-		b.compareCall(ruleIntentNetwork, p, n, name, args, ref)
-
-		for _, v := range args {
-			if v.secret != nil {
-				b.crossFlow(ref, *v.secret, v.refs)
-			}
-		}
-
-		return bundleValue{remote: &ref, remoteKind: 1}
 	}
 
-	return b.callOutput(callee, args, ref)
+	return result
 }
 
 // Python keywords retain their parameter identity across captured helper calls.
 // Unknown expansions, duplicate assignments and unknown names cannot be flattened
 // into positional arguments without inventing a flow.
+
 func (b *bundleAnalysis) functionArguments(fn *bundleFunction, names []string, args []bundleValue) ([]bundleValue, bool) {
 	if fn.python == nil {
 		return args, true
@@ -908,12 +1126,22 @@ func (b *bundleAnalysis) evalCallArguments(p *bundleProgram, n *bundleNode, env 
 		return bundleValue{}, nil
 	}
 
-	var args []bundleValue
-
+	args := make([]bundleValue, 0, len(n.children)-1)
 	for _, c := range n.children[1:] {
 		value := b.eval(p, c, env, depth+1)
 		if b.err != nil {
 			return bundleValue{}, nil
+		}
+
+		if c != nil && c.kind == nodeSpread {
+			if value.items != nil && b.spend(len(value.items)) {
+				args = append(args, value.items...)
+				continue
+			}
+
+			if callee.function != nil || bundleExecution(callee.name) || value.hasCallableIdentity() {
+				b.gap = errors.New("spread arguments have unknown positions")
+			}
 		}
 
 		args = append(args, value)
@@ -958,7 +1186,7 @@ func bundleFileRead(name string) bool {
 
 func bundleNetwork(name string) (int, bool) {
 	switch name {
-	case "fetch", "globalThis.fetch", "axios", "axios.get", "axios.post", "axios.put", "axios.patch", "axios.delete", "http.get", "http.request", "https.get", "https.request", "requests.get", "requests.post", "requests.put", "requests.patch", "requests.delete", "httpx.get", "httpx.post", "urllib.request.urlopen", "urllib.request.Request", "net/http.Get", "net/http.Post", "net/http.PostForm":
+	case "fetch", "globalThis.fetch", "axios", "axios.get", "axios.post", "axios.put", "axios.patch", "axios.delete", "http.get", "http.request", "https.get", "https.request", "requests.get", "requests.post", "requests.put", "requests.patch", "requests.delete", "httpx.get", "httpx.post", "urllib.request.urlopen", "net/http.Get", "net/http.Post", "net/http.PostForm":
 		return 0, true
 	case "requests.request", "httpx.request", "net/http.NewRequest", "net/http.NewRequestWithContext":
 		if name == "net/http.NewRequestWithContext" {
@@ -1013,68 +1241,7 @@ func (b *bundleAnalysis) evalMember(p *bundleProgram, n *bundleNode, env map[str
 		property = key.text
 	}
 
-	if v.uncertainFunction {
-		b.gap = errors.New("uncertain bundle callable or module member is unresolved")
-		return bundleValue{uncertainFunction: true}
-	}
-
-	if v.module != nil {
-		return b.exportValue(v.module, property)
-	}
-
-	if v.function != nil {
-		b.gap = errors.New("bundle function member is unresolved")
-		return bundleValue{}
-	}
-
-	if v.containsFunctions {
-		b.gap = errors.New("collection bundle function member is unresolved")
-		return bundleValue{}
-	}
-
-	if value, ok := b.resolverMember(p, v, property, n); ok {
-		return value
-	}
-
-	if v.name == "" && v.remote == nil {
-		if v.secret == nil {
-			// An unknown receiver's property is not a rooted global API name.
-			return bundleValue{}
-		}
-
-		v.name = "$source"
-	}
-
-	if v.remote != nil {
-		switch property {
-		case "text", "json":
-			if p.language == language.Python && property == "text" {
-				v.remoteKind = 2
-			} else {
-				v.remoteKind = 3
-			}
-		case "content", "body", "Body":
-			v.remoteKind = 2
-		case "read", "read_text", "read_bytes", "encode", "decode":
-			v.remoteKind = 3
-		default:
-			v.remote = nil
-			v.remoteKind = 0
-		}
-
-		if v.name == "" {
-			v.name = "$response"
-		}
-	}
-
-	v.name = strings.TrimPrefix(v.name+"."+property, ".")
-	if (v.name == "process.env."+property || v.name == "os.environ."+property) && literals.SensitiveName(property) {
-		ref := b.refNode(p, n)
-		v.secret = &ref
-		b.secret(p.file, ref)
-	}
-
-	return v
+	return b.memberValue(p, n, v, property)
 }
 
 func (b *bundleAnalysis) goFunction(p *bundleProgram, name string) *bundleFunction {
@@ -1109,6 +1276,10 @@ func (b *bundleAnalysis) callOutput(callee bundleValue, args []bundleValue, ref 
 	name := callee.name
 	if bundleExecution(name) {
 		for _, v := range executionInputs(name, args) {
+			if v.optional {
+				b.gap = errors.New("conditional execution input is unresolved")
+			}
+
 			if v.remote != nil && v.remoteKind == 2 {
 				b.crossFlow(ref, *v.remote, v.refs)
 			}
@@ -1187,4 +1358,280 @@ func executionInputs(name string, args []bundleValue) []bundleValue {
 	}
 
 	return nil
+}
+
+func isSplitCall(n *bundleNode) bool {
+	if n.kind != nodeCall || len(n.children) == 0 || n.children[0] == nil {
+		return false
+	}
+
+	method := n.children[0]
+
+	return method.kind == nodeMember && (method.name == "split" || method.name == "rsplit")
+}
+
+// Evaluate the source once. Only a literal sequence supplies exact positions.
+// For an unknown iterable keep possible data origins and invalidate old names.
+func (b *bundleAnalysis) unpackPython(p *bundleProgram, n *bundleNode, env map[string]bundleValue, v bundleValue) {
+	exact := n.children[0] != nil && (n.children[0].kind == nodeArray || n.children[0].kind == nodeCall) && len(v.items) == len(n.unpack)
+
+	dataOnly := n.children[0] != nil && !v.hasCallableIdentity() && (n.children[0].kind == nodeIteration || isSplitCall(n.children[0]))
+	if !exact && !dataOnly {
+		b.gap = errors.New("python unpacking values are unresolved")
+	}
+
+	for i, name := range n.unpack {
+		if !b.step() {
+			return
+		}
+
+		item := bundleValue{projected: dataOnly && isSplitCall(n.children[0]), uncertainFunction: !dataOnly, remote: v.remote, remoteKind: v.remoteKind, secret: v.secret, refs: v.refs}
+		if exact {
+			item = v.items[i]
+		}
+
+		if old := env[name].resolver; old != nil && old != item.resolver {
+			b.gap = errors.New("python unpacking replaced a resolver binding")
+		}
+
+		b.assignValue(p, &bundleNode{kind: nodeAssign, name: name}, env, item)
+	}
+}
+
+func (b *bundleAnalysis) bindParameters(fn *bundleFunction, args []bundleValue, env map[string]bundleValue, depth int) {
+	for i, name := range fn.params {
+		if !b.step() {
+			return
+		}
+
+		arg := bundleValue{parameter: args == nil}
+		if fn.rest && i == len(fn.params)-1 {
+			arg.items = args[min(i, len(args)):]
+			for _, item := range arg.items {
+				arg = mergeBundleValue(arg, item)
+			}
+		} else if i < len(args) {
+			arg = args[i]
+		} else if def := fn.defaults[i]; def != nil {
+			arg = b.eval(fn.program, def, env, depth+1)
+		}
+
+		if pattern := fn.patterns[i]; pattern != nil {
+			if args != nil && i >= len(args) && fn.defaults[i] == nil {
+				b.gap = errors.New("missing destructured argument")
+			}
+
+			b.bindScriptPattern(fn.program, pattern, arg, env, 0)
+		} else {
+			b.bindValue(env, name, arg)
+		}
+	}
+}
+
+func (b *bundleAnalysis) externalCall(p *bundleProgram, n *bundleNode, callee bundleValue, args []bundleValue, ref report.SourceRef) bundleValue {
+	name := callee.name
+	if callee.projected {
+		b.gap = errors.New("unresolved callable from destructuring")
+	}
+
+	if callee.request != nil && (name == "add_header" || name == "add_unredirected_header") {
+		if len(args) != 2 {
+			b.gap = errors.New("unresolved header arguments")
+		} else {
+			callee.request.addHeader(b, name == "add_unredirected_header", args[0], args[1])
+		}
+
+		return bundleValue{}
+	}
+
+	if name == "urllib.request.Request" {
+		return b.pythonRequest(n.argumentNames, args)
+	}
+
+	b.observeCallCapabilities(p, n, callee, args, ref)
+
+	if value, ok := b.resolverConstructor(p, n, name, args); ok {
+		return value
+	}
+
+	if (name == "require" || name == "import") && len(args) == 1 && args[0].known {
+		return b.requireValue(p, args[0].text)
+	}
+
+	if bundleEnvironment(name) && len(args) > 0 && args[0].known && literals.SensitiveName(args[0].text) {
+		b.secret(p.file, ref)
+		return bundleValue{secret: &ref}
+	}
+
+	if bundleFileRead(name) && len(args) > 0 && args[0].known && literals.SensitivePath(args[0].text) {
+		b.secret(p.file, ref)
+		return bundleValue{secret: &ref}
+	}
+
+	if b.dnsCall(p, n, callee, args, ref) {
+		// Resolver results are not HTTP response bodies or executable downloads.
+		return bundleValue{}
+	}
+
+	if index, ok := bundleNetwork(name); ok {
+		for i, arg := range args {
+			if arg.request != nil {
+				args[i] = arg.request.sent()
+			}
+		}
+
+		b.networkArgument(p, args, index, ref)
+		b.compareCall(ruleIntentNetwork, p, n, name, args, ref)
+
+		for _, v := range args {
+			if v.secret != nil {
+				b.crossFlow(ref, *v.secret, v.refs)
+			}
+		}
+
+		return bundleValue{remote: &ref, remoteKind: 1}
+	}
+
+	return b.callOutput(callee, args, ref)
+}
+
+func (b *bundleAnalysis) networkArgument(p *bundleProgram, args []bundleValue, index int, ref report.SourceRef) {
+	value := ""
+	parameter := false
+
+	if index < len(args) {
+		arg := args[index]
+
+		value, parameter = arg.origin, arg.parameter
+		if arg.known {
+			value = arg.text
+		}
+	}
+
+	if b.pendingEndpoints == nil {
+		b.pendingEndpoints = map[endpointContext]bool{}
+	}
+
+	if parameter && value == "" && b.scope(p.file) != nil {
+		b.recordEndpoint(ref, false)
+	} else {
+		if canonicalHost(value) != "" {
+			b.recordEndpoint(ref, true)
+		}
+
+		b.endpoint(p.file, value, ref)
+	}
+}
+
+func (b *bundleAnalysis) memberValue(p *bundleProgram, n *bundleNode, v bundleValue, property string) bundleValue {
+	if v.request != nil {
+		switch property {
+		case "add_header", "add_unredirected_header":
+			return bundleValue{name: property, request: v.request}
+		case "data":
+			return v.request.data
+		case "headers":
+			return v.request.headers
+		case "unredirected_hdrs":
+			return v.request.unredirected
+		case "full_url":
+			return v.request.url
+		}
+	}
+
+	if field, ok := v.fields[property]; ok {
+		return field
+	}
+
+	if v.methods != nil {
+		return b.classMember(v, property)
+	}
+
+	if v.uncertainFunction {
+		b.gap = errors.New("uncertain bundle callable or module member is unresolved")
+		return bundleValue{uncertainFunction: true}
+	}
+
+	if v.module != nil {
+		return b.exportValue(v.module, property)
+	}
+
+	if v.function != nil {
+		b.gap = errors.New("bundle function member is unresolved")
+		return bundleValue{}
+	}
+
+	if v.containsFunctions {
+		b.gap = errors.New("collection bundle function member is unresolved")
+		return bundleValue{}
+	}
+
+	if value, ok := b.resolverMember(p, v, property, n); ok {
+		return value
+	}
+
+	if v.name == "" && v.remote == nil {
+		if v.secret == nil {
+			// An unknown receiver's property is not a rooted global API name.
+			return bundleValue{}
+		}
+
+		v.name = "$source"
+	}
+
+	if v.remote != nil {
+		switch property {
+		case "text", "json":
+			if p.language == language.Python && property == "text" {
+				v.remoteKind = 2
+			} else {
+				v.remoteKind = 3
+			}
+		case "content", "body", "Body":
+			v.remoteKind = 2
+		case "read", "read_text", "read_bytes", "encode", "decode":
+			v.remoteKind = 3
+		default:
+			v.remote = nil
+			v.remoteKind = 0
+		}
+
+		if v.name == "" {
+			v.name = "$response"
+		}
+	}
+
+	v.name = strings.TrimPrefix(v.name+"."+property, ".")
+	if (v.name == "process.env."+property || v.name == "os.environ."+property) && literals.SensitiveName(property) {
+		ref := b.refNode(p, n)
+		v.secret = &ref
+		b.secret(p.file, ref)
+	}
+
+	return v
+}
+
+// Request builds a value. Only a later network call sends its payload.
+func (b *bundleAnalysis) pythonRequest(names []string, args []bundleValue) bundleValue {
+	r := &requestState{}
+
+	for i, arg := range args {
+		name := ""
+		if i < len(names) {
+			name = names[i]
+		}
+
+		switch {
+		case name == "url" || name == "" && i == 0:
+			r.url = arg
+		case name == "data" || name == "" && i == 1:
+			r.data = arg
+		case name == "headers" || name == "" && i == 2:
+			r.headers = b.requestHeaders(arg)
+		case name == "*":
+			b.gap = errors.New("unresolved request arguments")
+		}
+	}
+
+	return bundleValue{request: r}
 }

@@ -96,3 +96,6 @@ func lookup(ctx context.Context) *counter {
 
 	return budget
 }
+
+// HasLimit reports whether admissions consume a quota, including one set by a parent phase.
+func HasLimit(ctx context.Context) bool { return lookup(ctx) != nil }

@@ -104,6 +104,13 @@ func (w *pyWalker) invoke(value pyValue, call *frontend.Node, pos []pyValue, kw 
 		return pyValue{}
 	}
 
+	if w.active[f] && len(pos) > 0 && len(kw) == 0 && len(w.frames) > 0 && len(w.frames[len(w.frames)-1].values) > 0 {
+		// A recursive return after an already visited base case contributes
+		// its input origins as well as the nonrecursive return alternatives.
+		frame := w.frames[len(w.frames)-1]
+		return transformed(joinPy(joinPy(frame.values...), joinPy(pos...)), call)
+	}
+
 	if !w.beginInvocation(f) {
 		return pyValue{}
 	}
@@ -154,7 +161,27 @@ func (w *pyWalker) invoke(value pyValue, call *frontend.Node, pos []pyValue, kw 
 		return transformed(frame.values[0], call)
 	}
 
-	return transformed(joinPy(frame.values...), call)
+	v := joinPy(frame.values...)
+	if len(frame.values) > 1 && len(frame.values[0].elements()) > 0 {
+		items := append([]pyValue(nil), frame.values[0].elements()...)
+		for _, alt := range frame.values[1:] {
+			if len(alt.elements()) != len(items) {
+				return transformed(v, call)
+			}
+
+			for i, item := range alt.elements() {
+				if !w.chargeState() {
+					return pyValue{}
+				}
+
+				items[i] = joinPy(items[i], item)
+			}
+		}
+
+		v.meaning = &pySequence{items: items}
+	}
+
+	return transformed(v, call)
 }
 
 func (w *pyWalker) bindInvocation(f *pyFunction, call, args *frontend.Node, pos []pyValue, kw map[string]pyValue, s *pyState) {
@@ -217,7 +244,7 @@ func (w *pyWalker) bindVariadicAndDefaults(f *pyFunction, call, args *frontend.N
 	for _, p := range append(parameters, args.List(frontend.KWOnlyargs)...) {
 		key := p.String(frontend.FieldArg)
 		if !used[key] {
-			if _, ok := f.defaults[key]; !ok {
+			if _, ok := f.defaults[key]; !ok && call.Kind() != frontend.ClassDef {
 				w.limited = true
 			}
 		}
@@ -261,7 +288,7 @@ func (w *pyWalker) defineClass(n *frontend.Node, s *pyState, depth int, values [
 	for _, v := range values {
 		if v.class() != nil {
 			bases = append(bases, v.class())
-		} else if v.symbol() != "object" {
+		} else if v.symbol() != "object" && v.symbol() != "Exception" && v.symbol() != "BaseException" && v.symbol() != "argparse.Namespace" {
 			w.limited = true
 		}
 	}

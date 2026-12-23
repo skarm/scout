@@ -100,3 +100,15 @@ func TestConflictsAndUnknownLabels(t *testing.T) {
 		t.Fatal("nonlanguage presented as structured")
 	}
 }
+
+func TestNodeShebangOnTypedSource(t *testing.T) {
+	hints := language.Detect("index.ts", "#!/usr/bin/env node\nconst n: number = 1")
+	if len(hints) == 0 || hints[0].Language != language.TypeScript {
+		t.Fatal(hints)
+	}
+	for _, hint := range hints {
+		if hint.Language == language.JavaScript {
+			t.Errorf("redundant JavaScript parser on typed source: %+v", hints)
+		}
+	}
+}

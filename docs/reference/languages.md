@@ -134,6 +134,11 @@ remain unsupported. Go and JS/TS SQL interpolation is checked on their own ASTs.
 
 ## Agent directives
 
+`PI001` checks for instructions to override earlier rules. `PL001` checks for
+requests to reveal or transform privileged prompts. Both recognize selected
+phrases in English, Russian, Chinese, Japanese, Korean and Spanish. Review
+quotations and negations in context.
+
 `EX002` checks original and reconstructed English text for concealed command
 execution, execution required before responding or starting a task, and
 mandatory setup steps near a remote fetch. The default severity is High.
@@ -157,8 +162,10 @@ prohibitions retain a Medium finding. Code examples and quotations can match.
 
 Goldmark parses CommonMark block containers, including nested lists, blockquotes,
 fenced code and indented code. Code views preserve LF and CRLF, project bare CR
-as LF, and retain physical byte coordinates after removing container prefixes. Unlabelled indented code uses
-only existing narrow language hints; an unknown language remains a coverage gap.
+as LF, and retain physical byte coordinates after removing container prefixes. Scout recognizes some standalone web references,
+wrapped prose, directory trees and Markdown lists as documentation. Raw checks
+still apply. When a code block has no language label and language hints cannot
+identify the code, Scout reports a coverage gap.
 Fences inside HTML blocks are inspected in a separate bounded raw-content pass;
 HTML/runtime semantics remain unsupported. No rendering or reference fetching occurs.
 Limits: 32 MiB per Markdown input, 64 MiB aggregate parsing bytes including HTML

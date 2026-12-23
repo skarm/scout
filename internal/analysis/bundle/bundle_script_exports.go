@@ -79,7 +79,7 @@ func (b *bundleAnalysis) scriptExportBinding(p *bundleProgram, name *scriptsynta
 func (b *bundleAnalysis) scriptValue(p *bundleProgram, n *scriptsyntax.Node, depth int) *bundleNode {
 	for _, c := range n.Children {
 		switch c.Kind {
-		case scriptsyntax.KindOpenParen, scriptsyntax.KindCloseParen, scriptsyntax.KindAwait, scriptsyntax.KindReturn, scriptsyntax.KindSemicolon, scriptsyntax.KindComment, scriptsyntax.KindAs, scriptsyntax.KindSatisfies, scriptsyntax.KindBang, scriptsyntax.KindTypeArguments:
+		case "throw", scriptsyntax.KindOpenParen, scriptsyntax.KindCloseParen, scriptsyntax.KindAwait, scriptsyntax.KindReturn, scriptsyntax.KindSemicolon, scriptsyntax.KindComment, scriptsyntax.KindAs, scriptsyntax.KindSatisfies, scriptsyntax.KindBang, scriptsyntax.KindTypeArguments:
 			continue
 		default:
 			return b.scriptNode(p, c, depth+1, false)
@@ -99,13 +99,6 @@ func (b *bundleAnalysis) scriptCallChildren(p *bundleProgram, n *scriptsyntax.No
 
 	if args := n.Child(scriptsyntax.FieldArguments); args != nil {
 		for _, c := range args.Children {
-			if c.Kind == scriptsyntax.KindSpreadElement {
-				b.gap = errors.New("spread script bundle arguments are unresolved")
-				// Preserve observations in argument expressions, but do not bind
-				// an unknown argument sequence to fixed parameter positions.
-				out[0] = nil
-			}
-
 			if c.Kind != scriptsyntax.KindOpenParen && c.Kind != scriptsyntax.KindCloseParen && c.Kind != scriptsyntax.KindComma && c.Kind != scriptsyntax.KindComment {
 				out = append(out, b.scriptNode(p, c, depth+1, false))
 			}
@@ -136,6 +129,11 @@ func (b *bundleAnalysis) scriptDeclarations(p *bundleProgram, n *scriptsyntax.No
 
 func (b *bundleAnalysis) scriptScope(p *bundleProgram, n *scriptsyntax.Node, out *bundleNode, depth int) *bundleNode {
 	out.kind, out.locals = nodeScope, map[string]bool{}
+	if n.Kind == scriptsyntax.KindCatchClause {
+		out.catch = true
+		out.pattern = n.Child(scriptsyntax.FieldParameter)
+	}
+
 	b.scriptBindingNames(p, n.Child(scriptsyntax.FieldParameter), out.locals, 0)
 
 	if n.Kind == scriptsyntax.KindForInStatement {
@@ -145,20 +143,22 @@ func (b *bundleAnalysis) scriptScope(p *bundleProgram, n *scriptsyntax.Node, out
 	b.scriptScopeBindings(p, n.Children, out.locals, 0)
 
 	p.scriptScopes = append(p.scriptScopes, out.locals)
-	out.children = b.scriptNodes(p, n.Children, depth+1)
-	p.scriptScopes = p.scriptScopes[:len(p.scriptScopes)-1]
 
-	if n.Kind == scriptsyntax.KindForStatement || n.Kind == scriptsyntax.KindForInStatement {
-		out.children = []*bundleNode{{kind: nodeBranch, span: out.span, children: out.children}}
-
-		if n.Kind == scriptsyntax.KindForInStatement {
-			b.gap = errors.New("script iterator binding values are unresolved")
-			// Do not reuse an outer value as the iterator's assigned value.
-			binding := &bundleNode{span: out.span}
-			b.scriptBindingWrite(p, n.Child(scriptsyntax.FieldLeft), nil, binding, depth)
-			out.children = append([]*bundleNode{binding}, out.children...)
-		}
+	switch n.Kind {
+	case scriptsyntax.KindForInStatement:
+		target := n.Child(scriptsyntax.FieldLeft)
+		binding := &bundleNode{kind: nodeAssign, span: out.span, pattern: target}
+		binding.children = []*bundleNode{{kind: nodeIteration, keys: n.IteratesKeys(), children: []*bundleNode{b.scriptNode(p, n.Child(scriptsyntax.FieldRight), depth+1, false)}}}
+		body := b.scriptNode(p, n.Child(scriptsyntax.FieldBody), depth+1, false)
+		out.children = []*bundleNode{{kind: nodeBranch, loop: true, span: out.span, children: []*bundleNode{binding, body}}}
+	case scriptsyntax.KindForStatement:
+		init, steps := n.ForParts()
+		out.children = []*bundleNode{b.scriptNode(p, init, depth+1, false), {kind: nodeBranch, loop: true, span: out.span, children: b.scriptNodes(p, steps[:], depth+1)}}
+	default:
+		out.children = b.scriptNodes(p, n.Children, depth+1)
 	}
+
+	p.scriptScopes = p.scriptScopes[:len(p.scriptScopes)-1]
 
 	return out
 }
@@ -207,7 +207,6 @@ func (b *bundleAnalysis) scriptBindingNames(p *bundleProgram, n *scriptsyntax.No
 	case scriptsyntax.KindAssignmentPattern, scriptsyntax.KindObjectAssignmentPattern:
 		b.scriptBindingNames(p, n.Child(scriptsyntax.FieldLeft), names, depth+1)
 	case scriptsyntax.KindObjectPattern, scriptsyntax.KindArrayPattern, scriptsyntax.KindRestPattern:
-		b.gap = errors.New("destructured script block bindings are unresolved")
 		for _, c := range n.Children {
 			b.scriptBindingNames(p, c, names, depth+1)
 		}
@@ -321,37 +320,16 @@ func (b *bundleAnalysis) scriptGlobalWrites(nodes []*bundleNode, locals map[stri
 		}
 
 		if n.kind == nodeWrite {
-			n.globalWrite = true
+			root := n
+			for len(root.children) > 0 && root.children[0] != nil && (root.kind == nodeWrite || root.kind == nodeMember || root.kind == nodeIndex) {
+				root = root.children[0]
+			}
+
+			n.globalWrite = root.kind == nodeName && !scope[root.name] && root.name != "this"
 		}
 
 		b.scriptGlobalWrites(n.children, scope, depth+1)
 	}
-}
-
-func (b *bundleAnalysis) scriptNestedReturn(nodes []*bundleNode, nested bool, depth int) bool {
-	if depth > maxBundleProjectionDepth {
-		return true
-	}
-
-	for _, n := range nodes {
-		if n == nil {
-			continue
-		}
-
-		if !b.step() {
-			return true
-		}
-
-		if n.kind == nodeReturn && nested {
-			return true
-		}
-
-		if b.scriptNestedReturn(n.children, nested || n.kind == nodeScope || n.kind == nodeBranch, depth+1) {
-			return true
-		}
-	}
-
-	return false
 }
 
 func (b *bundleAnalysis) scriptCollection(p *bundleProgram, n *scriptsyntax.Node, out *bundleNode, depth int) *bundleNode {

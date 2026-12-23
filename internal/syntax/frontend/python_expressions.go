@@ -4,12 +4,37 @@ import "strings"
 
 func (b *pythonNormalizer) comparisonNode(n *pythonSyntax, depth int, kind NodeKind) *Node {
 	values := n.named()
-	op := b.textOf(n.field(pyFieldOperators))
 
-	if len(values) != 2 || op != "==" && op != "!=" {
+	var operators []string
+
+	for _, token := range n.Children {
+		if token.Field != pyFieldOperators {
+			continue
+		}
+
+		op := b.textOf(token)
+		switch op {
+		case "==", "!=", "<", "<=", ">", ">=", "in", "not in", "is", "is not":
+			operators = append(operators, op)
+		default:
+			return b.unsupportedNode(n, depth)
+		}
+	}
+
+	if len(values) < 2 || len(operators) != len(values)-1 {
 		return b.unsupportedNode(n, depth)
 	}
 
+	if len(values) > 2 {
+		// Retain every operand once, including the shared middle operands.
+		out := b.make(n, ComparisonChain)
+		b.set(out, Values, nodesValue(b.list(n, depth)))
+		b.set(out, Op, stringsValue(operators))
+
+		return out
+	}
+
+	op := operators[0]
 	out := b.make(n, kind)
 	b.set(out, Left, childValue(b.node(values[0], depth+1)))
 	b.set(out, Right, childValue(b.node(values[1], depth+1)))
@@ -32,7 +57,13 @@ func (b *pythonNormalizer) typeNode(n *pythonSyntax, depth int, _ NodeKind) *Nod
 }
 
 func (b *pythonNormalizer) stringNode(n *pythonSyntax, depth int, _ NodeKind) *Node {
-	if value, bytesValue, ok := pythonLiteral(b.textOf(n)); ok {
+	raw := b.textOf(n)
+	// An f-string without braces has ordinary string semantics.
+	if len(raw) > 1 && (raw[0] == 'f' || raw[0] == 'F') && !strings.ContainsAny(raw, "{}") {
+		raw = raw[1:]
+	}
+
+	if value, bytesValue, ok := pythonLiteral(raw); ok {
 		out := b.make(n, Constant)
 		if bytesValue {
 			b.set(out, FieldValue, BytesValue([]byte(value)))

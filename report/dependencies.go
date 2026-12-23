@@ -21,6 +21,9 @@ type Dependency struct {
 	// Directness is direct, indirect or unknown for npm lock entries.
 	// Older reports and other formats omit it.
 	Directness string `json:"directness,omitempty"`
+	// NPMParentID links one shortest known npm lockfile path to a direct declaration.
+	// An empty value on an indirect declaration means no path was established.
+	NPMParentID string `json:"npm_parent_id,omitempty"`
 	// Indirect is true for known indirect dependencies.
 	Indirect bool `json:"indirect"`
 	// Replacement classifies a declared dependency replacement.

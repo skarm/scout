@@ -99,6 +99,8 @@ func (w *pyWalker) sequenceExpr(n *frontend.Node, s *pyState, depth int) pyValue
 	items := n.List(frontend.Elts)
 	values := make([]pyValue, 0, min(len(items), maxSequenceItems))
 
+	variadic := false
+
 	complete := len(items) <= maxSequenceItems
 	for _, item := range items {
 		v := w.expr(item, s, depth+1)
@@ -106,12 +108,23 @@ func (w *pyWalker) sequenceExpr(n *frontend.Node, s *pyState, depth int) pyValue
 			values = append(values, v)
 		}
 
-		complete = complete && item.Kind() != frontend.Starred
+		if item.Kind() == frontend.Starred {
+			variadic = true
+
+			if v.function() != nil || v.class() != nil {
+				w.limited = true
+			}
+		}
 	}
 
 	v := transformed(joinPy(values...), n)
 
 	v.truth = pyTruth(n, s, 0)
+	if complete && variadic {
+		// Preserve the combined origins without inventing exact indices.
+		return v
+	}
+
 	if complete {
 		v.meaning = &pySequence{items: values}
 	} else {
@@ -283,7 +296,12 @@ func (w *pyWalker) readSubscript(n *frontend.Node, v, index pyValue) pyValue {
 	}
 
 	if known && v.mapping() != nil {
-		return transformed(w.contents(v.mapping().entries[key]), n)
+		value, found := v.mapping().entries[key]
+		if !found {
+			value = v.mapping().entries[unknownMappingKey]
+		}
+
+		return transformed(w.contents(value), n)
 	}
 
 	switch v.meaning.(type) {

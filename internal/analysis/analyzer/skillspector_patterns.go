@@ -624,7 +624,12 @@ func (a familyAnalyzer) inspectDocumentViews(ctx context.Context, d document.Fil
 
 func (a familyAnalyzer) preferPython(ctx context.Context, d document.File, budget int, out *Result, id string) error {
 	structured, err := python.Find(ctx, d, id, budget-len(out.Matches), a.python)
+
 	out.Matches = append(out.Matches, structured.Matches...)
+	if !out.Truncated {
+		out.FlowLimited = structured.FlowLimited
+	}
+
 	out.Truncated = out.Truncated || structured.Truncated
 
 	return err

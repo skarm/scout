@@ -12,24 +12,26 @@ type pyValue struct {
 type pyMeaning interface{ pythonMeaning() }
 
 type (
-	pySymbol   string
-	pyLiteral  string
-	pySequence struct{ items []pyValue }
-	pyCallable struct {
+	pyUnresolvedItem struct{}
+	pySymbol         string
+	pyLiteral        string
+	pySequence       struct{ items []pyValue }
+	pyCallable       struct {
 		function       *pyFunction
 		receiver       *pyValue
 		bindingUnknown bool
 	}
 )
 
-func (pySymbol) pythonMeaning()    {}
-func (pyLiteral) pythonMeaning()   {}
-func (*pySequence) pythonMeaning() {}
-func (*pyCallable) pythonMeaning() {}
-func (*pyClass) pythonMeaning()    {}
-func (*pyInstance) pythonMeaning() {}
-func (*pyMapping) pythonMeaning()  {}
-func (*pySuper) pythonMeaning()    {}
+func (pyUnresolvedItem) pythonMeaning() {}
+func (pySymbol) pythonMeaning()         {}
+func (pyLiteral) pythonMeaning()        {}
+func (*pySequence) pythonMeaning()      {}
+func (*pyCallable) pythonMeaning()      {}
+func (*pyClass) pythonMeaning()         {}
+func (*pyInstance) pythonMeaning()      {}
+func (*pyMapping) pythonMeaning()       {}
+func (*pySuper) pythonMeaning()         {}
 
 func namedValue(name string) pyValue { return pyValue{meaning: pySymbol(name)} }
 func functionValue(function *pyFunction) pyValue {

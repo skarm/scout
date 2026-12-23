@@ -149,6 +149,20 @@ func resolverControl(kind int, method string) bool {
 	return kind == resolverGo && method == "LookupPort"
 }
 
+func (b *bundleAnalysis) writeClassMember(receiver bundleValue, property string, known bool, value bundleValue, conditional bool, depth int) {
+	if !known || property == "" {
+		b.gap = errors.New("unresolved class member write")
+	} else if conditional && (value.trackedBinding() || receiver.fields[property].trackedBinding()) {
+		b.gap = errors.New("conditional class member write")
+	} else if setter := receiver.methods.setters[memberKey{!receiver.instance, property}]; setter != nil {
+		b.callClosure(setter, []bundleValue{value}, map[string]bundleValue{"this": receiver}, depth+1)
+	} else if len(receiver.fields) >= maxBundleBindings {
+		b.err = errors.New("class field budget exceeded")
+	} else {
+		receiver.fields[property] = value
+	}
+}
+
 func (b *bundleAnalysis) resolverWrite(p *bundleProgram, n *bundleNode, env map[string]bundleValue, depth int) bundleValue {
 	if len(n.children) < 2 {
 		return bundleValue{}
@@ -175,6 +189,17 @@ func (b *bundleAnalysis) resolverWrite(p *bundleProgram, n *bundleNode, env map[
 		return bundleValue{}
 	}
 
+	if receiver.methods != nil && receiver.fields != nil {
+		b.writeClassMember(receiver, property, known, value, env["*conditional*"].branch != nil, depth)
+
+		return value
+	}
+
+	if receiver.request != nil {
+		receiver.request.write(b, property, value)
+		return value
+	}
+
 	if receiver.resolver != nil {
 		if !known || !resolverConfig(receiver.resolver.kind, property) {
 			receiver.resolver.invalid = true
@@ -187,7 +212,7 @@ func (b *bundleAnalysis) resolverWrite(p *bundleProgram, n *bundleNode, env map[
 		// Stop before another frame observes a stale module identity.
 		b.err = errors.New("DNS or captured module mutation is unresolved")
 		b.globalWriteStop = true
-	} else if n.globalWrite {
+	} else if n.globalWrite && !(receiver.name == "process" && known && property == "exitCode" && !value.trackedBinding() && !value.parameter) {
 		b.err = errors.New("script global binding writes are unresolved")
 		b.globalWriteStop = true
 	}

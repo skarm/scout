@@ -84,6 +84,7 @@ func mergeNotifierOptions(first, second hookVariableFact) (hookVariableFact, boo
 	// The only other modeled alternative is a known empty array.
 	if second.notifierAction || second.kind == hookDecimalArray && second.fixedArraySize == 1 {
 		if first != second {
+			first.literalArray = nil
 			first.fixedArraySize = 0
 			first.nonemptyArray = first.nonemptyArray && second.nonemptyArray
 		}

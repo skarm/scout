@@ -25,7 +25,11 @@ type pyCall struct {
 
 func (w *pyWalker) callExpression(n *frontend.Node, s *pyState, depth int) pyValue {
 	call := pyCall{node: n, function: n.Child(frontend.Func), args: n.List(frontend.Args)}
+
 	call.callable = w.expr(call.function, s, depth+1)
+	if _, unknown := call.callable.meaning.(pyUnresolvedItem); unknown {
+		w.limited = true
+	}
 
 	call.name = canonicalSymbolName(call.callable.symbol())
 	if call.policyPathMethod() {

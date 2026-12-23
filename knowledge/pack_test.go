@@ -177,3 +177,19 @@ func BenchmarkInventory(b *testing.B) {
 		}
 	}
 }
+
+func TestHeaderHintRequiresMatchingDelimiter(t *testing.T) {
+	for input, want := range map[string]bool{
+		"| action | example |\r\n| :--- | ---: |\r\n":     true,
+		"| action | example |\n| --- |":                   false,
+		"| action | example |\n| --- | text |":            false,
+		"| label |\n| --- |\n| action |":                  false,
+		"| action |\n|" + strings.Repeat("-", 4096) + "|": false,
+	} {
+		at := strings.Index(input, "action")
+		got := knowledge.ContextSignals(input, at, at+len("action"))
+		if strings.Contains(strings.Join(got, ","), "markdown_table_header_candidate") != want {
+			t.Errorf("%q: %v", input[:min(30, len(input))], got)
+		}
+	}
+}

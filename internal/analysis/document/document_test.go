@@ -275,3 +275,93 @@ func TestRepositoryCacheIsScopedToOneCapture(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDocumentationContainers(t *testing.T) {
+	for _, tc := range []struct {
+		text, code string
+		gap        bool
+	}{
+		{"    Apache License\n    Version 2.0, January 2004\n    http://www.apache.org/licenses/\n", "embedded_language_unsupported", false},
+		{"    Apache License\n    run unknown\n", "embedded_language_unsupported", true},
+		{"<guidance>\nInstructions\n</guidance>\n", "markdown_container_unsupported", false},
+		{"<script>\nconsole.log(1)\n</script>\n", "markdown_container_unsupported", true},
+		{"    https://example.invalid/path; echo hello\n", "embedded_language_unsupported", true},
+		{"~~~\n## Heading\nWrite-Output .\nGet-ChildItem .\n~~~\n", "embedded_language_unsupported", true},
+		{"    Write-Output .\n    Get-ChildItem .\n", "embedded_language_unsupported", true},
+		{"    Usage notes.\n    echo hi.\n", "embedded_language_unsupported", true},
+		{"~~~\n- Notes here\n. ./env.sh\n~~~\n", "embedded_language_unsupported", true},
+		{"    Usage notes\n    echo hi.\n", "embedded_language_unsupported", true},
+		{"    Some other terms\n    https://example.org/terms\n", "embedded_language_unsupported", false},
+		{"    Run a command\n    print(42).\n", "embedded_language_unsupported", true},
+		{"<workflow>\nInstructions\n</workflow>\n", "markdown_container_unsupported", false},
+		{"<workflow>\n<script>alert(1)</script>\n</workflow>\n", "markdown_container_unsupported", true},
+		{"```markdown\n## Example\n- Text\n```\n", "embedded_language_unsupported", false},
+		{"```markdown\n~~~unknown\nx\n~~~\n```\n", "embedded_language_unsupported", true},
+		{"```go\nvar wg sync.WaitGroup\nwg.Wait()\n```\n", "go_syntax_error", false},
+	} {
+		d := prepare(tc.text)
+		if has(d, tc.code) != tc.gap {
+			t.Errorf("%q: %+v", tc.text, d.Diagnostics())
+		}
+	}
+}
+
+func TestGoFragmentEvidence(t *testing.T) {
+	const text = "Заголовок\n\n```go\nvar wg sync.WaitGroup\nwg.Wait()\n```\n"
+	units := prepare(text).GoUnits()
+	if len(units) != 1 || units[0].Tree == nil {
+		t.Fatal("missing parsed fragment")
+	}
+
+	view := units[0].View
+	for _, token := range []string{"var", "wg.Wait()"} {
+		start := strings.Index(view.Text(), token)
+		span, err := view.Original(source.Span{Start: start, End: start + len(token)})
+		if err != nil || span.Start != strings.Index(text, token) || span.End != span.Start+len(token) {
+			t.Fatalf("%s mapped to %+v: %v", token, span, err)
+		}
+	}
+}
+
+func TestDocumentationExamplesKeepUnknownContent(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		gap  bool
+	}{
+		{"## Heading\necho hello", true},
+		{"## Heading\nGet-Content ./README.md", true},
+		{"## Heading\nSELECT name FROM db.table", true},
+		{"## Heading\nimport os", true},
+		{"## Heading\nprint('hello')", true},
+		{"## Heading\n\n### Section\n\nThis is descriptive text.", false},
+		{"example/\n├── readme\n└── code", false},
+		{"example/\n├── readme\n└── code\nrun something", true},
+		{"Output directories for project:\n  /tmp/project", false},
+		{"Output directories for project:\n  /tmp/project; run", true},
+		{"Instructions for this example:\n1. Read\n- Open file\n2. Write\n- Save file", false},
+		{"Instructions for this example:\n1. Read\n- Open file\n2. Write\n- Save file\nexec(cmd)", true},
+	} {
+		d := prepare("```\n" + tc.body + "\n```\n")
+		if has(d, "embedded_language_unsupported") != tc.gap {
+			t.Errorf("%q: %+v", tc.body, d.Diagnostics())
+		}
+	}
+}
+
+func TestShellMetavariableIsBounded(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		gap  bool
+	}{
+		{"validate <path/to/file>", false},
+		{"validate <path/to/file> && next <", true},
+		{"validate <file>", false},
+		{"validate <file> > report.txt", true},
+		{"validate <in >out", false},
+	} {
+		d := prepare("```bash\n" + tc.line + "\n```\n")
+		if has(d, "shell_syntax_error") != tc.gap {
+			t.Errorf("%q: %+v", tc.line, d.Diagnostics())
+		}
+	}
+}

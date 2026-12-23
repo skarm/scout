@@ -52,12 +52,14 @@ func (w *scriptWalk) expr(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 	}
 
 	switch n.Kind {
+	case scriptsyntax.KindClassDeclaration, scriptsyntax.KindClass:
+		return w.classExpression(n, s, depth)
 	case scriptsyntax.KindIdentifier, scriptsyntax.KindShorthandPropertyIdentifier:
 		if v, ok := s.get(w.text(n)); ok {
 			return v
 		}
 
-		return scriptValue{name: w.text(n)}
+		return scriptValue{name: w.text(n), unresolvedSource: true}
 	case scriptsyntax.KindString:
 		text, ok := scriptLiteral(w.text(n))
 		return scriptValue{text: text, known: ok, stringValue: true}
@@ -84,7 +86,10 @@ func (w *scriptWalk) expr(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 	case scriptsyntax.KindStatementBlock:
 		w.statement(n, s, depth+1)
 		return scriptValue{}
-	case scriptsyntax.KindForStatement, scriptsyntax.KindForInStatement, scriptsyntax.KindWhileStatement, scriptsyntax.KindDoStatement, scriptsyntax.KindSwitchStatement, scriptsyntax.KindTryStatement, scriptsyntax.KindWithStatement:
+	case scriptsyntax.KindForStatement, scriptsyntax.KindForInStatement, scriptsyntax.KindWhileStatement, scriptsyntax.KindDoStatement, scriptsyntax.KindSwitchStatement, scriptsyntax.KindTryStatement:
+		w.control(n, s, depth)
+		return scriptValue{}
+	case scriptsyntax.KindWithStatement:
 		w.limited = true
 	case scriptsyntax.KindPair:
 		return w.pair(n, s, depth)
@@ -109,7 +114,10 @@ func (w *scriptWalk) expr(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 		}
 	}
 
-	if n.Kind == scriptsyntax.KindObject || n.Kind == scriptsyntax.KindArray {
+	switch n.Kind {
+	case scriptsyntax.KindArray:
+		out.valueType = scriptArray
+	case scriptsyntax.KindObject:
 		out.valueType = scriptNonString
 	}
 
@@ -133,6 +141,14 @@ func (w *scriptWalk) member(n *scriptsyntax.Node, s *scriptScope, depth int) scr
 		property = v.text
 	}
 
+	if n.Child(scriptsyntax.FieldObject) != nil && n.Child(scriptsyntax.FieldObject).Kind == "this" && w.arrays[property] {
+		return scriptValue{valueType: scriptSequence}
+	}
+
+	if (object.valueType == scriptSequence || object.valueType == scriptArray) && property != "" {
+		return scriptValue{name: "Array.prototype." + property, secret: object.secret}
+	}
+
 	if object.name == "" || property == "" {
 		if object.valueType == scriptResponse && property == "text" {
 			return scriptValue{name: "Response.text"}
@@ -141,7 +157,7 @@ func (w *scriptWalk) member(n *scriptsyntax.Node, s *scriptScope, depth int) scr
 		return scriptValue{secret: object.secret}
 	}
 
-	out := scriptValue{name: object.name + "." + property, secret: object.secret}
+	out := scriptValue{name: object.name + "." + property, secret: object.secret, projected: object.projected && (property == "call" || property == "apply" || property == "bind")}
 	if object.name == "process.env" && literals.SensitiveName(property) {
 		out.secret = n
 	}
@@ -214,11 +230,28 @@ func (w *scriptWalk) call(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 		fun = n.Child(scriptsyntax.FieldConstructor)
 	}
 
-	name := w.expr(fun, s, depth+1).name
+	callable := w.expr(fun, s, depth+1)
+
+	name := callable.name
+	if callable.projected {
+		w.limited = true
+	}
 
 	args := w.callArguments(n.Child(scriptsyntax.FieldArguments), s, depth)
 
-	if name == "require" && len(args) == 1 && args[0].known {
+	switch name {
+	case "Array.prototype.splice", "Array.prototype.slice", "Array.prototype.filter", "Array.prototype.reverse":
+		return scriptValue{valueType: scriptSequence, secret: callable.secret}
+	}
+
+	if name == "Promise.all" && len(args) == 1 && (args[0].valueType == scriptSequence || args[0].valueType == scriptArray) {
+		value := args[0]
+		value.valueType = scriptSequence
+
+		return value
+	}
+
+	if moduleCall(fun, name, args) {
 		return scriptValue{name: strings.TrimPrefix(args[0].text, "node:")}
 	}
 
@@ -280,7 +313,11 @@ func (w *scriptWalk) call(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 		}
 	}
 
-	return scriptValue{}
+	return scriptValue{unresolvedSource: true}
+}
+
+func moduleCall(fun *scriptsyntax.Node, name string, args []scriptValue) bool {
+	return (name == "require" || fun != nil && fun.Kind == "import") && len(args) == 1 && args[0].known && args[0].stringValue
 }
 
 func scriptExecCommandText(name string, args []scriptValue) bool {

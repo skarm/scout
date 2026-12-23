@@ -444,14 +444,17 @@ func TestPythonSubscriptRetainsAllIndexExpressions(t *testing.T) {
 	}
 
 	result, err := frontend.Parse(t.Context(), options, "python", "table[row(), start():stop()]")
-	var limitation *frontend.Failure
-	if !errors.As(err, &limitation) || limitation.Category != "unsupported_projection" || result.AST == nil {
-		t.Fatalf("slice syntax should preserve partial projection: %v", err)
+	if err != nil || result.AST == nil {
+		t.Fatalf("slice projection: %v", err)
 	}
-
 	items := result.AST.List(frontend.Body)[0].Child(frontend.FieldValue).Child(frontend.Slice).List(frontend.Elts)
-	if len(items) != 2 || items[1].Kind() != frontend.UnsupportedExpression || len(items[1].Children()) != 2 {
-		t.Fatal("partial slice lost its bounds")
+	if len(items) != 2 || items[1].Kind() != frontend.SliceExpression || len(items[1].Children()) != 2 {
+		t.Fatal("slice lost its bounds")
+	}
+	for i, bound := range items[1].Children() {
+		if bound.Kind() != frontend.Call || "table[row(), start():stop()]"[bound.Start:bound.End] != []string{"start()", "stop()"}[i] {
+			t.Fatal("lost slice call or coordinates")
+		}
 	}
 }
 

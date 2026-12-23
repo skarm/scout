@@ -8,6 +8,7 @@ import (
 
 	"github.com/skarm/scout/internal/analysis/analysisbudget"
 	"github.com/skarm/scout/internal/analysis/document"
+	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/language"
 	"github.com/skarm/scout/internal/syntax/scriptsyntax"
@@ -213,4 +214,49 @@ func pythonExpressionFixture(t *testing.T, expr string) (*bundleAnalysis, *bundl
 	p := &bundleProgram{language: language.Python, unit: document.Unit{View: view}}
 	b := &bundleAnalysis{ctx: t.Context()}
 	return b, p, b.pythonNode(p, body[0].Child(frontend.FieldValue), 0)
+}
+
+func TestSimplePythonUnpackDoesNotStopFollowingAnalysis(t *testing.T) {
+	for _, rhs := range []string{"('a','b')", "unknown()"} {
+		o := frontend.DefaultOptions()
+		o.Python = true
+		text := "a, b = " + rhs + "\nnext_value = 'after'\n"
+		r, err := frontend.Parse(t.Context(), o, language.Python, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := source.NewView(text, []source.Span{{End: len(text)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := document.Prepare(t.Context(), artifact.NewFile("test.py", []byte(text), false))
+		b := &bundleAnalysis{ctx: t.Context(), docs: map[string]document.File{"test.py": doc}}
+		p := &bundleProgram{file: "test.py", language: language.Python, unit: document.Unit{View: view}}
+		env := map[string]bundleValue{"a": {known: true, text: "stale"}}
+		b.evalBlock(p, b.pythonNodes(p, r.AST.List(frontend.Body), 0), env, 0)
+		if b.err != nil || env["next_value"].text != "after" {
+			t.Fatalf("unpack stopped scan: %v", b.err)
+		}
+		if rhs == "unknown()" {
+			if b.gap == nil || env["a"].known {
+				t.Fatal("unresolved binding retained old value")
+			}
+		} else if b.gap != nil || env["a"].text != "a" || env["b"].text != "b" {
+			t.Fatalf("literal bindings: %+v", env)
+		}
+	}
+}
+
+func TestFormattedDestinationRequiresFixedAuthority(t *testing.T) {
+	for _, tc := range []struct{ source, origin string }{
+		{`f"https://docs.example.invalid/{page}"`, "https://docs.example.invalid/"},
+		{`f"https://{host}/docs"`, ""},
+		{`f"https://docs.example.invalid{suffix}/"`, ""},
+		{`f"https://docs.example.invalid@{host}/"`, ""},
+		{`f"https://docs.example.invalid\\{suffix}/"`, ""},
+	} {
+		if got := templateOrigin(tc.source); got != tc.origin {
+			t.Errorf("%s resolved as %q", tc.source, got)
+		}
+	}
 }

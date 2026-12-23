@@ -156,7 +156,7 @@ func TestBundleCallChargesLocalBindings(t *testing.T) {
 					}
 				}
 				b := &bundleAnalysis{ctx: analysisbudget.WithLimit(t.Context(), quota), active: map[*bundleFunction]struct{}{}}
-				b.callFunction(fn, nil, 0)
+				b.callClosure(fn, nil, nil, 0)
 				if quota == 1 {
 					if b.err == nil || !analysisbudget.Exhausted(b.ctx) {
 						t.Fatal("call bound its private namespace outside quota")
@@ -176,9 +176,14 @@ func TestBundleCallAndProjectionCopiesUseQuota(t *testing.T) {
 	for _, quota := range []uint64{2, 4096} {
 		t.Run("call/"+strconv.FormatUint(quota, 10), func(t *testing.T) {
 			program := &bundleProgram{initialized: true, globals: ordinaryBundleState(64)}
-			fn := &bundleFunction{program: program, body: []*bundleNode{{kind: nodeReturn, children: []*bundleNode{{kind: nodeName, name: "local_0"}}}}}
+			fn := &bundleFunction{program: program}
+			// Only referenced globals are copied. Read all entries in this quota test.
+			for name := range program.globals {
+				fn.body = append(fn.body, &bundleNode{kind: nodeName, name: name})
+			}
+			fn.body = append(fn.body, &bundleNode{kind: nodeReturn, children: []*bundleNode{{kind: nodeName, name: "local_0"}}})
 			b := &bundleAnalysis{ctx: analysisbudget.WithLimit(t.Context(), quota), active: map[*bundleFunction]struct{}{}}
-			value := b.callFunction(fn, nil, 0)
+			value := b.callClosure(fn, nil, nil, 0)
 			if quota == 2 {
 				if b.err == nil || !analysisbudget.Exhausted(b.ctx) || value.known {
 					t.Fatal("call copied globals outside its quota")
@@ -233,5 +238,21 @@ func TestBundleStateLocalCeilingIsAtomic(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOnlyReferencedGlobalsAreCopied(t *testing.T) {
+	program := &bundleProgram{initialized: true, globals: ordinaryBundleState(64)}
+	fn := &bundleFunction{program: program, body: []*bundleNode{{kind: nodeReturn, children: []*bundleNode{{kind: nodeName, name: "local_0"}}}}}
+	for _, quota := range []uint64{1, 12} {
+		b := &bundleAnalysis{ctx: analysisbudget.WithLimit(t.Context(), quota), active: map[*bundleFunction]struct{}{}}
+		value := b.callClosure(fn, nil, nil, 0)
+		if quota == 1 {
+			if b.err == nil || value.known {
+				t.Fatal("interrupted projection published a value")
+			}
+		} else if b.err != nil || !value.known || value.text != "before" {
+			t.Fatalf("unrelated bindings exhausted quota or projection was poisoned: %v", b.err)
+		}
 	}
 }

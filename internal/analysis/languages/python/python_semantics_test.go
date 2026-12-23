@@ -643,3 +643,19 @@ func contentsBudgetValue(kind string) pyValue {
 	}
 	return instanceValue(&pyInstance{fields: groups})
 }
+
+func TestMeteredStateOperations(t *testing.T) {
+	w := semanticWalker(t)
+	w.metered = true
+	w.ctx = analysisbudget.WithLimit(w.ctx, 2)
+	w.ops = maxPythonOperations - 1
+	if !w.chargeState() || !w.charge(0) || w.chargeState() || !w.truncated || !analysisbudget.Exhausted(w.ctx) {
+		t.Fatal("state and AST must share scan quota")
+	}
+	w = semanticWalker(t)
+	w.metered = true
+	w.stateOps = maxPythonStateOperations
+	if w.chargeState() || !w.truncated {
+		t.Fatal("state ceiling ignored")
+	}
+}

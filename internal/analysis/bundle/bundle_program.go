@@ -22,6 +22,10 @@ const (
 )
 
 const (
+	nodePair          = "property"
+	nodeTemplate      = "template"
+	nodeSpread        = "spread"
+	nodeIteration     = "iteration"
 	nodeArray         = "array-value"
 	nodeObject        = "object-value"
 	nodeReturn        = "return"
@@ -41,6 +45,11 @@ const (
 	nodeScalar        = "scalar-result"
 	nodePythonCompare = "python-comparison"
 	nodeBranch        = "branch"
+	nodeGuard         = "guard"
+	nodeTry           = "try-block"
+	nodeFields        = "class-fields"
+	nodeCaught        = "caught"
+	nodeThrow         = "throw"
 	nodeAggregate     = "aggregate"
 	nodeScope         = "lexical-scope"
 	nodeSequence      = "sequence"
@@ -52,34 +61,49 @@ const (
 )
 
 type bundleNode struct {
-	kind, name, text string
-	known            bool
-	credential       bool
-	span             source.Span
-	children         []*bundleNode
-	function         *bundleFunction
-	imported         bundleImport
-	locals           map[string]bool
-	globalWrite      bool
-	directStatement  bool
-	isolated         bool // Class body bindings do not escape into the enclosing frame.
-	rebind           bool
-	valueFirst       bool     // Python plain member assignment evaluates the RHS first.
-	argumentNames    []string // Python call arguments: empty=positional, *=unresolved expansion.
+	kind, name, text    string
+	known               bool
+	credential          bool
+	span                source.Span
+	children            []*bundleNode
+	function            *bundleFunction
+	imported            bundleImport
+	locals              map[string]bool
+	globalWrite         bool
+	directStatement     bool
+	isolated            bool // Class body bindings do not escape into the enclosing frame.
+	comprehension       bool
+	rebind              bool
+	valueFirst          bool // Python plain member assignment evaluates the RHS first.
+	pattern             *scriptsyntax.Node
+	methods             *classMembers
+	loop, keys          bool
+	alternatives        bool
+	initializer         *bundleFunction
+	catch, handlesThrow bool
+	raised              bool
+	unpack              []string
+	argumentNames       []string // Python call arguments: empty=positional, *=unresolved expansion.
 }
 type bundleImport struct {
 	module, symbol string
 	local          bool
 }
 type bundleFunction struct {
-	program  *bundleProgram
-	name     string
-	params   []string
-	locals   map[string]bool
-	body     []*bundleNode
-	exported bool
-	self     string
-	python   *bundlePythonParameters
+	getter     bool
+	references map[string]bool
+	program    *bundleProgram
+	locals     map[string]bool
+	defaults   map[int]*bundleNode
+	patterns   map[int]*scriptsyntax.Node
+	python     *bundlePythonParameters
+	name       string
+	self       string
+	params     []string
+	body       []*bundleNode
+	exported   bool
+	rest       bool
+	nested     bool
 }
 type bundlePythonParameters struct {
 	positionalOnly, positional int
@@ -178,6 +202,40 @@ func (b *bundleAnalysis) pythonNodes(p *bundleProgram, nodes []*frontend.Node, d
 	return out
 }
 
+// Preserve positions for literal string keys. For unpacking, computed
+// keys or sensitive keys, retain the aggregate analysis of every operand.
+// Decide before projecting any value so a fallback cannot replay its effects.
+func (b *bundleAnalysis) pythonDictionary(p *bundleProgram, n *frontend.Node, out *bundleNode, depth int) *bundleNode {
+	keys, values := n.List(frontend.Keys), n.List(frontend.Values)
+	if len(keys) == len(values) {
+		for _, key := range keys {
+			if key.Kind() != frontend.Constant {
+				break
+			}
+
+			k := b.pythonNode(p, key, depth+1)
+			if k == nil || !k.known || k.text == "" || k.credential {
+				break
+			}
+
+			out.children = append(out.children, &bundleNode{kind: nodePair, span: k.span, name: k.text})
+		}
+
+		if len(out.children) == len(keys) {
+			out.kind = nodeObject
+			for i, pair := range out.children {
+				pair.children = []*bundleNode{b.pythonNode(p, values[i], depth+1)}
+			}
+
+			return out
+		}
+	}
+
+	out.children = b.pythonNodes(p, n.Children(), depth+1)
+
+	return out
+}
+
 func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth int) *bundleNode {
 	if depth > maxBundleProjectionDepth {
 		b.gap = errors.New("python bundle projection depth limit")
@@ -238,11 +296,17 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		return b.pythonImports(n, out)
 	case frontend.Name:
 		out.kind, out.name = nodeName, n.String(frontend.ID)
+	case frontend.JoinedStr:
+		out.kind = nodeTemplate
+		out.children = b.pythonNodes(p, n.List(frontend.Values), depth+1)
+		out.text = templateOrigin(p.unit.View.Text()[n.Start:n.End])
 	case frontend.Constant:
 		out.kind = nodeLiteral
 		out.text, out.known = n.Field(frontend.FieldValue).Text()
 
 		return b.literalNode(out)
+	case frontend.Dict:
+		return b.pythonDictionary(p, n, out, depth)
 	case frontend.List, frontend.Tuple:
 		out.kind = nodeArray
 		out.children = b.pythonNodes(p, n.List(frontend.Elts), depth+1)
@@ -256,6 +320,18 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		out.kind = nodeCall
 		out.children = append(out.children, child(n.Child(frontend.Func)))
 		b.pythonCallArguments(p, n, out, depth)
+	case frontend.Raise:
+		out.kind = nodeThrow
+
+		exc := child(n.Child(frontend.FieldValue))
+		if exc != nil && exc.kind == nodeCall {
+			exc.raised = true
+			if len(exc.children) > 0 && exc.children[0] != nil && exc.children[0].kind == nodeName {
+				out.name = exc.children[0].name
+			}
+		}
+
+		out.children = []*bundleNode{exc}
 	case frontend.Return:
 		out.kind = nodeReturn
 		out.children = []*bundleNode{child(n.Child(frontend.FieldValue))}
@@ -271,13 +347,76 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		// Retain observations in target expressions, then stop unsupported state.
 		out.kind, out.globalWrite = nodeAssign, true
 		out.children = []*bundleNode{{kind: nodeAggregate, children: b.pythonNodes(p, n.List(frontend.Targets), depth+1)}}
-	case frontend.If, frontend.For, frontend.AsyncFor, frontend.While, frontend.Try, frontend.With, frontend.AsyncWith:
+	default:
+		return b.pythonExpression(p, n, out, depth, child)
+	}
+
+	return out
+}
+
+func (b *bundleAnalysis) pythonExpression(p *bundleProgram, n *frontend.Node, out *bundleNode, depth int, child func(*frontend.Node) *bundleNode) *bundleNode {
+	switch n.Kind() {
+	case frontend.ListComp, frontend.SetComp, frontend.DictComp, frontend.GeneratorExp:
+		return b.pythonComprehension(p, n, out, depth, child)
+	case frontend.WithItem:
+		return b.pythonBinding(n.Child(frontend.OptionalVars), child(n.Child(frontend.ContextExpr)))
+	case frontend.ExceptHandler:
+		out.kind = nodeScope
+		out.catch = true
+		out.children = []*bundleNode{child(n.Child(frontend.Test)), {kind: nodeAssign, name: n.String(frontend.FieldName), children: []*bundleNode{{kind: nodeCaught}}}}
+		out.children = append(out.children, b.pythonNodes(p, n.List(frontend.Body), depth+1)...)
+	case frontend.For, frontend.AsyncFor:
+		out.kind, out.loop = nodeBranch, true
+		iter := &bundleNode{kind: nodeIteration, children: []*bundleNode{child(n.Child(frontend.Iter))}}
+		out.children = []*bundleNode{b.pythonBinding(n.Child(frontend.Target), iter)}
+		out.children = append(out.children, b.pythonNodes(p, n.List(frontend.Body), depth+1)...)
+		out.children = append(out.children, b.pythonNodes(p, n.List(frontend.Orelse), depth+1)...)
+	case frontend.Try, frontend.TryStar:
+		out.kind = nodeTry
+		out.children = []*bundleNode{
+			{kind: nodeScope, children: b.pythonNodes(p, n.List(frontend.Body), depth+1)},
+			{kind: nodeBranch, children: b.pythonNodes(p, n.List(frontend.Handlers), depth+1)},
+			{kind: nodeScope, children: b.pythonNodes(p, n.List(frontend.Orelse), depth+1)},
+			{kind: nodeScope, children: b.pythonNodes(p, n.List(frontend.Finalbody), depth+1)},
+		}
+	case frontend.If:
 		out.kind = nodeBranch
-		out.children = b.pythonNodes(p, n.Children(), depth+1)
+		out.children = []*bundleNode{
+			b.pythonPredicate(p, n.Child(frontend.Test), depth+1),
+			{kind: nodeScope, children: b.pythonNodes(p, n.List(frontend.Body), depth+1)},
+			{kind: nodeScope, children: b.pythonNodes(p, n.List(frontend.Orelse), depth+1)},
+		}
+		out.alternatives = true
+	case frontend.While, frontend.With, frontend.AsyncWith:
+		if n.Kind() == frontend.With || n.Kind() == frontend.AsyncWith {
+			out.kind = nodeBranch
+			out.children = b.pythonNodes(p, n.List(frontend.Items), depth+1)
+			out.children = append(out.children, b.pythonNodes(p, n.List(frontend.Body), depth+1)...)
+
+			return out
+		}
+
+		out.kind = nodeBranch
+		out.loop = n.Kind() == frontend.While
+
+		// Truth tests discard rich comparison values. Visit operands and
+		// both alternatives without treating a predicate as an assigned value.
+		for _, part := range n.Children() {
+			if part == n.Child(frontend.Test) {
+				out.children = append(out.children, b.pythonPredicate(p, part, depth+1))
+			} else {
+				out.children = append(out.children, child(part))
+			}
+		}
 	case frontend.BinOp:
-		if n.String(frontend.Op) == "+" {
+		switch n.String(frontend.Op) {
+		case "-", "/", "*":
+			// Numeric, path and repetition results depend on both operands.
+			// Never infer exact text or a callable from an overloaded operator.
+			out.kind = nodeAggregate
+		case "+":
 			out.kind = nodeConcat
-		} else {
+		default:
 			// Repetition, formatting and user-defined operators may retain
 			// operand data, but are not literal string concatenation.
 			b.gap = errors.New("python binary operation result is unresolved")
@@ -290,14 +429,61 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		}
 
 		out.children = []*bundleNode{child(n.Child(frontend.Operand))}
+	case frontend.ComparisonChain:
+		out.kind = nodePythonCompare
+		out.children = b.pythonNodes(p, n.List(frontend.Values), depth+1)
 	case frontend.Compare:
 		out.kind = nodePythonCompare
+
+		switch n.String(frontend.Op) {
+		case "is", "is not", "in", "not in":
+			out.kind = nodeScalar
+		}
+
 		out.children = []*bundleNode{child(n.Child(frontend.Left)), child(n.Child(frontend.Right))}
 	default:
 		out.children = b.pythonNodes(p, n.Children(), depth+1)
 	}
 
 	return out
+}
+
+func (b *bundleAnalysis) pythonBinding(target *frontend.Node, value *bundleNode) *bundleNode {
+	if target == nil {
+		return value
+	}
+
+	out := &bundleNode{kind: nodeAssign, children: []*bundleNode{value}}
+	if target.Kind() == frontend.Name {
+		out.name = target.String(frontend.ID)
+	} else if names := simpleUnpackNames(target); len(names) > 0 {
+		out.unpack = names
+	} else {
+		out.globalWrite = true
+	}
+
+	return out
+}
+
+func (b *bundleAnalysis) pythonPredicate(p *bundleProgram, n *frontend.Node, depth int) *bundleNode {
+	if depth > maxBundleProjectionDepth {
+		b.gap = errors.New("predicate depth exceeded")
+		return nil
+	}
+
+	switch n.Kind() {
+	case frontend.Compare, frontend.ComparisonChain:
+		return &bundleNode{kind: nodeStatement, children: b.pythonNodes(p, n.Children(), depth+1)}
+	case frontend.BoolOp, frontend.UnaryOp:
+		out := &bundleNode{kind: nodeStatement}
+		for _, part := range n.Children() {
+			out.children = append(out.children, b.pythonPredicate(p, part, depth+1))
+		}
+
+		return out
+	default:
+		return b.pythonNode(p, n, depth)
+	}
 }
 
 func (b *bundleAnalysis) pythonAssignment(p *bundleProgram, n *frontend.Node, out *bundleNode, depth int) *bundleNode {
@@ -320,6 +506,15 @@ func (b *bundleAnalysis) pythonAssignment(p *bundleProgram, n *frontend.Node, ou
 		}
 
 		return out
+	}
+
+	if len(targets) == 1 && (target.Kind() == frontend.Tuple || target.Kind() == frontend.List) {
+		if names := simpleUnpackNames(target); len(names) > 0 {
+			out.kind, out.unpack = nodeAssign, names
+			out.children = []*bundleNode{child(n.Child(frontend.FieldValue))}
+
+			return out
+		}
 	}
 
 	if len(targets) > 1 || target != nil && (target.Kind() == frontend.Tuple || target.Kind() == frontend.List) {
@@ -499,7 +694,6 @@ func (b *bundleAnalysis) scriptNode(p *bundleProgram, n *scriptsyntax.Node, dept
 		return nil
 	}
 
-	child := func(n *scriptsyntax.Node) *bundleNode { return b.scriptNode(p, n, depth+1, false) }
 	switch n.Kind {
 	case scriptsyntax.KindComment:
 		return nil
@@ -509,17 +703,39 @@ func (b *bundleAnalysis) scriptNode(p *bundleProgram, n *scriptsyntax.Node, dept
 		b.scriptImport(p, n)
 		return nil
 	case scriptsyntax.KindFunctionDeclaration:
+		if p.buildingFunction > 0 || len(p.scriptScopes) > 0 {
+			out.kind, out.name = nodeAssign, scriptText(p, n.Child(scriptsyntax.FieldName))
+			out.children = []*bundleNode{{kind: nodeFunction, function: b.scriptFunction(p, n, depth)}}
+
+			return out
+		}
+
 		b.scriptFunctionDeclaration(p, n, depth, exported)
+
 		return nil
 	case scriptsyntax.KindArrowFunction, scriptsyntax.KindFunctionExpression:
 		out.kind, out.function = nodeFunction, b.scriptFunction(p, n, depth)
-	case scriptsyntax.KindGeneratorFunctionDeclaration, scriptsyntax.KindGeneratorFunction, scriptsyntax.KindClassDeclaration, scriptsyntax.KindClass, scriptsyntax.KindMethodDefinition:
+	case scriptsyntax.KindClassDeclaration, scriptsyntax.KindClass:
+		return b.scriptClass(p, n, out, depth, exported)
+	case scriptsyntax.KindMethodDefinition:
+		out.kind, out.function = nodeFunction, b.scriptFunction(p, n, depth)
+	case scriptsyntax.KindGeneratorFunctionDeclaration, scriptsyntax.KindGeneratorFunction:
 		b.gap = errors.New("script generator, class or method bundle values are unresolved")
 		return nil
 	case scriptsyntax.KindLexicalDeclaration, scriptsyntax.KindVariableDeclaration:
 		out.children = b.scriptDeclarations(p, n, depth, exported)
 	case scriptsyntax.KindStatementBlock, scriptsyntax.KindCatchClause, scriptsyntax.KindForStatement, scriptsyntax.KindForInStatement, scriptsyntax.KindSwitchBody:
 		return b.scriptScope(p, n, out, depth)
+	default:
+		return b.scriptExpression(p, n, out, depth, exported)
+	}
+
+	return out
+}
+
+func (b *bundleAnalysis) scriptExpression(p *bundleProgram, n *scriptsyntax.Node, out *bundleNode, depth int, exported bool) *bundleNode {
+	child := func(n *scriptsyntax.Node) *bundleNode { return b.scriptNode(p, n, depth+1, false) }
+	switch n.Kind {
 	case scriptsyntax.KindSequenceExpression:
 		out.kind = nodeSequence
 		out.children = b.scriptArray(p, n.Children, depth)
@@ -528,7 +744,7 @@ func (b *bundleAnalysis) scriptNode(p *bundleProgram, n *scriptsyntax.Node, dept
 		out.children = []*bundleNode{b.scriptValue(p, n, depth)}
 	case scriptsyntax.KindParenthesizedExpression, scriptsyntax.KindAsExpression, scriptsyntax.KindSatisfiesExpression, scriptsyntax.KindTypeAssertion, scriptsyntax.KindNonNullExpression:
 		return b.scriptValue(p, n, depth)
-	case scriptsyntax.KindIdentifier, scriptsyntax.KindPropertyIdentifier, scriptsyntax.KindShorthandPropertyIdentifier:
+	case "this", "import", scriptsyntax.KindIdentifier, scriptsyntax.KindPropertyIdentifier, scriptsyntax.KindShorthandPropertyIdentifier:
 		out.kind, out.name = nodeName, scriptText(p, n)
 	case scriptsyntax.KindString, scriptsyntax.KindTemplateString:
 		return b.scriptLiteral(p, n, out, depth)
@@ -546,6 +762,14 @@ func (b *bundleAnalysis) scriptNode(p *bundleProgram, n *scriptsyntax.Node, dept
 		return b.scriptStatement(p, n, out, depth)
 	case scriptsyntax.KindVariableDeclarator:
 		return b.scriptDeclaration(p, n, out, depth, exported)
+	case scriptsyntax.KindSpreadElement:
+		out.kind = nodeSpread
+
+		for _, part := range n.Children {
+			if part.Kind != "..." && part.Kind != scriptsyntax.KindComment {
+				out.children = append(out.children, child(part))
+			}
+		}
 	case scriptsyntax.KindAssignmentExpression:
 		return b.scriptAssignment(p, n, out, depth)
 	case scriptsyntax.KindAugmentedAssignmentExpression, scriptsyntax.KindUpdateExpression:
@@ -556,8 +780,28 @@ func (b *bundleAnalysis) scriptNode(p *bundleProgram, n *scriptsyntax.Node, dept
 		out.kind = scriptBinaryKind(scriptText(p, n.Child(scriptsyntax.FieldOperator)))
 		out.children = []*bundleNode{child(n.Child(scriptsyntax.FieldLeft)), child(n.Child(scriptsyntax.FieldRight))}
 	case scriptsyntax.KindPair:
-		return child(n.Child(scriptsyntax.FieldValue))
-	case scriptsyntax.KindIfStatement, scriptsyntax.KindWhileStatement, scriptsyntax.KindTryStatement, scriptsyntax.KindSwitchStatement, scriptsyntax.KindTernaryExpression:
+		out.kind = nodePair
+		key := n.Child(scriptsyntax.FieldKey)
+		out.name = b.propertyKey(p, key)
+		out.children = []*bundleNode{child(n.Child(scriptsyntax.FieldValue))}
+	case scriptsyntax.KindThrowStatement:
+		out.kind = nodeThrow
+		out.children = []*bundleNode{b.scriptValue(p, n, depth)}
+	case scriptsyntax.KindTryStatement:
+		out.kind = nodeBranch
+
+		out.children = b.scriptNodes(p, n.Children, depth+1)
+		for _, part := range n.Children {
+			if part.Kind == scriptsyntax.KindCatchClause {
+				out.handlesThrow = true
+			}
+		}
+	case scriptsyntax.KindWhileStatement, scriptsyntax.KindDoStatement:
+		out.kind, out.loop = nodeBranch, true
+		out.children = b.scriptNodes(p, n.Children, depth+1)
+	case scriptsyntax.KindIfStatement:
+		return b.scriptIf(p, n, out, depth)
+	case scriptsyntax.KindSwitchStatement, scriptsyntax.KindTernaryExpression:
 		out.kind = nodeBranch
 		out.children = b.scriptNodes(p, n.Children, depth+1)
 	default:
@@ -640,7 +884,7 @@ func (b *bundleAnalysis) scriptDeclaration(p *bundleProgram, n *scriptsyntax.Nod
 	if out.globalWrite {
 		// Declaration patterns contain local bindings, never member writes.
 		// Clear each unsupported value without stopping independent inspection.
-		out.globalWrite, out.locals = false, map[string]bool{}
+		out.globalWrite, out.locals, out.pattern = false, map[string]bool{}, target
 		b.scriptBindingNames(p, target, out.locals, 0)
 	}
 
@@ -654,6 +898,11 @@ func (b *bundleAnalysis) scriptDeclaration(p *bundleProgram, n *scriptsyntax.Nod
 func (b *bundleAnalysis) scriptUnary(p *bundleProgram, n *scriptsyntax.Node, out *bundleNode, depth int) *bundleNode {
 	switch scriptText(p, n.Child(scriptsyntax.FieldOperator)) {
 	case "delete":
+		arg := n.Child(scriptsyntax.FieldArgument)
+		if arg != nil && (arg.Kind == scriptsyntax.KindMemberExpression || arg.Kind == scriptsyntax.KindSubscriptExpression) {
+			return b.scriptMemberWrite(p, arg, nil, out, depth)
+		}
+
 		out.kind, out.globalWrite = nodeAssign, true
 	case "void", "typeof":
 		out.kind = nodeStatement // Evaluate the operand without carrying its contents forward.
@@ -1110,13 +1359,8 @@ func (b *bundleAnalysis) scriptModuleSpecifier(p *bundleProgram, n *scriptsyntax
 }
 
 func (b *bundleAnalysis) scriptFunction(p *bundleProgram, n *scriptsyntax.Node, depth int) *bundleFunction {
-	if p.buildingFunction > 0 || n.Kind == scriptsyntax.KindFunctionDeclaration && len(p.scriptScopes) > 0 {
-		b.gap = errors.New("nested script bundle functions are unresolved")
-		return nil
-	}
-
-	fn := &bundleFunction{program: p, name: scriptText(p, n.Child(scriptsyntax.FieldName)), locals: map[string]bool{}}
-	if n.Kind != scriptsyntax.KindFunctionDeclaration {
+	fn := &bundleFunction{nested: p.buildingFunction > 0 || len(p.scriptScopes) > 0, program: p, name: scriptText(p, n.Child(scriptsyntax.FieldName)), locals: map[string]bool{}}
+	if fn.nested || n.Kind != scriptsyntax.KindFunctionDeclaration {
 		fn.self = fn.name
 		// This key cannot collide with a source-level identifier. Expressions
 		// enter lexical bindings only when their assignment is evaluated.
@@ -1140,13 +1384,9 @@ func (b *bundleAnalysis) scriptFunction(p *bundleProgram, n *scriptsyntax.Node, 
 			name = c.Child(scriptsyntax.FieldPattern)
 		}
 
-		if name == nil || name.Kind != scriptsyntax.KindIdentifier || c.Child(scriptsyntax.FieldValue) != nil {
-			b.gap = errors.New("script bundle parameter pattern is unresolved")
+		if !b.scriptParameter(p, fn, c, name, depth) {
 			return nil
 		}
-
-		fn.params = append(fn.params, scriptText(p, name))
-		fn.locals[scriptText(p, name)] = true
 	}
 
 	if body := n.Child(scriptsyntax.FieldBody); body != nil {
@@ -1165,15 +1405,7 @@ func (b *bundleAnalysis) scriptFunction(p *bundleProgram, n *scriptsyntax.Node, 
 		fn.locals[fn.self] = true
 	}
 
-	if b.scriptCaptures(p, fn.body, fn.locals, 0) {
-		b.gap = errors.New("script block closure bindings are unresolved")
-		return nil
-	}
-
-	if b.scriptNestedReturn(fn.body, false, 0) {
-		b.gap = errors.New("script conditional or nested-block returns are unresolved")
-		return nil
-	}
+	fn.nested = fn.nested || b.scriptCaptures(p, fn.body, fn.locals, 0)
 
 	b.scriptGlobalWrites(fn.body, fn.locals, 0)
 
@@ -1212,6 +1444,50 @@ func (b *bundleAnalysis) goDeclarations(p *bundleProgram, fs *token.FileSet, s *
 
 				out = append(out, assignments...)
 			}
+		}
+	}
+
+	return out
+}
+
+func simpleUnpackNames(target *frontend.Node) []string {
+	elts := target.List(frontend.Elts)
+	if len(elts) > maxBundleBindings {
+		return nil
+	}
+
+	names := make([]string, 0, len(elts))
+	for _, item := range elts {
+		if item.Kind() != frontend.Name {
+			return nil
+		}
+
+		names = append(names, item.String(frontend.ID))
+	}
+
+	return names
+}
+
+func (b *bundleAnalysis) pythonComprehension(p *bundleProgram, n *frontend.Node, out *bundleNode, depth int, child func(*frontend.Node) *bundleNode) *bundleNode {
+	// Iterator targets are local. Named expressions bind in the enclosing frame.
+	out.kind, out.locals = nodeScope, map[string]bool{}
+	out.comprehension = true
+
+	for _, gen := range n.List(frontend.Generators) {
+		target := gen.Child(frontend.Target)
+		b.pythonLocalTarget(target, out.locals, depth+1)
+
+		iter := &bundleNode{kind: nodeIteration, children: []*bundleNode{child(gen.Child(frontend.Iter))}}
+
+		out.children = append(out.children, b.pythonBinding(target, iter))
+		for _, test := range gen.List(frontend.Ifs) {
+			out.children = append(out.children, b.pythonPredicate(p, test, depth+1))
+		}
+	}
+
+	for _, field := range []frontend.FieldKind{frontend.Key, frontend.FieldValue, frontend.Elt} {
+		if item := n.Child(field); item != nil {
+			out.children = append(out.children, child(item))
 		}
 	}
 

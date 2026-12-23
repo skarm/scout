@@ -488,3 +488,13 @@ func TestStarredBindingPreservesTheTarget(t *testing.T) {
 		t.Fatalf("binding target lost: %+v", name)
 	}
 }
+
+func TestPythonTypeAndSliceProjection(t *testing.T) {
+	o := options(t)
+	for _, src := range []string{"if 1 <= size() <= 64:\n    pass\n", `print(f"plain")`, "def f(xs: list[str] | None) -> dict[str, int]:\n    return {}\n", "x = items[start():stop():step()]\n", "if value is not None and value not in items and size > 1:\n    pass\n"} {
+		r, err := frontend.Parse(t.Context(), o, "python", src)
+		if err != nil || r.AST == nil {
+			t.Errorf("%q: %v", src, err)
+		}
+	}
+}

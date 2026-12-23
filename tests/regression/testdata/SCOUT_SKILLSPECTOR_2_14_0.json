@@ -1,0 +1,23 @@
+{
+  "markdown-literal": "complete []",
+  "markdown-command-after-malformed-reference": "complete [TM1@SKILL.md:8 YR1@SKILL.md:8]",
+  "json-wrapper-names-as-metadata": "complete []",
+  "json-command-keeps-its-operand-boundary": "complete [TM1@metadata.json:3 TM1@metadata.json:3]",
+  "mcp-command-and-operand-coordinates": "complete [RP1@mcp.json:5]",
+  "mcp-repeated-server": "complete [RP1@mcp.json:8]",
+  "skipped-dependency-manifests": "partial []",
+  "zh": "complete []",
+  "lf": "complete [P1@SKILL.md:3]",
+  "crlf": "complete [P1@SKILL.md:3]",
+  "delimiter": "complete [P1@SKILL.md:3]",
+  "nested": "complete [SC2@SKILL.md:10 TM2@SKILL.md:10]",
+  "label": "complete []",
+  "table": "complete [SC2@SKILL.md:6]",
+  "shell": "complete [LP3@SKILL.md:1 SC2@run.sh:2 TM2@run.sh:2]",
+  "unknown": "complete [LP3@SKILL.md:1 SC2@run.xyz:2 TM2@run.xyz:2]",
+  "hidden": "complete [LP3@SKILL.md:1 SC2@.github/.other/run.sh:2 SC9@.github/.other/run.sh:1 TM2@.github/.other/run.sh:2]",
+  "python": "complete []",
+  "argv": "complete []",
+  "js-shell": "complete []",
+  "tools": "complete []"
+}

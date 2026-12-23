@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -153,4 +154,65 @@ func extractJSONString(o *operation, value string, ordinal int, span report.Byte
 	}
 
 	return o.text(fmt.Sprintf("json-string-%d.txt", ordinal), value, &span)
+}
+
+// A fully decoded remote-only MCP declaration has no launcher or embedded
+// configuration left to interpret. Keep the general extraction caveat and
+// never extend this to mixed servers, extra keys or incomplete streams.
+func (o *operation) completeJSONScope(code string) bool {
+	if code != codeExtractionScopeLimited || o.step < 0 || o.step >= len(o.b.result.Report.Steps) {
+		return false
+	}
+
+	step := o.b.result.Report.Steps[o.step]
+	if step.ExtractorID != jsonStringsExtractorID || step.Status != report.OutcomeCompleted {
+		return false
+	}
+
+	if o.b.repository {
+		return true
+	}
+
+	name := o.parent.file.BaseName()
+	if name != artifact.MCPConfig && name != "package.json" && name != "tsconfig.json" {
+		return false
+	}
+
+	root, err := jsonconfig.Parse(o.b.ctx, o.parent.file.Content())
+	if err != nil || root.Kind != jsonconfig.KindObject {
+		return false
+	}
+
+	switch name {
+	case "package.json":
+		return packageManifest(root)
+	case "tsconfig.json":
+		return typescriptManifest(root)
+	}
+
+	if len(root.Members) != 1 {
+		return false
+	}
+
+	servers := root.Get("mcpServers")
+	if servers == nil || servers.Kind != jsonconfig.KindObject || len(servers.Members) == 0 {
+		return false
+	}
+
+	for _, server := range servers.Members {
+		entry := server.Value
+		if server.Key == "" || entry.Kind != jsonconfig.KindObject || len(entry.Members) != 2 {
+			return false
+		}
+
+		transport, _ := entry.Get("type").Text()
+		endpoint, _ := entry.Get("url").Text()
+
+		u, err := url.Parse(endpoint)
+		if transport != "http" || err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			return false
+		}
+	}
+
+	return true
 }

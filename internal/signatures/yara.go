@@ -217,7 +217,11 @@ func scanInput(ctx context.Context, engine compiledEngine, f Input, timeout time
 	defer cancel()
 
 	result, err := engine.scan(call, []byte(f.Data))
-	if err != nil {
+	if errors.Is(err, context.DeadlineExceeded) {
+		out.Status = scanreport.OutcomeDeadline
+	} else if errors.Is(err, context.Canceled) {
+		out.Status = scanreport.OutcomeCancelled
+	} else if err != nil {
 		out.Status = scanreport.OutcomeFailed
 	} else if err = validateReply(result, len(f.Data)); err != nil {
 		out.Status = "invalid_evidence"
@@ -307,6 +311,8 @@ func (s *signatureScan) scan(ctx context.Context, input Input) Outcome {
 
 func (s *signatureScan) admission(ctx context.Context, input Input) string {
 	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return scanreport.OutcomeDeadline
 	case ctx.Err() != nil:
 		return scanreport.OutcomeCancelled
 	case s.fatal != "":

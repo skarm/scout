@@ -171,14 +171,21 @@ func collectJSONPackages(ctx context.Context, doc document.File, out *report.Dep
 		return
 	}
 
+	slots := map[string]int{}
 	partial := false
 	add := func(eco, pkg, v, kind string, n *jsonconfig.Node, info declaration) {
 		if !appendDecl(out, doc, &unit, eco, pkg, v, kind, n.Span, info) {
 			partial = true
+		} else if info.section == "packages" && eco == report.EcosystemNPM {
+			slots[info.group] = len(out.Declarations) - 1
 		}
 	}
 
 	malformed := collectJSONDeclarations(ctx, name, root, unit.View.Text(), add)
+	if len(slots) > 0 {
+		linkNPMParents(ctx, root.Get("packages"), slots, out.Declarations)
+	}
+
 	if partial || malformed {
 		out.Manifests[mi].Status = report.OutcomePartial
 	}

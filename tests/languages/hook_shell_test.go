@@ -918,3 +918,18 @@ func TestBashLiteralIndexLoopState(t *testing.T) {
 	checkBashHookCoverage(t, prefix+`break; done`, false)
 	checkBashHookCoverage(t, `items=(red green blue); for i in 0 1 2; do i=$input; value=${items[i]:-none}; done`, false)
 }
+
+func TestBashBackgroundArrayIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		body     string
+		complete bool
+	}{
+		{`cmd=(printf ok); "${cmd[@]}"`, true},
+		{`cmd=(printf ok); cmd=("$runtime") & "${cmd[@]}"`, true},
+		{`cmd=(printf ok); cmd=("$runtime"); "${cmd[@]}"`, false},
+		{`cmd=(printf ok); (cmd=("$runtime")); "${cmd[@]}"`, true},
+		{`cmd=(printf ok); if test -f flag; then cmd=("$runtime"); fi; "${cmd[@]}"`, false},
+	} {
+		checkBashHookCoverage(t, tc.body, tc.complete)
+	}
+}

@@ -286,7 +286,7 @@ func (o *operation) issue(code, message string) {
 		Code:         code,
 		Path:         p,
 		Message:      message,
-		AffectsScope: !(o.b.repository && code == codeExtractionScopeLimited && o.b.result.Report.Steps[o.step].ExtractorID == jsonStringsExtractorID && o.b.result.Report.Steps[o.step].Status == report.OutcomeCompleted),
+		AffectsScope: !o.completeJSONScope(code),
 	})
 }
 

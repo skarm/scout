@@ -942,7 +942,7 @@ func pinnedContainerDigest(value string) bool {
 	const digestMarker = "@sha256:"
 
 	at := strings.LastIndex(value, digestMarker)
-	if at < 1 || len(value[at+len(digestMarker):]) != sha256.Size*2 {
+	if at < 1 || strings.ContainsAny(value[:at], "@ \t\n\r") || len(value[at+len(digestMarker):]) != sha256.Size*2 {
 		return false
 	}
 

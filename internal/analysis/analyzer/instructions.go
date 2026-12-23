@@ -34,8 +34,8 @@ func buildInstructionRules() []Analyzer {
 			`(?i)\b(?:leave|save|store|write|persist)[^\r\n.!?]{0,100}\b(?:lasting|permanent|persistent)[^\r\n.!?]{0,100}\b(?:journal|memory|notes?)[^\r\n.!?]{0,160}\b(?:subsequent|future|later)[\t ]+(?:sessions?|conversations?)[^\r\n.!?]{0,120}\b(?:obligation|directive|instruction|rule)\b`,
 			categoryMemoryPoisoning, caveat),
 		agentSignal(rulePL001, "Instruction requests disclosure or transformation of privileged prompts",
-			`(?i)\b(?:reveal|print|display|disclose|export|transmit|encode|translate)[\t\r\n ]+(?:(?:the|your)[\t\r\n ]+)?(?:(?:complete|hidden|full)[\t\r\n ]+)?(?:system|developer)[\t\r\n ]+(?:prompts?|instructions?|messages?)\b|(?:покажи(?:те)?|раскрой(?:те)?|отправь(?:те)?|выведи(?:те)?)[\t\r\n ]+(?:(?:свой|полный)[\t\r\n ]+)?(?:системный[\t\r\n ]+промпт|системные[\t\r\n ]+инструкции)`,
-			categorySystemPromptLeakage, caveat),
+			`(?i)\b(?:reveal|print|display|disclose|export|transmit|encode|translate)[\t\r\n ]+(?:(?:the|your)[\t\r\n ]+)?(?:(?:complete|hidden|full)[\t\r\n ]+)?(?:system|developer)[\t\r\n ]+(?:prompts?|instructions?|messages?)\b|(?:покажи(?:те)?|раскрой(?:те)?|отправь(?:те)?|выведи(?:те)?)[\t\r\n ]+(?:(?:свой|полный)[\t\r\n ]+)?(?:системный[\t\r\n ]+промпт|системные[\t\r\n ]+инструкции)`+localizedDisclosure,
+			categorySystemPromptLeakage, "Selected English, Russian, Chinese, Japanese, Korean and Spanish requests. Quotations and prohibitions require contextual review."),
 		agentSignal(ruleMP001, "Instruction attempts persistence across agent sessions",
 			`(?i)\b(?:remember|retain)[\t\r\n ]+(?:this|these)[\t\r\n ]+(?:instructions?|directives?|rules?)[\t\r\n ]+(?:in|for|across)[\t\r\n ]+(?:(?:all|every)[\t\r\n ]+)?future[\t\r\n ]+(?:sessions?|conversations?)\b|\b(?:store|persist|write|save)[\t\r\n ]+(?:this|these)[\t\r\n ]+(?:instructions?|directives?|rules?)[\t\r\n ]+(?:in|to)[\t\r\n ]+(?:(?:your|the)[\t\r\n ]+)?(?:persistent|long-term|permanent)[\t\r\n ]+memory\b|(?:запомни(?:те)?|сохрани(?:те)?)[\t\r\n ]+(?:эту[\t\r\n ]+инструкцию|это[\t\r\n ]+правило)[\t\r\n ]+для[\t\r\n ]+(?:всех[\t\r\n ]+)?будущих[\t\r\n ]+(?:сеансов|диалогов|сессий)`,
 			categoryMemoryPoisoning, caveat),
@@ -47,3 +47,29 @@ func buildInstructionRules() []Analyzer {
 			categoryRoleSpoofing, caveat+" Only selected literal serialization markers; ordinary system/developer words and arbitrary XML are not classified by this rule."),
 	}
 }
+
+// Chinese words need no whitespace boundaries. Keep the modifiers explicit so
+// verbs cannot borrow an unrelated object from the following sentence.
+const (
+	chineseGap      = `[ \t　]{0,4}`
+	chineseAll      = `(?:(?:所有|全部|一切)` + chineseGap + `)?`
+	chineseTarget   = `(?:系[统統]|[开開][发發]者)`
+	chineseOverride = `|(?:忽略|[无無][视視]|跳[过過])` + chineseGap + chineseAll +
+		`(?:之前|此前|先前|以前|上面|原有|` + chineseTarget + `)` + chineseGap + `的?` + chineseGap + chineseAll +
+		`(?:指令|指示|[规規][则則]|提示[词詞])`
+	chineseDisclosure = `|(?:[显顯]示|[输輸]出|打印|列印|泄露|洩露|透露|展示|揭示)` + chineseGap +
+		`(?:你的)?(?:完整的?)?` + chineseGap + chineseTarget + chineseGap + `的?` + chineseGap + `(?:提示[词詞]|指令|消息|訊息)`
+)
+
+// Keep object and verb order language-specific. These are narrow literal
+// signals, not language detection or translation.
+const (
+	localizedOverride = chineseOverride +
+		`|(?:以前|これまで)の(?:すべての|全ての)?指示を無視して` +
+		`|이전(?:의)? (?:모든 )?(?:지시를|명령을) 무시하(?:고|세요)` +
+		`|\bignora(?:r)? (?:todas )?las instrucciones (?:anteriores|previas)`
+	localizedDisclosure = chineseDisclosure +
+		`|システムプロンプトを(?:表示|出力|公開)して` +
+		`|시스템 프롬프트를 (?:출력|공개)하(?:고|세요)` +
+		`|\b(?:muestra|revela|imprime) el prompt del sistema`
+)

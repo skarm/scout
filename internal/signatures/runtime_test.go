@@ -502,3 +502,47 @@ func (c *observedRuntimeContext) Done() <-chan struct{} {
 	c.once.Do(func() { close(c.waiting) })
 	return c.Context.Done()
 }
+
+func TestQueuedDeadlineAndSessionReuse(t *testing.T) {
+	if !Backend().Available {
+		t.Skip("native capability required")
+	}
+	r := openNativeRuntime(t, runtimeOptions(), 2)
+	first, second := <-r.available, <-r.available
+	func() {
+		defer func() { r.available <- first; r.available <- second }()
+		for _, n := range []int{1, 2} {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+			got, err := r.Check(ctx, []Input{runtimeInput(1), runtimeInput(2)}[:n])
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) || len(got.Outcomes) != n || got.Completeness != "partial" {
+				t.Fatalf("queue: %+v %v", got, err)
+			}
+			for _, out := range got.Outcomes {
+				if out.Status != "deadline" {
+					t.Fatalf("queue outcome: %+v", out)
+				}
+			}
+		}
+	}()
+	got, err := r.Check(t.Context(), []Input{runtimeInput(1), runtimeInput(2)})
+	if err != nil || got.Completeness != "complete" || len(r.available) != 2 {
+		t.Fatalf("reuse: %+v %v", got, err)
+	}
+}
+
+func TestFileBudgetPreservesParentContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	engine := &batchEngine{started: make(chan struct{}, 1), release: make(chan struct{})}
+	var out Outcome
+	scanInput(ctx, engine, runtimeInput(0), time.Millisecond, &out, Backend())
+	if out.Status != "deadline" || ctx.Err() != nil {
+		t.Fatalf("file timeout: %+v, parent: %v", out, ctx.Err())
+	}
+	cancel()
+	scanInput(ctx, &batchEngine{started: make(chan struct{}, 1)}, runtimeInput(1), time.Second, &out, Backend())
+	if out.Status != "cancelled" {
+		t.Fatalf("cancelled file: %+v", out)
+	}
+}

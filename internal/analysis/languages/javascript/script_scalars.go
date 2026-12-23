@@ -73,7 +73,11 @@ func (w *scriptWalk) unary(n *scriptsyntax.Node, s *scriptScope, depth int) scri
 	case scriptsyntax.OpTypeof:
 		return scriptValue{stringValue: true}
 	case scriptsyntax.OpDelete:
-		w.limited = true
+		target := w.scalarTarget(n.Child(scriptsyntax.FieldArgument), depth+1)
+		if !w.receiverElement(target, depth+1) {
+			w.limited = true
+		}
+
 		return scriptValue{valueType: scriptNonString, primitive: true}
 	}
 
@@ -197,7 +201,10 @@ func (w *scriptWalk) conditionalAssignment(n *scriptsyntax.Node, s *scriptScope,
 }
 
 func (w *scriptWalk) conditionalRight(n *scriptsyntax.Node, s *scriptScope, previous scriptValue, depth int, assign bool) scriptValue {
-	w.limited = true
+	// Only an imprecise literal or an ambiguous write loses evidence.
+	if assign || previous.stringValue && !previous.known {
+		w.limited = true
+	}
 
 	unchanged, assigned := w.cloneScope(s), w.cloneScope(s)
 	if w.err != nil {
@@ -212,4 +219,28 @@ func (w *scriptWalk) conditionalRight(n *scriptsyntax.Node, s *scriptScope, prev
 	w.joinScopes(s, unchanged, assigned)
 
 	return joinScriptValues(previous, value)
+}
+
+// Only indexed writes on a receiver-owned collection are disjoint from
+// tracked lexical bindings. Peel type and grouping nodes at every step.
+func (w *scriptWalk) receiverElement(target *scriptsyntax.Node, depth int) bool {
+	if target == nil || target.Kind != scriptsyntax.KindSubscriptExpression {
+		return false
+	}
+
+	object := w.scalarTarget(target.Child(scriptsyntax.FieldObject), depth)
+	if object == nil || object.Kind != scriptsyntax.KindMemberExpression {
+		return false
+	}
+
+	for object != nil && object.Kind == scriptsyntax.KindMemberExpression {
+		depth++
+		if !w.charge(depth) {
+			return false
+		}
+
+		object = w.scalarTarget(object.Child(scriptsyntax.FieldObject), depth)
+	}
+
+	return object != nil && object.Kind == "this"
 }

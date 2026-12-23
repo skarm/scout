@@ -32,36 +32,57 @@ type pyOrigin struct {
 }
 
 const (
-	maxPythonOperations  = 100000
-	maxPythonDepth       = 64
-	maxSequenceItems     = 64
-	maxDictionaryEntries = 64
-	maxCallFrames        = 16
-	maxCalls             = 4096
+	maxPythonOperations      = 100000
+	maxPythonStateOperations = 400000
+	maxPythonDepth           = 64
+	maxSequenceItems         = 64
+	maxDictionaryEntries     = 64
+	maxCallFrames            = 16
+	maxCalls                 = 4096
 )
 
 type pyWalker struct {
-	ctx        context.Context
-	ops        int
-	unit       document.Unit
-	facts      *pythonFacts
-	err        error
-	truncated  bool
-	frames     []*pyFrame
-	active     map[*pyFunction]bool
-	calls      int
-	limited    bool
-	chainCalls map[*frontend.Node]bool
+	projections  map[string]int
+	returnWidths map[string]int
+	ctx          context.Context
+	ops          int
+	stateOps     int
+	metered      bool
+	unit         document.Unit
+	facts        *pythonFacts
+	err          error
+	truncated    bool
+	frames       []*pyFrame
+	active       map[*pyFunction]bool
+	calls        int
+	limited      bool
+	chainCalls   map[*frontend.Node]bool
 }
 
 func (w *pyWalker) charge(depth int) bool {
 	w.ops++
+	return w.admit(w.ops > maxPythonOperations || depth > maxPythonDepth)
+}
+
+// State copies can visit many entries per AST node. Use an independent
+// ceiling only when every entry is also charged to the shared scan budget.
+func (w *pyWalker) chargeState() bool {
+	if !w.metered {
+		return w.charge(0)
+	}
+
+	w.stateOps++
+
+	return w.admit(w.stateOps > maxPythonStateOperations)
+}
+
+func (w *pyWalker) admit(overLimit bool) bool {
 	if err := w.ctx.Err(); err != nil {
 		w.err = err
 		return false
 	}
 
-	if w.ops > maxPythonOperations || depth > maxPythonDepth || !analysisbudget.Consume(w.ctx, 1) {
+	if overLimit || !analysisbudget.Consume(w.ctx, 1) {
 		w.err = w.ctx.Err()
 		w.truncated = w.err == nil
 

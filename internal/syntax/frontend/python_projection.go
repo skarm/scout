@@ -170,6 +170,10 @@ func init() {
 				source: pyFieldOperator,
 			}},
 		},
+		"generic_type":           {kind: GenericType, fields: []pythonProjectedField{{kind: Values, form: pythonChildren}}},
+		"type_parameter":         {kind: TypeArguments, fields: []pythonProjectedField{{kind: Values, form: pythonChildren}}},
+		"union_type":             {kind: UnionType, fields: []pythonProjectedField{{kind: Values, form: pythonChildren}}},
+		"slice":                  {kind: SliceExpression, fields: []pythonProjectedField{{kind: Values, form: pythonChildren}}},
 		pyKindComparisonOperator: {kind: Compare, build: (*pythonNormalizer).comparisonNode},
 		pyKindListSplat: {
 			kind: Starred,
@@ -208,7 +212,7 @@ func init() {
 			}},
 		},
 		pyKindRaiseStatement: {
-			kind: raise,
+			kind: Raise,
 			fields: []pythonProjectedField{{
 				kind:   FieldValue,
 				form:   pythonFirst,

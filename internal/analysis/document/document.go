@@ -395,6 +395,19 @@ func (f *filePreparation) addUnit(ctx context.Context, lang, origin string, span
 	}
 
 	unit := f.parseUnit(ctx, lang, origin, span, v)
+	if lang == language.Go && origin == markdown.FencedCode && unit.Status == report.UnitParseError {
+		unit = f.goFragment(ctx, unit)
+	}
+
+	if lang == language.Shell && origin == markdown.FencedCode && unit.Status == report.UnitParseError {
+		if mapped, ok := shellExample(v); ok {
+			retry := f.parseUnit(ctx, lang, origin, span, mapped)
+			if retry.Status == report.UnitParsedLimited {
+				unit = retry
+			}
+		}
+	}
+
 	f.publishUnit(ctx, unit)
 }
 
