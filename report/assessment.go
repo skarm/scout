@@ -13,6 +13,7 @@ type PythonOperation struct {
 	Inputs   []SourceRef `json:"inputs,omitempty"`
 }
 type Assessment struct {
+	Hosts         []HostDeclaration `json:"hosts,omitempty"`
 	Python        []PythonOperation `json:"python,omitempty"`
 	Registrations []Registration    `json:"registrations,omitempty"`
 	Dimensions    []Dimension       `json:"dimensions"`

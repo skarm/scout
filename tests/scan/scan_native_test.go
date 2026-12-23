@@ -2861,3 +2861,47 @@ def ignored(subprocess):
 		}
 	}
 }
+
+func TestHostDeclarationEvidence(t *testing.T) {
+	files := map[string]string{
+		"instructions/a.instructions.md": "---\napplyTo: '**/*.go,**/go.mod'\n---\nOne",
+		"instructions/b.instructions.md": "---\napplyTo: 'src/**'\n---\nTwo",
+		"src/lib.go":                     "package lib\n", "go.mod": "module example.org/x\n",
+		"agents/review.agent.md": "---\nuser-invocable: false\ndisable-model-invocation: true\ntools: [read, execute]\n---\nReview",
+		"skill/SKILL.md":         "---\nname: test\ndescription: Some text\n---\nSee scripts/run.py",
+		"skill/scripts/run.py":   "print(1)", "skill/agents/openai.yaml": "interface:\n  icon_small: ./assets/img.svg\n  default_prompt: sensitive-value\npolicy:\n  allow_implicit_invocation: false\npolicy.allow_implicit_invocation: true\n",
+	}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	seen := map[string]int{}
+	for _, h := range a.Hosts {
+		seen[h.Kind]++
+		switch h.Kind {
+		case "agent":
+			if h.ModelInvocable == nil || *h.ModelInvocable || h.UserInvocable == nil || *h.UserInvocable || len(h.Tools) != 2 {
+				t.Fatal("invocation flags or tools lost")
+			}
+		case "instructions":
+			if len(h.Overlaps) > 0 {
+				seen["overlap"]++
+			}
+			if !slices.Contains(h.Matches, "src/lib.go") {
+				t.Fatal("missing glob match")
+			}
+		case "interface":
+			if h.Skill != "skill/SKILL.md" || len(h.Resources) != 1 || h.Resources[0].Captured != "" || h.ModelInvocable == nil || *h.ModelInvocable {
+				t.Fatal("incorrect skill association")
+			}
+		case "skill":
+			if len(h.Resources) != 1 || h.Resources[0].Captured != "skill/scripts/run.py" {
+				t.Fatal("unresolved captured resource")
+			}
+		}
+	}
+	if len(a.Hosts) != 5 || seen["overlap"] != 1 {
+		t.Fatalf("hosts %v", seen)
+	}
+	data, err := json.Marshal(a.Hosts)
+	if err != nil || strings.Contains(string(data), "sensitive-value") {
+		t.Fatal("host fields exposed")
+	}
+}
