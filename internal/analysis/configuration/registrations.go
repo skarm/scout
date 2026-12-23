@@ -14,6 +14,7 @@ import (
 type (
 	jsNode        = scriptsyntax.Node
 	Registrations struct {
+		seenGaps map[report.AnalysisGap]struct{}
 		omitted  int
 		handlers []handlerLink
 		tools    []report.Registration
@@ -182,13 +183,26 @@ func (s *script) ref(n *jsNode) report.SourceRef {
 }
 
 func (s *script) gap(n *jsNode, reason string) {
-	if len(s.r.gaps) >= 1024 {
-		s.r.omitted++
+	ref := s.ref(n)
+	s.r.recordGap(report.AnalysisGap{Area: "mcp_registration", Check: "source", Reason: reason, Path: ref.Path, Start: ref.ByteStart, End: ref.ByteEnd, Review: true})
+}
+
+func (r *Registrations) recordGap(g report.AnalysisGap) {
+	if _, seen := r.seenGaps[g]; seen {
 		return
 	}
 
-	ref := s.ref(n)
-	s.r.gaps = append(s.r.gaps, report.AnalysisGap{Area: "mcp_registration", Check: "source", Reason: reason, Path: ref.Path, Start: ref.ByteStart, End: ref.ByteEnd, Review: true})
+	if len(r.gaps) >= 1024 {
+		r.omitted++
+		return
+	}
+
+	if r.seenGaps == nil {
+		r.seenGaps = map[report.AnalysisGap]struct{}{}
+	}
+
+	r.seenGaps[g] = struct{}{}
+	r.gaps = append(r.gaps, g)
 }
 
 func (s *script) hit(id string, r report.SourceRef, related ...report.SourceRef) {

@@ -88,7 +88,7 @@ type fsTrace struct {
 
 func (x *fsTrace) issue(s *script, n *jsNode, reason string) {
 	ref := s.ref(n)
-	s.r.gaps = append(s.r.gaps, report.AnalysisGap{Area: "capabilities", Check: "filesystem", Reason: reason, Path: ref.Path, Start: ref.ByteStart, End: ref.ByteEnd, Review: true})
+	s.r.recordGap(report.AnalysisGap{Area: "capabilities", Check: "filesystem", Reason: reason, Path: ref.Path, Start: ref.ByteStart, End: ref.ByteEnd, Review: true})
 }
 
 func (g *fsGraph) target(s *script, module, name string) (*script, *jsNode) {
