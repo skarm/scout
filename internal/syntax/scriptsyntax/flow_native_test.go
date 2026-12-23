@@ -61,3 +61,63 @@ func TestFinallyContinuations(t *testing.T) {
 		})
 	}
 }
+
+func TestDominance(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{"guard(); use()", true},
+		{"if(flag){guard()} use()", false},
+		{"if(flag){guard()}else{return} use()", true},
+		{"flag && guard(); use()", false},
+		{"flag ||= guard(); use()", false},
+		{"obj?.run(guard());use()", false},
+		{"outer:while(true){while(true){if(flag) break outer;break}guard();break}use()", false},
+		{"while(flag){guard()} use()", false},
+		{"do{guard()}while(flag); use()", true},
+		{"for(;;){if(flag) break; guard()} use()", false},
+		{"try{work();guard()}catch(e){} use()", false},
+		{"try{if(flag)return;guard()}finally{use()}", false},
+		{"try{if(flag)return}finally{guard();use()}", true},
+		{"for(;;){try{break}finally{guard()}} use()", true},
+		{"guard(); return; use()", false},
+		{"guard(); function inner(){use()}", false},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			text := "function run(){" + tc.body + "}"
+			tree, err := scriptsyntax.Parse(t.Context(), "typescript", text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var check, use *scriptsyntax.Node
+			var walk func(*scriptsyntax.Node)
+			walk = func(n *scriptsyntax.Node) {
+				if n.Kind == scriptsyntax.KindCallExpression {
+					switch text[n.Start:n.End] {
+					case "guard()":
+						check = n
+					case "use()":
+						use = n
+					}
+				}
+				for _, c := range n.Children {
+					walk(c)
+				}
+			}
+			walk(tree.Root)
+			if check == nil || use == nil {
+				t.Fatal("missing call")
+			}
+			budget := true
+			flow := scriptsyntax.NewFlow(tree.Root, func() bool { return budget })
+			if got := flow.Dominates(check, use); got != tc.want {
+				t.Fatalf("dominance %v, want %v", got, tc.want)
+			}
+			budget = false
+			if flow.Dominates(check, use) {
+				t.Fatal("accepted after budget exhaustion")
+			}
+		})
+	}
+}

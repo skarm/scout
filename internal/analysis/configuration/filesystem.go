@@ -343,11 +343,16 @@ func (f *frame) eval(n *jsNode) string {
 	case "call_expression":
 		return f.invoke(n)
 	case "variable_declarator":
+		f.invalidate(n.Child("name"))
 		f.bind(n.Child("name"), f.eval(n.Child("value")))
+
 		return ""
 	case "unary_expression":
 		f.observeDelete(n)
+	case "update_expression":
+		f.guards = nil
 	case "augmented_assignment_expression":
+		f.guards = nil
 		lhs := n.Child("left")
 		v := f.x.combine(f.eval(lhs), f.eval(n.Child("right")))
 		f.assign(lhs, v)
@@ -574,8 +579,10 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 	f.lifecycle(n, &op, values)
 
 	op.Access = accessMode(name)
+
+	op.Requirements = runtimeFacts(op)
 	if !slices.ContainsFunc(f.x.tool.FileAccess, func(v report.FileAccess) bool {
-		return slices.Equal(v.PriorClose, op.PriorClose) && slices.Equal(v.DirectoryChanges, op.DirectoryChanges) && v.Location == op.Location && v.Operation == op.Operation && slices.Equal(v.Via, op.Via) && slices.Equal(v.Sources, op.Sources) && slices.Equal(v.Destinations, op.Destinations) && slices.Equal(v.Guards, op.Guards) && (v.Descriptor == op.Descriptor || v.Descriptor != nil && op.Descriptor != nil && *v.Descriptor == *op.Descriptor)
+		return slices.Equal(v.PriorClose, op.PriorClose) && slices.Equal(v.DirectoryChanges, op.DirectoryChanges) && slices.Equal(v.Validations, op.Validations) && v.Location == op.Location && v.Operation == op.Operation && slices.Equal(v.Via, op.Via) && slices.Equal(v.Sources, op.Sources) && slices.Equal(v.Destinations, op.Destinations) && slices.Equal(v.Guards, op.Guards) && (v.Descriptor == op.Descriptor || v.Descriptor != nil && op.Descriptor != nil && *v.Descriptor == *op.Descriptor)
 	}) {
 		f.x.tool.FileAccess = append(f.x.tool.FileAccess, op)
 	}

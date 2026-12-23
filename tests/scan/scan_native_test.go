@@ -3231,3 +3231,13 @@ func TestFileBranchLifetime(t *testing.T) {
 		t.Fatal(ops)
 	}
 }
+
+func TestValidationEvidence(t *testing.T) {
+	for body, want := range map[string]int{"if(!allowed(p))throw Error();": 1, "if(flag&&!allowed(p))throw Error();": 0, "if(!allowed(p))throw Error();p++;": 0, "if(!allowed(p))throw Error();p=other;": 0, "if(flag){if(!allowed(p))throw Error();}": 0} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});server.registerTool("t",{},({p,other})=>{` + body + `fs.readFile(p)})`
+		op := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0].FileAccess[0]
+		if len(op.Guards) != want || len(op.Requirements) == 0 {
+			t.Fatal(body, op)
+		}
+	}
+}

@@ -2,6 +2,8 @@ package report
 
 // FileAccess records a possible call path, without asserting runtime authorization.
 type FileAccess struct {
+	Requirements      []string    `json:"required_runtime_facts,omitempty"`
+	Validations       []PathCheck `json:"path_checks,omitempty"`
 	PriorClose        []SourceRef `json:"possible_prior_close,omitempty"`
 	DirectoryChanges  []SourceRef `json:"possible_chdir,omitempty"`
 	OpenAccess        string      `json:"open_access,omitempty"`
@@ -61,4 +63,11 @@ type Registration struct {
 type SchemaField struct {
 	NameSHA256 string    `json:"name_sha256"`
 	Location   SourceRef `json:"location"`
+}
+
+type PathCheck struct {
+	Test      SourceRef `json:"test"`
+	Argument  int       `json:"argument"`
+	Relation  string    `json:"relation"`
+	Dominates bool      `json:"dominates"`
 }

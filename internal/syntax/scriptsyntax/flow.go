@@ -3,20 +3,23 @@ package scriptsyntax
 // Flow indexes predecessors at expression granularity. A write takes effect
 // after its operands. Backwards traversal stops at each reaching definition.
 type Flow struct {
-	finalDepth int
-	copies     map[*Node][]*Node
-	original   map[*Node]*Node
-	reachable  map[*Node]bool
-	roots      []*Node
-	prev       map[*Node][]*Node
-	entry      map[*Node]*Node
-	step       func() bool
+	incomplete  bool
+	unsupported map[*Node]bool
+	finalDepth  int
+	copies      map[*Node][]*Node
+	original    map[*Node]*Node
+	reachable   map[*Node]bool
+	roots       []*Node
+	prev        map[*Node][]*Node
+	entry       map[*Node]*Node
+	step        func() bool
 }
 type edges struct{ exit, again, fail, ret []*Node }
 
 func NewFlow(root *Node, step func() bool) *Flow {
 	start := &Node{}
 	f := &Flow{copies: map[*Node][]*Node{}, original: map[*Node]*Node{}, prev: map[*Node][]*Node{}, entry: map[*Node]*Node{}, step: step, roots: []*Node{start}, reachable: map[*Node]bool{}}
+	f.unsupported = map[*Node]bool{}
 	f.visit(root, []*Node{start}, edges{}, start)
 
 	next := map[*Node][]*Node{}
@@ -45,6 +48,7 @@ func NewFlow(root *Node, step func() bool) *Flow {
 func (f *Flow) link(n *Node, from []*Node) {
 	for _, v := range from {
 		if !f.step() {
+			f.incomplete = true
 			return
 		}
 
@@ -53,7 +57,12 @@ func (f *Flow) link(n *Node, from []*Node) {
 }
 
 func (f *Flow) visit(n *Node, in []*Node, e edges, owner *Node) []*Node {
-	if n == nil || !f.step() {
+	if n == nil {
+		return in
+	}
+
+	if !f.step() {
+		f.incomplete = true
 		return in
 	}
 
@@ -68,6 +77,13 @@ func (f *Flow) visit(n *Node, in []*Node, e edges, owner *Node) []*Node {
 	}
 
 	f.entry[n] = owner
+	// These constructs can skip expression evaluation or cross multiple
+	// enclosing loops. Do not prove dominance from ordinary sequential edges.
+	switch n.Kind {
+	case "labeled_statement", "optional_chain", "?.", "&&=", "||=", "??=":
+		f.unsupported[owner] = true
+	}
+
 	child := func(c *Node, prev []*Node) []*Node { return f.visit(c, prev, e, owner) }
 
 	switch n.Kind {
@@ -372,4 +388,50 @@ func (f *Flow) Reaching(use *Node, writes []*Node) ([]*Node, bool) {
 	}
 
 	return out, len(out) > 0
+}
+
+// Dominates reports whether every reachable execution of use passes through
+// check first in this function. This does not imply a particular branch outcome.
+func (f *Flow) Dominates(check, use *Node) bool {
+	if f.incomplete || check == nil || use == nil || check == use {
+		return false
+	}
+
+	entry := f.entry[use]
+	if entry == nil || entry != f.entry[check] || f.unsupported[entry] {
+		return false
+	}
+
+	seen := map[*Node]bool{}
+
+	todo := append([]*Node{use}, f.copies[use]...)
+	reached := false
+
+	for len(todo) > 0 {
+		if !f.step() {
+			return false
+		}
+
+		i := len(todo) - 1
+		n := todo[i]
+		todo = todo[:i]
+
+		if seen[n] || !f.reachable[n] {
+			continue
+		}
+
+		seen[n] = true
+		if n == check || f.original[n] == check {
+			reached = true
+			continue
+		}
+
+		if n == entry || len(f.prev[n]) == 0 {
+			return false
+		}
+
+		todo = append(todo, f.prev[n]...)
+	}
+
+	return reached
 }

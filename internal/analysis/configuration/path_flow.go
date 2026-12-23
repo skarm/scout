@@ -9,9 +9,10 @@ import (
 )
 
 type pathGuard struct {
-	name  string
-	value string
-	ref   report.SourceRef
+	test, subject *jsNode
+	name          string
+	value         string
+	ref           report.SourceRef
 }
 
 func (x *fsTrace) combine(values ...string) string {
@@ -119,7 +120,7 @@ func accessMode(m string) string {
 func (f *frame) branch(n *jsNode) string {
 	f.condition(n)
 	test := n.Child("condition")
-	v := f.eval(test)
+	f.eval(test)
 	before := maps.Clone(f.vars)
 	guards := f.guards
 
@@ -171,19 +172,9 @@ func (f *frame) branch(n *jsNode) string {
 		f.vars[k] = f.x.combine(f.vars[k], val)
 	}
 
-	if test != nil && containsThrow(n.Child("consequence")) && v != "" && len(f.guards) < 32 {
-		expr := test
-		for expr != nil && expr.Kind == "parenthesized_expression" {
-			expr = firstJS(expr)
-		}
-
-		if expr != nil && expr.Kind == "unary_expression" {
-			expr = expr.Child("argument")
-		}
-
-		if expr != nil && expr.Kind == "identifier" && n.Child("alternative") == nil {
-			f.guards = append(f.guards, pathGuard{f.s.text(expr), v, f.s.ref(test)})
-		}
+	if test != nil && containsThrow(n.Child("consequence")) && n.Child("alternative") == nil {
+		f.guards = guards
+		f.guardSubjects(test)
 	}
 
 	return ""
@@ -196,9 +187,7 @@ func (f *frame) checks(op *report.FileAccess, value string, n *jsNode, index int
 	}
 
 	for _, check := range f.guards {
-		if check.name == f.s.text(args[index]) && check.value == value && !slices.Contains(op.Guards, check.ref) {
-			op.Guards = append(op.Guards, check.ref)
-		}
+		f.validateCheck(op, n, args[index], check, value, index)
 	}
 }
 
