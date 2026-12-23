@@ -733,7 +733,7 @@ func (a familyAnalyzer) findTextWhere(ctx context.Context, input patternInput, b
 		return result, ctx.Err()
 	}
 
-	if a.supplement != nil && a.supplementHint.Allows(input.folded, input.ascii) {
+	if a.supplement != nil && a.supplementHint.AllowsMatch(ctx, input.text, input.folded, input.ascii, input.grams) {
 		var complete bool
 
 		result, complete = a.findSupplement(ctx, input.text, budget, guard, result)

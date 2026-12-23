@@ -36,23 +36,7 @@ func newStartFilter(expression string, tree *syntax.Regexp) *startFilter {
 func (f *startFilter) collect(tree *syntax.Regexp, prefix string) bool {
 	switch tree.Op {
 	case syntax.OpConcat:
-		for _, part := range tree.Sub {
-			switch part.Op {
-			case syntax.OpWordBoundary, syntax.OpNoWordBoundary, syntax.OpBeginLine, syntax.OpBeginText:
-				continue
-			case syntax.OpQuest:
-				if !f.collect(part.Sub[0], prefix) {
-					return false
-				}
-			case syntax.OpLiteral:
-				prefix += string(part.Rune)
-				if len(prefix) >= 2 {
-					return f.add(prefix)
-				}
-			default:
-				return f.collect(part, prefix)
-			}
-		}
+		return f.collectConcat(tree.Sub, prefix)
 	case syntax.OpCharClass:
 		for i := 0; i < len(tree.Rune); i += 2 {
 			for r := tree.Rune[i]; r <= tree.Rune[i+1]; r++ {
@@ -75,6 +59,43 @@ func (f *startFilter) collect(tree *syntax.Regexp, prefix string) bool {
 		return true
 	case syntax.OpLiteral:
 		return f.add(prefix + string(tree.Rune))
+	}
+
+	return false
+}
+
+func (f *startFilter) collectConcat(parts []*syntax.Regexp, prefix string) bool {
+	for i, part := range parts {
+		switch part.Op {
+		case syntax.OpWordBoundary, syntax.OpNoWordBoundary, syntax.OpBeginLine, syntax.OpBeginText:
+			continue
+		case syntax.OpQuest:
+			if !f.collect(part.Sub[0], prefix) {
+				return false
+			}
+		case syntax.OpLiteral:
+			prefix += string(part.Rune)
+			// RE2 factors alternatives with a common prefix. Keep the
+			// suffixes so frequent fragments do not exhaust the probe budget.
+			if i+1 < len(parts) && parts[i+1].Op == syntax.OpAlternate {
+				saved := f.starts
+				if f.collect(parts[i+1], prefix) {
+					return true
+				}
+
+				// An empty or unsupported branch still admits the common
+				// prefix. Discard partial alternatives before using it.
+				f.starts = saved
+
+				return f.add(prefix)
+			}
+
+			if len(prefix) >= 2 {
+				return f.add(prefix)
+			}
+		default:
+			return f.collect(part, prefix)
+		}
 	}
 
 	return false
@@ -121,17 +142,12 @@ func (filter *PatternFilter) AllowsMatch(ctx context.Context, text, folded strin
 	var probe strings.Reader
 
 	for _, prefix := range f.starts {
-		if !index.possible(prefix) {
-			continue
-		}
-
+		mask := index.candidates(prefix)
 		for pos := 0; pos < len(text); {
-			offset := strings.Index(folded[pos:], prefix)
-			if offset < 0 {
+			pos = index.find(folded, prefix, pos, mask)
+			if pos < 0 {
 				break
 			}
-
-			pos += offset
 			// Include the preceding rune for boundary assertions. A spurious
 			// match at that rune only defers to the full search.
 			_, width := utf8.DecodeLastRuneInString(text[:pos])

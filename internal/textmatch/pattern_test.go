@@ -113,3 +113,64 @@ func BenchmarkStartProbeLongLine(b *testing.B) {
 		filter.AllowsMatch(b.Context(), text, folded, ascii, index)
 	}
 }
+
+func TestIndexedLiteralAcrossBlocks(t *testing.T) {
+	for _, size := range []int{8191, 8192, 8193, 32767, 32768, 32769} {
+		width := (size + 63) / 64
+		for _, word := range []string{"abc", "世界", strings.Repeat("xyz", width)} {
+			expr := regexp.MustCompile("(?i)begin\\s+" + word + "\\s+end")
+			filter := textmatch.NewPatternFilter(expr.String())
+			for _, at := range []int{width - 1, width, width + 1, size - len(word) - 4} {
+				// Include a decoy occurrence before the mandatory separator.
+				prefix := word + "!"
+				if len(prefix)+6 > at {
+					prefix = ""
+				}
+				text := prefix + strings.Repeat(".", at-len(prefix)-6) + "BEGIN " + word + " end"
+				text += strings.Repeat(".", size-len(text))
+				folded, ascii := textmatch.FoldPattern(text)
+				if !expr.MatchString(text) || !filter.AllowsMatch(t.Context(), text, folded, ascii, textmatch.IndexGrams(folded)) {
+					t.Fatalf("lost literal of length %d at %d in %d bytes", len(word), at, size)
+				}
+			}
+		}
+	}
+}
+
+func TestFactoredAlternativesWithFrequentPrefix(t *testing.T) {
+	expr := regexp.MustCompile(`(?i)(?:preview|prepare)\s+report`)
+	filter := textmatch.NewPatternFilter(expr.String())
+	padding := strings.Repeat("prelude ", 1200)
+	for _, suffix := range []string{"preview distant report", "preview report", "PREPARE report"} {
+		text := padding + suffix
+		folded, ascii := textmatch.FoldPattern(text)
+		want := expr.MatchString(text)
+		if filter.AllowsMatch(t.Context(), text, folded, ascii, textmatch.IndexGrams(folded)) != want {
+			t.Errorf("unexpected probe result for %q", suffix)
+		}
+	}
+}
+
+func TestOptionalSuffixKeepsCommonPrefix(t *testing.T) {
+	expr := regexp.MustCompile(`(?i)(?:preview|previewing)\s+report`)
+	filter := textmatch.NewPatternFilter(expr.String())
+	for _, suffix := range []string{"distant report", "preview report", "previewing report"} {
+		text := "preview " + strings.Repeat("ordinary ", 1024) + suffix
+		folded, ascii := textmatch.FoldPattern(text)
+		if filter.AllowsMatch(t.Context(), text, folded, ascii, textmatch.IndexGrams(folded)) != expr.MatchString(text) {
+			t.Errorf("unexpected probe result for %q", suffix)
+		}
+	}
+}
+
+func TestUnicodeClassFilter(t *testing.T) {
+	expr := regexp.MustCompile(`(?i)[α-γ界]`)
+	filter := textmatch.NewPatternFilter(expr.String())
+	for _, r := range []string{"α", "Β", "Γ", "界", "δ", "d"} {
+		text := strings.Repeat("ordinary ", 1024) + r
+		folded, ascii := textmatch.FoldPattern(text)
+		if filter.AllowsMatch(t.Context(), text, folded, ascii, textmatch.IndexGrams(folded)) != expr.MatchString(text) {
+			t.Errorf("unexpected class result for %q", r)
+		}
+	}
+}

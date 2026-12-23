@@ -198,10 +198,7 @@ func (w *scriptWalk) cloneScope(s *scriptScope) *scriptScope {
 		return nil
 	}
 
-	out := newScriptScope(parent)
-	maps.Copy(out.values, s.values)
-
-	return out
+	return &scriptScope{parent: parent, values: maps.Clone(s.values)}
 }
 
 func (w *scriptWalk) charge(depth int) bool {

@@ -74,11 +74,7 @@ func (c *condition) allows(text string, index *Grams) bool {
 // later candidate. Offsets refer only to folded text, never to evidence.
 func (c *condition) earliestEnd(text string, start int, index *Grams) int {
 	if c.literal != "" {
-		if !index.possible(c.literal) {
-			return -1
-		}
-
-		return c.literalEnd(text, start)
+		return c.literalEnd(text, start, index)
 	}
 
 	if c.anyOf {
@@ -106,19 +102,19 @@ func (c *condition) earliestEnd(text string, start int, index *Grams) int {
 
 const separators = " \t\r\n\f\v"
 
-func (c *condition) literalEnd(text string, start int) int {
+func (c *condition) literalEnd(text string, start int, index *Grams) int {
 	// Bound work on repetitive text. Advance by one byte so overlapping
 	// occurrences remain eligible. Drop this constraint if the cap is hit.
 	const maxOccurrences = 64
 
+	mask := index.candidates(c.literal)
+
 	pos := start
 	for range maxOccurrences {
-		offset := strings.Index(text[pos:], c.literal)
-		if offset < 0 {
+		i := index.find(text, c.literal, pos, mask)
+		if i < 0 {
 			return -1
 		}
-
-		i := pos + offset
 
 		end := i + len(c.literal)
 		if (!c.before || i > 0 && strings.IndexByte(separators, text[i-1]) >= 0) &&
@@ -156,6 +152,25 @@ func separator(tree *syntax.Regexp) bool {
 
 func required(tree *syntax.Regexp, ascii, before, after bool) *condition {
 	switch tree.Op {
+	case syntax.OpCharClass:
+		// Small non-ASCII classes have selective multi-byte literals.
+		if len(tree.Rune) == 0 || tree.Rune[0] < utf8.RuneSelf {
+			return nil
+		}
+
+		group := &condition{anyOf: true}
+
+		for i := 0; i < len(tree.Rune); i += 2 {
+			for r := tree.Rune[i]; r <= tree.Rune[i+1]; r++ {
+				if len(group.children) >= maxLiteralChoices {
+					return nil
+				}
+
+				group.children = append(group.children, &condition{literal: string(FoldPatternRune(r)), before: before, after: after})
+			}
+		}
+
+		return group
 	case syntax.OpLiteral:
 		literal, _ := FoldPattern(string(tree.Rune))
 		if literal != "" {

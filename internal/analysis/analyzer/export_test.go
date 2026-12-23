@@ -44,3 +44,14 @@ func LiteralRulesForTest(filtered bool) []Analyzer {
 	}
 	return out
 }
+
+// WithoutPatternHintsForTest retains the original rule adapter and guards
+// while forcing both primary and supplementary searches through RE2.
+func (a familyAnalyzer) WithoutPatternHintsForTest() Analyzer {
+	a.patternHints = nil
+	a.supplementHint = nil
+	if adapt := patternPolicies[a.spec.id].adapter; adapt != nil {
+		return adapt(a)
+	}
+	return a
+}
