@@ -372,3 +372,36 @@ func TestNPMPathDepthDoesNotDropCoordinates(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkCapturedNPMVersion(t *testing.T) {
+	for _, tc := range []struct{ version, status string }{{"1.4.0", "matched"}, {"2.0.0", "conflict"}} {
+		pkg := `{"dependencies":{"dep":"^1.0.0"}}`
+		lock := `{"lockfileVersion":3,"packages":{"":` + pkg + `,"node_modules/dep":{"version":"` + tc.version + `","integrity":"sha512-unavailable"}}}`
+		docs := make([]document.File, 0, 2)
+		for name, src := range map[string]string{"package.json": pkg, "package-lock.json": lock} {
+			docs = append(docs, document.Prepare(t.Context(), artifact.NewFile(name, []byte(src), false)))
+		}
+		r := dependencies.Collect(t.Context(), docs)
+		if len(r.Declarations) != 2 {
+			t.Fatalf("%+v", r)
+		}
+		decl, locked := r.Declarations[0], r.Declarations[1]
+		if decl.Source.Path != "package.json" {
+			decl, locked = locked, decl
+		}
+		if decl.LockStatus != tc.status || (decl.LockedID == locked.ID) != (tc.status == "matched") || locked.IntegrityStatus != "declared" || decl.VersionSemantics != report.VersionUnresolved {
+			t.Fatalf("%+v", r.Declarations)
+		}
+	}
+}
+
+func TestLocalIntegrity(t *testing.T) {
+	for _, tc := range []struct{ data, status string }{{"abc", "verified"}, {"abd", "mismatch"}} {
+		lock := `{"lockfileVersion":3,"packages":{"":{},"node_modules/dep":{"version":"1.0.0","resolved":"file:dep.tgz","integrity":"sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="}}}`
+		docs := []document.File{document.Prepare(t.Context(), artifact.NewFile("package-lock.json", []byte(lock), false)), document.Prepare(t.Context(), artifact.NewFile("dep.tgz", []byte(tc.data), false))}
+		r := dependencies.Collect(t.Context(), docs)
+		if len(r.Declarations) != 1 || r.Declarations[0].IntegrityStatus != tc.status {
+			t.Fatalf("%+v", r)
+		}
+	}
+}

@@ -1,0 +1,313 @@
+package dependencies
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"path"
+	"strings"
+
+	"golang.org/x/mod/semver"
+
+	"github.com/skarm/scout/internal/analysis/document"
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
+	"github.com/skarm/scout/internal/syntax/language"
+	"github.com/skarm/scout/report"
+)
+
+type lockIndex struct {
+	specs     map[string]map[[2]string]string
+	packages  map[string]*jsonconfig.Node
+	installed map[string]bool
+	entries   map[int]*report.Dependency
+}
+
+func reconcileNPM(ctx context.Context, docs []document.File, out *report.DependencyReport) {
+	sources := map[string]document.File{}
+	entries := map[string]map[int]*report.Dependency{}
+
+	for i := range out.Declarations {
+		d := &out.Declarations[i]
+		if d.Ecosystem != report.EcosystemNPM {
+			continue
+		}
+
+		if entries[d.Source.Path] == nil {
+			entries[d.Source.Path] = map[int]*report.Dependency{}
+		}
+
+		entries[d.Source.Path][d.Source.ByteStart] = d
+	}
+
+	if len(entries) == 0 {
+		return
+	}
+
+	for _, d := range docs {
+		sources[d.Artifact().Metadata().Path] = d
+	}
+
+	locks := indexLocks(ctx, docs, sources, entries)
+	specs := map[string]map[[2]string]string{}
+
+	for i := range out.Declarations {
+		d := &out.Declarations[i]
+		if strings.HasPrefix(d.Source.Path, report.ObjectPathPrefix) || d.Ecosystem != report.EcosystemNPM || path.Base(d.Source.Path) != "package.json" {
+			continue
+		}
+
+		if ctx.Err() != nil {
+			return
+		}
+
+		if specs[d.Source.Path] == nil {
+			_, root, _ := manifestTree(sources[d.Source.Path], language.JSON)
+			specs[d.Source.Path] = indexSpecs(root)
+		}
+
+		spec := specs[d.Source.Path][[2]string{d.Section, d.Module}]
+		linkDeclaration(d, spec, locks)
+	}
+}
+
+func indexLocks(ctx context.Context, docs []document.File, sources map[string]document.File, entries map[string]map[int]*report.Dependency) map[string]*lockIndex {
+	locks := map[string]*lockIndex{}
+	cache := make(map[string]string)
+
+	for _, d := range docs {
+		if ctx.Err() != nil {
+			return nil
+		}
+
+		name := d.Artifact().Metadata().Path
+		if path.Base(name) != "package-lock.json" && path.Base(name) != "npm-shrinkwrap.json" {
+			continue
+		}
+
+		_, root, status := manifestTree(d, language.JSON)
+		if status != report.UnitParsedLimited || root == nil {
+			continue
+		}
+
+		idx := &lockIndex{specs: map[string]map[[2]string]string{}, packages: map[string]*jsonconfig.Node{}, installed: map[string]bool{}, entries: entries[name]}
+		locks[name] = idx
+
+		if pkgs := root.Get("packages"); pkgs != nil {
+			for _, m := range pkgs.Members {
+				idx.packages[m.Key] = m.Value
+
+				idx.installed[m.Key] = true
+				if dep := idx.entries[m.Value.Span.Start]; dep != nil {
+					if ctx.Err() != nil {
+						return nil
+					}
+
+					dep.IntegrityStatus = integrity(name, m.Value, sources, cache)
+				}
+			}
+		} else if deps := root.Get("dependencies"); deps != nil {
+			for _, m := range deps.Members {
+				slot := "node_modules/" + m.Key
+				idx.packages[slot] = m.Value
+				idx.installed[slot] = true
+			}
+		}
+	}
+
+	return locks
+}
+
+func indexSpecs(root *jsonconfig.Node) map[[2]string]string {
+	out := map[[2]string]string{}
+
+	for _, field := range npmSections() {
+		if deps := root.Get(field); deps != nil {
+			for _, m := range deps.Members {
+				if spec, ok := m.Value.Text(); ok {
+					out[[2]string{field, m.Key}] = spec
+				}
+			}
+		}
+	}
+
+	return out
+}
+
+func linkDeclaration(d *report.Dependency, spec string, locks map[string]*lockIndex) {
+	dir := path.Dir(d.Source.Path)
+	rel := ""
+
+	for depth := 0; depth < maxNPMLockDepth; depth++ {
+		for _, file := range []string{"npm-shrinkwrap.json", "package-lock.json"} {
+			idx := locks[path.Join(dir, file)]
+			if idx == nil {
+				continue
+			}
+
+			idx.link(d, spec, rel)
+
+			return
+		}
+
+		if dir == "." || path.Dir(dir) == dir {
+			return
+		}
+
+		rel = path.Join(path.Base(dir), rel)
+		dir = path.Dir(dir)
+	}
+}
+
+// Only link ranges whose membership can be established without a registry.
+func compatible(spec string, entry *report.Dependency, name string, d *report.Dependency) bool {
+	d.LockStatus = "unverified"
+
+	if strings.HasPrefix(spec, "npm:") {
+		s := strings.TrimPrefix(spec, "npm:")
+
+		at := strings.LastIndexByte(s, '@')
+		if at <= 0 {
+			return false
+		}
+
+		name, spec = s[:at], s[at+1:]
+	}
+
+	if entry.Module != name {
+		return false
+	}
+
+	v := entry.DeclaredVersion
+	if spec == v {
+		return true
+	}
+
+	base := spec
+	if strings.HasPrefix(spec, "^") || strings.HasPrefix(spec, "~") {
+		base = spec[1:]
+	}
+
+	if !exactNPM(base) || strings.ContainsAny(v+base, "-+") {
+		return false
+	}
+
+	d.LockStatus = "conflict"
+
+	if semver.Compare("v"+v, "v"+base) < 0 {
+		return false
+	}
+
+	parts := strings.Split(base, ".")
+	switch {
+	case strings.HasPrefix(spec, "~"), strings.HasPrefix(spec, "^0.") && parts[1] != "0":
+		return semver.MajorMinor("v"+v) == semver.MajorMinor("v"+base)
+	case strings.HasPrefix(spec, "^") && parts[0] != "0":
+		return semver.Major("v"+v) == semver.Major("v"+base)
+	default:
+		return v == base
+	}
+}
+
+// A registry URL alone cannot attest captured bytes. Only explicit local
+// tarball references inside the snapshot can be compared with an SRI digest.
+func integrity(name string, n *jsonconfig.Node, files map[string]document.File, cache map[string]string) string {
+	sri, ok := n.Get("integrity").Text()
+	if !ok {
+		return ""
+	}
+
+	ref, _ := n.Get("resolved").Text()
+
+	rel, local := strings.CutPrefix(ref, "file:")
+	if !local || path.IsAbs(rel) || strings.ContainsAny(rel, "\\%?#:") || strings.HasPrefix(name, report.ObjectPathPrefix) {
+		return "declared"
+	}
+
+	target := path.Join(path.Dir(name), rel)
+
+	f, ok := files[target]
+	if !ok || strings.HasPrefix(target, "../") || f.Artifact().Metadata().Status != report.CaptureCaptured {
+		return "declared"
+	}
+
+	alg, value, _ := strings.Cut(sri, "-")
+	if strings.ContainsAny(value, " \t\r\n") {
+		return "unsupported"
+	}
+
+	if alg != "sha512" && alg != "sha384" && alg != "sha256" {
+		return "unsupported"
+	}
+
+	key := alg + ":" + target
+
+	sum, found := cache[key]
+	if !found {
+		sum = encodedHash(alg, f.Artifact().Content())
+		cache[key] = sum
+	}
+
+	if sum != value {
+		return "mismatch"
+	}
+
+	return "verified"
+}
+
+func encodedHash(alg, content string) string {
+	data := []byte(content)
+
+	var hash []byte
+
+	switch alg {
+	case "sha512":
+		h := sha512.Sum512(data)
+		hash = h[:]
+	case "sha384":
+		h := sha512.Sum384(data)
+		hash = h[:]
+	case "sha256":
+		h := sha256.Sum256(data)
+		hash = h[:]
+	default:
+		return "unsupported"
+	}
+
+	return base64.StdEncoding.EncodeToString(hash)
+}
+
+func (idx *lockIndex) link(d *report.Dependency, spec, rel string) {
+	if rel != "" && idx.packages[rel] == nil {
+		return
+	}
+
+	if idx.specs[rel] == nil {
+		idx.specs[rel] = indexSpecs(idx.packages[rel])
+	}
+
+	declared, ok := idx.specs[rel][[2]string{d.Section, d.Module}]
+	if idx.packages[""] != nil && (!ok || declared != spec) {
+		d.LockStatus = "conflict"
+		return
+	}
+
+	slot, _ := npmSlot(rel, d.Module, idx.installed)
+	if slot == "" {
+		d.LockStatus = "missing"
+		return
+	}
+
+	entry := idx.entries[idx.packages[slot].Span.Start]
+	if entry == nil || entry.VersionSemantics != report.VersionExactLockfile {
+		d.LockStatus = "unverified"
+		return
+	}
+
+	if !compatible(spec, entry, d.Module, d) {
+		return
+	}
+
+	d.LockedID = entry.ID
+	d.LockStatus = "matched"
+}

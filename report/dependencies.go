@@ -3,6 +3,10 @@ package report
 // Dependency describes a declaration, NOT a resolved build graph. In go.mod a
 // require version is a minimum under MVS; no installed version is inferred.
 type Dependency struct {
+	LockedID        string `json:"locked_id,omitempty"`
+	LockStatus      string `json:"lock_status,omitempty"`
+	IntegrityStatus string `json:"integrity_status,omitempty"`
+
 	// ID identifies this declaration for advisory queries and update comparison.
 	ID string `json:"id"`
 	// Ecosystem identifies the package ecosystem used for exact-coordinate

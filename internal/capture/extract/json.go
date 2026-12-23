@@ -49,7 +49,7 @@ func jsonCandidate(name, data string) bool {
 // not actual key/value strings, are used in provenance to avoid secret leakage.
 func extractJSON(o *operation, offset int) error {
 	text := o.parent.file.Content()
-	if o.b.repository && artifact.RepositoryJSONC(o.parent.file.Metadata().Path) {
+	if artifact.TypeScriptConfig(o.parent.file.Metadata().Path) || o.b.repository && artifact.RepositoryJSONC(o.parent.file.Metadata().Path) {
 		text = jsonconfig.MaskComments(text, true)
 	}
 

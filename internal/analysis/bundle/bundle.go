@@ -13,6 +13,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/environment"
 	"github.com/skarm/scout/internal/analysis/rendertext"
+	"github.com/skarm/scout/internal/analysis/tsconfig"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/report"
 )
@@ -46,6 +47,7 @@ type bundleScope struct {
 	hosts          map[string]struct{}
 }
 type bundleAnalysis struct {
+	projects          *tsconfig.Index
 	ctx               context.Context
 	docs              map[string]document.File
 	addresses         map[string]document.Address
@@ -219,6 +221,7 @@ func bind(ctx context.Context, checks []analyzer, docs []document.File, extracti
 		b.docs[d.Artifact().Metadata().Path] = d
 	}
 
+	b.projects = tsconfig.Build(ctx, docs, b.addresses, nil)
 	b.discover(docs)
 	b.indexIntents()
 

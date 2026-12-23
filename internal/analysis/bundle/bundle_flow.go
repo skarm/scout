@@ -119,9 +119,26 @@ func (b *bundleAnalysis) refNode(p *bundleProgram, n *bundleNode) report.SourceR
 	return b.reference(p.file, n.span.Start, n.span.End)
 }
 
+func (b *bundleAnalysis) projectModule(p *bundleProgram, imp bundleImport) *bundleProgram {
+	if p.language == language.TypeScript && b.projects != nil && !strings.HasPrefix(imp.module, "node:") {
+		loc := b.addresses[p.file]
+		for _, candidate := range b.projects.Candidates(loc, imp.module) {
+			if !b.step() {
+				return nil
+			}
+
+			if target := b.projects.Target(loc, candidate); target != "" {
+				return b.programs[target]
+			}
+		}
+	}
+
+	return nil
+}
+
 func (b *bundleAnalysis) localModule(p *bundleProgram, imp bundleImport) *bundleProgram {
 	if !imp.local {
-		return nil
+		return b.projectModule(p, imp)
 	}
 
 	rel := imp.module
@@ -220,6 +237,10 @@ func (b *bundleAnalysis) importValue(p *bundleProgram, imp bundleImport) bundleV
 	}
 
 	if target := b.localModule(p, imp); target != nil {
+		if imp.defaultImport {
+			return b.exportValue(target, "default")
+		}
+
 		if imp.symbol != "" {
 			return b.exportValue(target, imp.symbol)
 		}
@@ -232,7 +253,7 @@ func (b *bundleAnalysis) importValue(p *bundleProgram, imp bundleImport) bundleV
 		return bundleValue{}
 	}
 
-	v := bundleValue{name: imp.module}
+	v := bundleValue{name: strings.TrimPrefix(imp.module, "node:")}
 	if imp.symbol != "" {
 		v.name += "." + imp.symbol
 	}
@@ -1106,7 +1127,7 @@ func (b *bundleAnalysis) functionArguments(fn *bundleFunction, names []string, a
 
 func (b *bundleAnalysis) requireValue(p *bundleProgram, specifier string) bundleValue {
 	imp := bundleImport{
-		module: strings.TrimPrefix(specifier, "node:"),
+		module: specifier,
 		local:  strings.HasPrefix(specifier, "."),
 	}
 	if target := b.localModule(p, imp); target != nil {
@@ -1118,7 +1139,7 @@ func (b *bundleAnalysis) requireValue(p *bundleProgram, specifier string) bundle
 		return bundleValue{}
 	}
 
-	return bundleValue{name: imp.module}
+	return bundleValue{name: strings.TrimPrefix(imp.module, "node:")}
 }
 
 func (b *bundleAnalysis) evalCallArguments(p *bundleProgram, n *bundleNode, env map[string]bundleValue, depth int) (bundleValue, []bundleValue) {

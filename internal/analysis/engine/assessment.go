@@ -53,7 +53,12 @@ func assessChecks(a *report.Assessment, r *report.Analysis) {
 
 func assessReferences(a *report.Assessment, r *report.Analysis) {
 	for _, d := range r.Dependencies.Declarations {
-		if d.VersionSemantics == report.VersionUnresolved || d.VersionSemantics == report.VersionGoMinimum {
+		if d.IntegrityStatus == "mismatch" || d.LockStatus == "conflict" {
+			a.Missing(report.AnalysisGap{Area: "resolution", Reason: "dependency_conflict", Check: d.Ecosystem, Path: d.Source.Path, Start: d.Source.ByteStart, End: d.Source.ByteEnd, Review: true})
+			continue
+		}
+
+		if d.LockedID == "" && (d.VersionSemantics == report.VersionUnresolved || d.VersionSemantics == report.VersionGoMinimum) {
 			a.Missing(report.AnalysisGap{Area: "resolution", Reason: "unresolved_version", Check: d.Ecosystem, Path: d.Source.Path, Start: d.Source.ByteStart, End: d.Source.ByteEnd})
 			continue
 		}

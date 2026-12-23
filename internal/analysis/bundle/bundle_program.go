@@ -86,6 +86,7 @@ type bundleNode struct {
 	argumentNames       []string // Python call arguments: empty=positional, *=unresolved expansion.
 }
 type bundleImport struct {
+	defaultImport  bool
 	module, symbol string
 	local          bool
 }
@@ -1330,9 +1331,10 @@ func (b *bundleAnalysis) scriptImport(p *bundleProgram, n *scriptsyntax.Node) {
 					}
 
 					p.imports[scriptText(p, c)] = bundleImport{
-						module: module,
-						symbol: symbol,
-						local:  strings.HasPrefix(module, "."),
+						module:        module,
+						symbol:        symbol,
+						defaultImport: true,
+						local:         strings.HasPrefix(module, "."),
 					}
 				}
 			}
@@ -1347,7 +1349,6 @@ func (b *bundleAnalysis) scriptImport(p *bundleProgram, n *scriptsyntax.Node) {
 
 func (b *bundleAnalysis) scriptModuleSpecifier(p *bundleProgram, n *scriptsyntax.Node) string {
 	module, ok := bundleScriptLiteral(scriptText(p, n.Child(scriptsyntax.FieldSource)))
-	module = strings.TrimPrefix(module, "node:")
 
 	if !ok || module == "" {
 		b.gap = errors.New("script module specifier is unresolved")

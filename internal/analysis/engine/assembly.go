@@ -10,6 +10,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/languages/shell"
 	"github.com/skarm/scout/internal/analysis/metadata"
 	"github.com/skarm/scout/internal/analysis/semantic"
+	"github.com/skarm/scout/internal/analysis/tsconfig"
 	"github.com/skarm/scout/internal/capture/extract"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/syntax/parse"
@@ -258,6 +259,9 @@ func (run *execution) finish() (report.Analysis, error) {
 
 	reduceCoverage(run.ctx, r)
 	assess(r)
+	addresses := document.CapturedAddresses(run.documents, r.Extraction)
+	tsconfig.Build(run.ctx, run.documents, addresses, r.Coverage.Assessment)
+	dependencies.Entrypoints(run.ctx, run.documents, addresses, r.Coverage.Assessment)
 
 	return *r, run.ctx.Err()
 }

@@ -49,6 +49,8 @@ func Collect(ctx context.Context, docs []document.File) report.DependencyReport 
 		}
 	}
 
+	reconcileNPM(ctx, docs, &out)
+
 	return out
 }
 

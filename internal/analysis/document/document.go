@@ -489,7 +489,7 @@ func (f *filePreparation) unitBackend(lang, origin string) (parse.Backend, bool)
 	if lang == language.JSON {
 		name := f.file.BaseName()
 		switch {
-		case f.budget.repository && artifact.RepositoryJSONC(f.hostConfigName):
+		case artifact.TypeScriptConfig(name) || f.budget.repository && artifact.RepositoryJSONC(f.hostConfigName):
 			backend = parse.WithJSONComments(backend, true)
 		case artifact.JSON5ConfigName(name):
 			backend = parse.WithJSON5(backend)

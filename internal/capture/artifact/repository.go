@@ -97,3 +97,9 @@ func RepositoryJSONC(name string) bool {
 	host := RepositoryHost(name)
 	return host == "vscode" || host == "devcontainer" || strings.HasSuffix(name, "/"+geminiSettingsPath) || name == geminiSettingsPath
 }
+
+// TypeScriptConfig identifies TypeScript project configuration files.
+func TypeScriptConfig(name string) bool {
+	name = path.Base(name)
+	return name == "tsconfig.json" || strings.HasPrefix(name, "tsconfig.") && strings.HasSuffix(name, ".json")
+}
