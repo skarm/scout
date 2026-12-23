@@ -83,7 +83,7 @@ func TestMetadataRuleProjectionMatchesOriginal(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-		got, err := engine.scan(ctx, []byte(data))
+		got, err := engine.scan(ctx, data)
 		cancel()
 		if err != nil || got.Status != "completed" || got.Truncated != (truncated != 0) || !reflect.DeepEqual(got.Matches, want) {
 			t.Fatalf("case %d: got %+v err=%v want %v truncated=%v", i, got, err, want, truncated)

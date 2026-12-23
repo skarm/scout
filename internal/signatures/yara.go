@@ -84,7 +84,7 @@ type (
 )
 
 type compiledEngine interface {
-	scan(context.Context, []byte) (reply, error)
+	scan(context.Context, string) (reply, error)
 	fork() (compiledEngine, error)
 	close()
 }
@@ -99,6 +99,7 @@ type signatureScan struct {
 	backend     Capability
 	used, count int
 	fatal       string
+	completed   map[string]Outcome
 }
 
 // DefaultTimeout is the default deadline for a native signature scan.
@@ -197,6 +198,10 @@ func check(ctx context.Context, inputs []Input, o Options, engine compiledEngine
 
 	defer state.close()
 
+	if len(inputs) > 1 && len(o.ExtraRules) == 0 {
+		state.completed = make(map[string]Outcome)
+	}
+
 	for _, input := range inputs {
 		out := state.scan(ctx, input)
 
@@ -217,7 +222,7 @@ func scanInput(ctx context.Context, engine compiledEngine, f Input, timeout time
 	call, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	result, err := engine.scan(call, []byte(f.Data))
+	result, err := engine.scan(call, f.Data)
 	if errors.Is(err, context.DeadlineExceeded) {
 		out.Status = scanreport.OutcomeDeadline
 	} else if errors.Is(err, context.Canceled) {
@@ -306,7 +311,15 @@ func (s *signatureScan) scan(ctx context.Context, input Input) Outcome {
 		return out
 	}
 
+	if prev, ok := s.completed[input.Data]; ok && ctx.Err() == nil {
+		return duplicateOutcome(prev, input)
+	}
+
 	scanInput(ctx, s.engine, input, s.options.Timeout, &out, s.backend)
+
+	if s.completed != nil && reusable(out) {
+		s.completed[input.Data] = out
+	}
 
 	return out
 }

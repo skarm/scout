@@ -99,46 +99,33 @@ func (r *Runtime) checkParallel(ctx context.Context, inputs []Input) (Report, er
 	}
 
 	result.Outcomes = make([]Outcome, len(inputs))
-	jobs := make(chan int, min(len(inputs), r.options.MaxFiles))
-	plan := signatureScan{options: r.options, backend: result.Engine}
+	jobs, copies := r.planJobs(ctx, inputs, &result)
 
-	for i, input := range inputs {
-		out := Outcome{Path: input.Path, SHA256: input.SHA256, Status: scanreport.OutcomeCancelled, Matches: []Match{}}
-		if status := plan.admission(ctx, input); status != "" {
-			out.Status = status
-		} else {
-			plan.used += len(input.Data)
-			plan.count++
+	r.runJobs(ctx, inputs, &result, jobs)
 
-			jobs <- i
+	var retry []int
+
+	for i, group := range copies {
+		for _, j := range group {
+			if ctx.Err() == nil && reusable(result.Outcomes[i]) {
+				result.Outcomes[j] = duplicateOutcome(result.Outcomes[i], inputs[j])
+			} else {
+				retry = append(retry, j)
+			}
+		}
+	}
+
+	if len(retry) > 0 {
+		slices.Sort(retry)
+
+		pending := make(chan int, len(retry))
+		for _, j := range retry {
+			pending <- j
 		}
 
-		result.Outcomes[i] = out
+		close(pending)
+		r.runJobs(ctx, inputs, &result, pending)
 	}
-
-	close(jobs)
-
-	var workers sync.WaitGroup
-	for range min(len(r.sessions), len(jobs)) {
-		workers.Go(func() {
-			for i := range jobs {
-				select {
-				case <-ctx.Done():
-					if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-						result.Outcomes[i].Status = scanreport.OutcomeDeadline
-					}
-
-					continue
-				case session := <-r.available:
-					scanInput(ctx, session, inputs[i], r.options.Timeout, &result.Outcomes[i], result.Engine)
-
-					r.available <- session
-				}
-			}
-		})
-	}
-
-	workers.Wait()
 
 	for _, out := range result.Outcomes {
 		if out.Status != scanreport.OutcomeCompleted || out.Truncated {
@@ -283,4 +270,81 @@ func validateRuntime(ctx context.Context, options Options, workers int) error {
 	}
 
 	return nil
+}
+
+func (r *Runtime) scanJob(ctx context.Context, input Input, out *Outcome, engine Capability) {
+	select {
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			out.Status = scanreport.OutcomeDeadline
+		}
+	case session := <-r.available:
+		scanInput(ctx, session, input, r.options.Timeout, out, engine)
+
+		r.available <- session
+	}
+}
+
+// Only embedded rules are known to be content-only. Reuse never crosses a batch
+// or bypasses digest verification and admission for an individual file.
+func reusable(out Outcome) bool { return out.Status == scanreport.OutcomeCompleted && !out.Truncated }
+
+func duplicateOutcome(out Outcome, input Input) Outcome {
+	out.Path = input.Path
+	out.SHA256 = input.SHA256
+
+	out.Matches = slices.Clone(out.Matches)
+	for i := range out.Matches {
+		out.Matches[i].Spans = slices.Clone(out.Matches[i].Spans)
+	}
+
+	out.LimitReasons = slices.Clone(out.LimitReasons)
+
+	return out
+}
+
+func (r *Runtime) planJobs(ctx context.Context, inputs []Input, result *Report) (<-chan int, map[int][]int) {
+	jobs := make(chan int, min(len(inputs), r.options.MaxFiles))
+	first := map[string]int{}
+	copies := map[int][]int{}
+	plan := signatureScan{options: r.options, backend: result.Engine}
+
+	for i, input := range inputs {
+		out := Outcome{Path: input.Path, SHA256: input.SHA256, Status: scanreport.OutcomeCancelled, Matches: []Match{}}
+		if status := plan.admission(ctx, input); status != "" {
+			out.Status = status
+		} else {
+			plan.used += len(input.Data)
+			plan.count++
+
+			if prior, ok := first[input.Data]; ok {
+				copies[prior] = append(copies[prior], i)
+			} else {
+				if len(r.options.ExtraRules) == 0 {
+					first[input.Data] = i
+				}
+
+				jobs <- i
+			}
+		}
+
+		result.Outcomes[i] = out
+	}
+
+	close(jobs)
+
+	return jobs, copies
+}
+
+func (r *Runtime) runJobs(ctx context.Context, inputs []Input, result *Report, jobs <-chan int) {
+	var workers sync.WaitGroup
+	for range min(len(r.sessions), len(jobs)) {
+		workers.Go(func() {
+			for i := range jobs {
+				r.scanJob(ctx, inputs[i], &result.Outcomes[i], result.Engine)
+			}
+		})
+	}
+
+	workers.Wait()
 }

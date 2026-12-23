@@ -139,8 +139,9 @@ func (e *nativeEngine) fork() (compiledEngine, error) {
 	return &nativeEngine{rules: e.rules, scanner: scanner}, nil
 }
 
-func (e *nativeEngine) scan(ctx context.Context, data []byte) (reply, error) {
-	source := nativeSource{data: data, text: string(data), longBase64: longBase64Spans(data)}
+func (e *nativeEngine) scan(ctx context.Context, text string) (reply, error) {
+	data := []byte(text)
+	source := nativeSource{data: data, text: text, longBase64: longBase64Spans(data)}
 	// Globals persist across scans. Set both true and false while this scanner
 	// is exclusively borrowed, so a previous file cannot affect the next one.
 	if err := e.scanner.SetGlobal(longBase64Global, len(source.longBase64) != 0); err != nil {
