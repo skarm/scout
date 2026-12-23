@@ -8,6 +8,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/analyzer"
 	"github.com/skarm/scout/internal/analysis/bundle"
 	"github.com/skarm/scout/internal/analysis/check"
+	"github.com/skarm/scout/internal/analysis/configuration"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/analysis/harness"
 	"github.com/skarm/scout/internal/analysis/hooktrace"
@@ -18,6 +19,7 @@ import (
 )
 
 type execution struct {
+	registrations   configuration.Registrations
 	engine          *Engine
 	ctx             context.Context
 	snapshot        artifact.Snapshot
@@ -60,6 +62,12 @@ func (run *execution) prepare() error {
 	run.prepareGraph(files, expanded.Report)
 	documents, graph := run.documents, run.graph
 
+	sourceQuota := uint64(1 << 20)
+	if run.options.MaxOperations > 0 {
+		sourceQuota = run.options.MaxOperations / 64
+		run.options.MaxOperations -= sourceQuota
+	}
+
 	documents, prepared := analyzer.Prepare(run.ctx, run.engine.analyzers, documents, run.options.candidateLimit(), run.options.MaxOperations)
 	documents = harness.ApplyConfigScopes(documents, graph)
 
@@ -68,6 +76,8 @@ func (run *execution) prepare() error {
 	}
 
 	checks, checkOperations := prepared.Bind(run.ctx, documents, expanded.Report, graph)
+
+	run.registrations = configuration.SourceTools(run.ctx, documents, checks, sourceQuota)
 
 	inputs := make([]report.File, len(files))
 	for i, f := range files {

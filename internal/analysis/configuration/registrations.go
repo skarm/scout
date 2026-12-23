@@ -1,0 +1,465 @@
+package configuration
+
+import (
+	"context"
+
+	"github.com/skarm/scout/internal/analysis/check"
+	"github.com/skarm/scout/internal/analysis/document"
+	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/internal/syntax/scriptsyntax"
+	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/report"
+)
+
+type (
+	jsNode        = scriptsyntax.Node
+	Registrations struct {
+		omitted int
+		tools   []report.Registration
+		gaps    []report.AnalysisGap
+		hits    map[string]map[string][]check.Match
+	}
+)
+
+func (r Registrations) Report(a *report.Assessment) {
+	a.Omitted += r.omitted
+	a.OmittedReview += r.omitted
+
+	a.Registrations = r.tools
+	for range r.tools {
+		a.Observe("mcp_registration", true)
+	}
+
+	for _, g := range r.gaps {
+		a.Missing(g)
+	}
+}
+
+type sourceCheck struct {
+	check.Analyzer
+	hits map[string][]check.Match
+}
+
+func (s sourceCheck) AppliesTo(d document.File) bool {
+	return s.Analyzer.AppliesTo(d) || s.hits[d.Artifact().Metadata().Path] != nil
+}
+
+func (s sourceCheck) Find(ctx context.Context, d document.File, limit int) (out check.Result, err error) {
+	if s.Analyzer.AppliesTo(d) {
+		out, err = s.Analyzer.Find(ctx, d, limit)
+	}
+
+	for _, m := range s.hits[d.Artifact().Metadata().Path] {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+
+		if len(out.Matches) >= limit {
+			out.Truncated = true
+			break
+		}
+
+		out.Matches = append(out.Matches, m)
+	}
+
+	return out, err
+}
+
+type scope struct {
+	parent *scope
+	values map[string]*jsNode
+}
+type script struct {
+	inParams map[*jsNode]bool
+	ctx      context.Context
+	d        document.File
+	u        document.Unit
+	r        *Registrations
+	scopes   map[*jsNode]*scope
+	imports  map[*jsNode]string
+	calls    []*jsNode
+	seen     map[*jsNode]map[string]report.SourceRef
+	left     int
+}
+
+func SourceTools(ctx context.Context, docs []document.File, checks []check.Analyzer, quota uint64) Registrations {
+	r := Registrations{hits: map[string]map[string][]check.Match{}}
+
+	remaining := int(min(quota, uint64(1<<20)))
+
+	for _, d := range docs {
+		for _, u := range d.Units() {
+			tree, ok := u.Tree.(scriptsyntax.Tree)
+			if !ok || tree.Root == nil || u.Origin != "file" || ctx.Err() != nil {
+				continue
+			}
+
+			s := &script{inParams: map[*jsNode]bool{}, ctx: ctx, d: d, u: u, r: &r, scopes: map[*jsNode]*scope{}, imports: map[*jsNode]string{}, seen: map[*jsNode]map[string]report.SourceRef{}, left: min(remaining, 100000)}
+			if !s.sdk(tree.Root) {
+				continue
+			}
+
+			start := s.left
+			s.index(tree.Root, nil)
+
+			for _, n := range s.calls {
+				if !s.step() {
+					break
+				}
+
+				s.register(n)
+			}
+
+			remaining -= start - max(s.left, 0)
+			if s.left <= 0 {
+				s.gap(tree.Root, "source_limit")
+			}
+		}
+	}
+
+	for i, c := range checks {
+		if hits := r.hits[c.Rule().ID]; hits != nil {
+			checks[i] = sourceCheck{c, hits}
+		}
+	}
+
+	return r
+}
+
+func (s *script) sdk(root *jsNode) bool {
+	for _, n := range root.Children {
+		if n.Kind == "import_statement" {
+			switch s.key(n.Child("source")) {
+			case "@modelcontextprotocol/server", "@modelcontextprotocol/sdk/server/mcp.js":
+				return true
+			}
+		}
+	}
+
+	return false
+}
+func (s *script) step() bool { s.left--; return s.left > 0 && s.ctx.Err() == nil }
+func (s *script) text(n *jsNode) string {
+	if n == nil {
+		return ""
+	}
+
+	v, _ := scriptsyntax.IdentifierText(n.Kind, s.u.View.Text()[n.Start:n.End])
+
+	return v
+}
+
+func (s *script) key(n *jsNode) string {
+	v := s.text(n)
+	if n != nil && (n.Kind == "string" || n.Kind == "template_string") {
+		value, ok := scriptsyntax.Literal(v)
+		if !ok {
+			s.gap(n, "literal")
+		}
+
+		return value
+	}
+
+	return v
+}
+
+func (s *script) ref(n *jsNode) report.SourceRef {
+	at, err := s.u.View.Original(source.Span{Start: n.Start, End: n.End})
+	if err != nil {
+		return report.SourceRef{}
+	}
+
+	m := s.d.Artifact().Metadata()
+
+	return report.SourceRef{Path: m.Path, SHA256: m.SHA256, ByteStart: at.Start, ByteEnd: at.End, SpanSHA256: artifact.Hash([]byte(s.d.Artifact().Content()[at.Start:at.End]))}
+}
+
+func (s *script) gap(n *jsNode, reason string) {
+	if len(s.r.gaps) >= 1024 {
+		s.r.omitted++
+		return
+	}
+
+	ref := s.ref(n)
+	s.r.gaps = append(s.r.gaps, report.AnalysisGap{Area: "mcp_registration", Check: "source", Reason: reason, Path: ref.Path, Start: ref.ByteStart, End: ref.ByteEnd, Review: true})
+}
+
+func (s *script) hit(id string, r report.SourceRef, related ...report.SourceRef) {
+	if r.Path == "" {
+		return
+	}
+
+	if s.r.hits[id] == nil {
+		s.r.hits[id] = map[string][]check.Match{}
+	}
+
+	s.r.hits[id][r.Path] = append(s.r.hits[id][r.Path], check.Match{Start: r.ByteStart, End: r.ByteEnd, Related: related})
+}
+
+func (s *script) index(n *jsNode, sc *scope) {
+	if !s.step() {
+		return
+	}
+
+	if n.Kind == "function_declaration" {
+		sc.values[s.text(n.Child("name"))] = n
+	}
+
+	switch n.Kind {
+	case "program", "statement_block", "function_declaration", "function_expression", "arrow_function", "method_definition":
+		sc = &scope{sc, map[string]*jsNode{}}
+	case "formal_parameters":
+		for _, c := range n.Children {
+			s.inParams[c] = true
+		}
+	case "assignment_expression":
+		if target := n.Child("left"); target != nil && target.Kind == "identifier" {
+			name := s.text(target)
+			for parent := sc; parent != nil; parent = parent.parent {
+				if _, ok := parent.values[name]; ok {
+					parent.values[name] = nil
+					break
+				}
+			}
+		}
+	case "shorthand_property_identifier_pattern":
+		sc.values[s.text(n)] = nil
+	case "variable_declarator":
+		sc.values[s.text(n.Child("name"))] = n.Child("value")
+	case "required_parameter", "optional_parameter":
+		sc.values[s.text(n.Child("pattern"))] = nil
+	case "identifier":
+		if n.Field == "parameter" || n.Field == "" && s.inParams[n] {
+			sc.values[s.text(n)] = nil
+		}
+	case "call_expression":
+		s.calls = append(s.calls, n)
+	case "import_statement":
+		s.importNames(n, sc, s.key(n.Child("source")))
+	}
+
+	s.scopes[n] = sc
+	for _, c := range n.Children {
+		s.index(c, sc)
+	}
+}
+
+func (s *script) importNames(n *jsNode, sc *scope, module string) {
+	if n.Kind == "import_specifier" {
+		name := s.text(n.Child("name"))
+
+		alias := s.text(n.Child("alias"))
+		if alias == "" {
+			alias = name
+		}
+
+		sc.values[alias] = n
+		s.imports[n] = module + "#" + name
+	}
+
+	for _, c := range n.Children {
+		s.importNames(c, sc, module)
+	}
+}
+
+func (s *script) resolve(n *jsNode) *jsNode {
+	for i := 0; n != nil && i < 32 && s.step(); i++ {
+		switch n.Kind {
+		case "identifier", "shorthand_property_identifier":
+			name := s.text(n)
+
+			var next *jsNode
+
+			for sc := s.scopes[n]; sc != nil; sc = sc.parent {
+				if v, ok := sc.values[name]; ok {
+					next = v
+					break
+				}
+			}
+
+			n = next
+		case "as_expression", "satisfies_expression", "parenthesized_expression", "non_null_expression":
+			n = firstJS(n)
+		default:
+			return n
+		}
+	}
+
+	return nil
+}
+
+func jsArgs(n *jsNode) []*jsNode {
+	var a []*jsNode
+
+	if n != nil {
+		for _, c := range n.Children {
+			switch c.Kind {
+			case "(", ")", ",", "comment", "{", "}", "[", "]", ";":
+				continue
+			}
+
+			a = append(a, c)
+		}
+	}
+
+	return a
+}
+
+func firstJS(n *jsNode) *jsNode {
+	if a := jsArgs(n); len(a) > 0 {
+		return a[0]
+	}
+
+	return nil
+}
+
+func (s *script) prop(n *jsNode, k string) *jsNode {
+	n = s.resolve(n)
+	if n == nil {
+		return nil
+	}
+
+	for _, p := range n.Children {
+		if p.Kind == "pair" && s.key(p.Child("key")) == k {
+			return p.Child("value")
+		}
+
+		if p.Kind == "shorthand_property_identifier" && s.text(p) == k {
+			return p
+		}
+	}
+
+	return nil
+}
+
+func (s *script) receiver(fn *jsNode) *jsNode {
+	if fn == nil {
+		return nil
+	}
+
+	if fn.Kind == "call_expression" && s.text(fn.Child("function").Child("property")) == "bind" {
+		if s.resolve(firstJS(fn.Child("arguments"))) != s.resolve(fn.Child("function").Child("object").Child("object")) {
+			return nil
+		}
+
+		fn = fn.Child("function").Child("object")
+	}
+
+	method := s.text(fn.Child("property"))
+	if method != "registerTool" && method != "tool" {
+		return nil
+	}
+
+	server := s.resolve(fn.Child("object"))
+	if server == nil || server.Kind != "new_expression" {
+		return nil
+	}
+
+	switch s.imports[s.resolve(server.Child("constructor"))] {
+	case "@modelcontextprotocol/server#McpServer", "@modelcontextprotocol/sdk/server/mcp.js#McpServer":
+		return server
+	}
+
+	return nil
+}
+
+func (s *script) register(n *jsNode) {
+	if len(s.r.tools) >= 1024 {
+		s.left = 0
+		return
+	}
+
+	fn := s.resolve(n.Child("function"))
+
+	server := s.receiver(fn)
+	if server == nil {
+		return
+	}
+
+	for _, id := range []string{ruleMC003, ruleMC004, "TC001"} {
+		path := s.d.Artifact().Metadata().Path
+		if s.r.hits[id] == nil {
+			s.r.hits[id] = map[string][]check.Match{}
+		}
+
+		if s.r.hits[id][path] == nil {
+			s.r.hits[id][path] = []check.Match{}
+		}
+	}
+
+	args := jsArgs(n.Child("arguments"))
+	if len(args) < 2 {
+		s.gap(n, "arguments")
+		return
+	}
+
+	name := s.resolve(args[0])
+	if name == nil || (name.Kind != "string" && name.Kind != "template_string") || s.key(name) == "" || len(s.key(name)) > 128 {
+		s.gap(n, "dynamic_name")
+		s.configuration(fn, args, &report.Registration{})
+
+		return
+	}
+
+	t := report.Registration{Name: s.key(name), Location: s.ref(args[0])}
+	s.collision(server, t)
+
+	handler := s.resolve(args[len(args)-1])
+	if handler != nil && (handler.Kind == "function_declaration" || handler.Kind == "arrow_function" || handler.Kind == "function_expression") {
+		r := s.ref(handler)
+		t.Handler = &r
+	} else {
+		s.gap(n, "handler")
+	}
+
+	s.configuration(fn, args, &t)
+	s.r.tools = append(s.r.tools, t)
+}
+
+func (s *script) collision(server *jsNode, t report.Registration) {
+	if s.seen[server] == nil {
+		s.seen[server] = map[string]report.SourceRef{}
+	}
+
+	if prior, ok := s.seen[server][t.Name]; ok {
+		s.hit("TC001", t.Location, prior)
+	} else {
+		s.seen[server][t.Name] = t.Location
+	}
+}
+
+func (s *script) configuration(fn *jsNode, args []*jsNode, t *report.Registration) {
+	cfg := s.resolve(args[1])
+	if cfg == nil {
+		s.gap(args[1], "configuration")
+	} else {
+		if cfg.Kind != "object" && s.text(fn.Child("property")) != "tool" {
+			s.gap(cfg, "dynamic_configuration")
+		}
+
+		for _, p := range cfg.Children {
+			if p.Kind == "spread_element" || p.Child("key") != nil && p.Child("key").Kind == "computed_property_name" {
+				s.gap(p, "configuration_member")
+			}
+		}
+
+		if hint := s.prop(s.prop(cfg, "annotations"), "readOnlyHint"); hint != nil && (hint.Kind == "true" || hint.Kind == "false") {
+			v := hint.Kind == "true"
+			t.ReadOnlyHint = &v
+		}
+
+		input := s.prop(cfg, "inputSchema")
+		if s.text(fn.Child("property")) == "tool" && len(args) > 2 {
+			input = cfg
+			if cfg.Kind == "string" {
+				input = nil
+				if len(args) > 3 {
+					input = args[2]
+				}
+			}
+		}
+
+		s.schema(input, &t.Input, true, 0)
+		s.schema(s.prop(cfg, "outputSchema"), &t.Output, false, 0)
+	}
+}

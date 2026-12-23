@@ -259,6 +259,7 @@ func (run *execution) finish() (report.Analysis, error) {
 
 	reduceCoverage(run.ctx, r)
 	assess(r)
+	run.registrations.Report(r.Coverage.Assessment)
 	addresses := document.CapturedAddresses(run.documents, r.Extraction)
 	tsconfig.Build(run.ctx, run.documents, addresses, r.Coverage.Assessment)
 	dependencies.Entrypoints(run.ctx, run.documents, addresses, r.Coverage.Assessment)

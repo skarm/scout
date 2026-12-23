@@ -2778,3 +2778,34 @@ func TestCrossFileSignatureLink(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceToolRegistration(t *testing.T) {
+	files := map[string]string{"entry.ts": `import {McpServer as Server} from "@modelcontextprotocol/sdk/server/mcp.js";
+import {z as schema} from "zod";
+const app=new Server({name:"test",version:"1"});
+const add=app.registerTool.bind(app);
+const fields=schema.object({nested:schema.array(schema.object({api_key:schema.string().optional()}))});
+add("first",{inputSchema:fields,annotations:{readOnlyHint:true}},async (args)=>args);
+app.registerTool("first",{outputSchema:{type:"object",properties:{result:{$ref:"https://example.invalid/x"}}}},()=>({}));
+const other={registerTool(){}};
+other.registerTool("foreign",{inputSchema:fields},()=>{});
+function shadow(app: any){ app.registerTool("shadow",{inputSchema:fields},()=>{}); }
+`}
+	run := scanNativeFiles(t, nativeScanner(t), files)
+	a := run.Targets[0].Analysis
+	tools := a.Coverage.Assessment.Registrations
+	if len(tools) != 2 || len(tools[0].Input) != 2 || tools[0].Input[1].Name != "api_key" || tools[0].ReadOnlyHint == nil || !*tools[0].ReadOnlyHint || tools[0].Handler == nil {
+		t.Fatalf("unexpected declarations %+v", tools)
+	}
+	for _, id := range []string{"MC003", "MC004", "TC001"} {
+		count := 0
+		for _, f := range a.Findings {
+			if f.RuleID == id {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s count=%d", id, count)
+		}
+	}
+}

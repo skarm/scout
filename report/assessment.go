@@ -8,11 +8,12 @@ import (
 // Assessment separates successful execution from resolved analysis obligations.
 // Absent dimensions have no observations, never an implied completeness claim.
 type Assessment struct {
-	Dimensions    []Dimension   `json:"dimensions"`
-	Gaps          []AnalysisGap `json:"gaps,omitempty"`
-	Disabled      []string      `json:"disabled,omitempty"`
-	OmittedReview int           `json:"omitted_review,omitempty"`
-	Omitted       int           `json:"omitted,omitempty"`
+	Registrations []Registration `json:"registrations,omitempty"`
+	Dimensions    []Dimension    `json:"dimensions"`
+	Gaps          []AnalysisGap  `json:"gaps,omitempty"`
+	Disabled      []string       `json:"disabled,omitempty"`
+	OmittedReview int            `json:"omitted_review,omitempty"`
+	Omitted       int            `json:"omitted,omitempty"`
 }
 
 // Dimension counts individual observations, not percentages of program behavior.
