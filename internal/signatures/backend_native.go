@@ -3,6 +3,7 @@
 package signatures
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -156,13 +157,24 @@ func (e *nativeEngine) scan(ctx context.Context, data []byte) (reply, error) {
 		return out, nil
 	}
 
-	out.Matches, out.Truncated, err = collectNativeRules(result.MatchingRules(), source)
+	matches, limits, err := collectNativeRules(ctx, result.MatchingRules(), source)
+	out.Matches = matches
+	out.Truncated = limits != 0
+	out.LimitReasons = limits.reasons()
+
 	if err != nil {
 		return reply{}, err
 	}
 
 	if ctx.Err() != nil {
 		out.Status = report.OutcomePartial
+
+		reason := "yara_cancelled"
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			reason = "yara_timeout"
+		}
+
+		out.LimitReasons = append(out.LimitReasons, reason)
 	} // preserve already completed native evidence
 
 	return out, nil
@@ -228,31 +240,98 @@ func nativeFailureStatus(err error) string {
 	return report.OutcomeFailed
 }
 
-func collectNativeRules(rules []*yrx.Rule, source nativeSource) ([]Match, bool, error) {
-	matches := make([]Match, 0)
-	truncated := false
+type nativeLimits uint8
 
-	for _, rule := range rules {
-		if len(matches) >= maxSignatureMatches {
-			return matches, true, nil
-		}
+const (
+	ruleLimit nativeLimits = 1 << iota
+	evidenceLimit
+	assessmentLimit
+)
 
-		match, accepted, limited, err := projectNativeRule(rule, source)
-		if err != nil {
-			return nil, false, err
-		}
-
-		truncated = truncated || limited
-
-		if accepted {
-			matches = append(matches, match)
-		}
+func (l nativeLimits) reasons() []string {
+	var reasons []string
+	if l&ruleLimit != 0 {
+		reasons = append(reasons, "yara_rule_limit")
 	}
 
-	return matches, truncated, nil
+	if l&evidenceLimit != 0 {
+		reasons = append(reasons, "yara_evidence_limit")
+	}
+
+	if l&assessmentLimit != 0 {
+		reasons = append(reasons, "yara_assessment_limit")
+	}
+
+	return reasons
 }
 
-func projectNativeRule(rule *yrx.Rule, source nativeSource) (Match, bool, bool, error) {
+type rankedMatch struct {
+	match   Match
+	witness bool
+}
+
+func compareNative(a, b rankedMatch) int {
+	if diff := b.match.Severity.Rank() - a.match.Severity.Rank(); diff != 0 {
+		return diff
+	}
+
+	if a.witness != b.witness {
+		if a.witness {
+			return -1
+		}
+
+		return 1
+	}
+
+	return cmp.Compare(a.match.Rule, b.match.Rule)
+}
+
+func collectNativeRules(ctx context.Context, rules []*yrx.Rule, source nativeSource) ([]Match, nativeLimits, error) {
+	best := make([]rankedMatch, 0, min(len(rules), maxSignatureMatches))
+
+	var limits nativeLimits
+
+	for _, rule := range rules {
+		if ctx.Err() != nil {
+			break
+		}
+
+		m, accepted, limited, err := projectNativeRule(rule, source)
+		if err != nil {
+			return nil, 0, err
+		}
+
+		limits |= limited
+
+		if !accepted {
+			continue
+		}
+
+		candidate := rankedMatch{match: m, witness: slices.ContainsFunc(rule.Patterns(), func(p yrx.Pattern) bool { return len(p.Matches()) > 0 })}
+
+		pos, _ := slices.BinarySearchFunc(best, candidate, compareNative)
+		if len(best) == maxSignatureMatches {
+			limits |= ruleLimit
+
+			if pos == len(best) {
+				continue
+			}
+
+			best = best[:len(best)-1]
+		}
+
+		best = slices.Insert(best, pos, candidate)
+	}
+
+	matches := make([]Match, len(best))
+	for i, r := range best {
+		matches[i] = r.match
+	}
+
+	return matches, limits, nil
+}
+
+func projectNativeRule(rule *yrx.Rule, source nativeSource) (Match, bool, nativeLimits, error) {
 	match := Match{Rule: rule.Identifier(), Category: nativeRuleCategory(rule), Spans: []Span{}}
 	patterns := rule.Patterns()
 	// Retain an affirmative witness before weak markers can exhaust the eight
@@ -261,7 +340,13 @@ func projectNativeRule(rule *yrx.Rule, source nativeSource) (Match, bool, bool, 
 		return assessmentPatternRank(match.Rule, a.Identifier()) - assessmentPatternRank(match.Rule, b.Identifier())
 	})
 
-	severity, eligible, limited, err := source.assessRule(match.Rule, patterns)
+	severity, eligible, exhausted, err := source.assessRule(match.Rule, patterns)
+
+	var limited nativeLimits
+	if exhausted {
+		limited |= assessmentLimit
+	}
+
 	if err != nil || !eligible {
 		return match, false, limited, err
 	}
@@ -270,10 +355,12 @@ func projectNativeRule(rule *yrx.Rule, source nativeSource) (Match, bool, bool, 
 
 	spans, err := source.collectSpans(match.Rule, patterns)
 	if err != nil {
-		return Match{}, false, false, err
+		return Match{}, false, 0, err
 	}
 
-	limited = limited || spans.truncated
+	if spans.truncated {
+		limited |= evidenceLimit
+	}
 	// Rejected-only instances are not evidence about the full file.
 	if len(spans.spans) == 0 && spans.rejected {
 		return match, false, limited, nil

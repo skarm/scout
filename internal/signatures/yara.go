@@ -76,9 +76,10 @@ type (
 	Outcome    = scanreport.SignatureOutcome
 	Report     = scanreport.SignatureReport
 	reply      struct {
-		Status    string
-		Matches   []Match
-		Truncated bool
+		Status       string
+		Matches      []Match
+		LimitReasons []string
+		Truncated    bool
 	}
 )
 
@@ -229,6 +230,7 @@ func scanInput(ctx context.Context, engine compiledEngine, f Input, timeout time
 		out.Status = result.Status
 		out.Matches = result.Matches
 		out.Truncated = result.Truncated
+		out.LimitReasons = result.LimitReasons
 		out.EngineVersion = "go-binding-" + info.BindingVersion + ";native-" + info.NativeVersion
 	}
 }

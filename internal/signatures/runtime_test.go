@@ -546,3 +546,29 @@ func TestFileBudgetPreservesParentContext(t *testing.T) {
 		t.Fatalf("cancelled file: %+v", out)
 	}
 }
+
+func TestLateWitnessOutranksConditions(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		var rules strings.Builder
+		for i := range 40 {
+			n := i
+			if reverse {
+				n = 39 - i
+			}
+			fmt.Fprintf(&rules, "rule condition_%02d { meta: severity=\"critical\" condition: true }\n", n)
+		}
+		rules.WriteString(`rule witness { strings: $word="sample" condition: $word }`)
+		o := runtimeOptions()
+		o.ExtraRules = []byte(rules.String())
+		r := openNativeRuntime(t, o, 1)
+		data := strings.Repeat("sample ", 9)
+		got, err := r.Check(t.Context(), []Input{{Path: "x", SHA256: hash([]byte(data)), Data: data}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := got.Outcomes[0]
+		if !reflect.DeepEqual(out.LimitReasons, []string{"yara_rule_limit", "yara_evidence_limit"}) || len(out.Matches) != 32 || out.Matches[0].Rule != "witness" || out.Matches[31].Rule != "condition_30" {
+			t.Fatal(out)
+		}
+	}
+}

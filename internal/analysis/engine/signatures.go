@@ -153,6 +153,7 @@ func signatureFileCoverage(r *report.Analysis, step signatures.Outcome, fileInde
 
 		if status != report.OutcomeCompleted {
 			fc.Gaps = append(fc.Gaps, "yara:"+status)
+			fc.Gaps = append(fc.Gaps, step.LimitReasons...)
 		}
 
 		return

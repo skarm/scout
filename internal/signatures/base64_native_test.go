@@ -78,14 +78,14 @@ func TestMetadataRuleProjectionMatchesOriginal(t *testing.T) {
 		if err != nil {
 			t.Fatalf("case %d: %v", i, err)
 		}
-		want, truncated, err := collectNativeRules(result.MatchingRules(), nativeSource{data: []byte(data), text: data})
+		want, truncated, err := collectNativeRules(t.Context(), result.MatchingRules(), nativeSource{data: []byte(data), text: data})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		got, err := engine.scan(ctx, []byte(data))
 		cancel()
-		if err != nil || got.Status != "completed" || got.Truncated != truncated || !reflect.DeepEqual(got.Matches, want) {
+		if err != nil || got.Status != "completed" || got.Truncated != (truncated != 0) || !reflect.DeepEqual(got.Matches, want) {
 			t.Fatalf("case %d: got %+v err=%v want %v truncated=%v", i, got, err, want, truncated)
 		}
 	}

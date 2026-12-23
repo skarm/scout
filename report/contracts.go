@@ -222,6 +222,8 @@ type SignatureOutcome struct {
 	EngineVersion string `json:"engine_version,omitempty"`
 	// Matches contains retained signature matches for this object.
 	Matches []SignatureMatch `json:"matches"`
+	// LimitReasons explains which bounds prevented complete evidence.
+	LimitReasons []string `json:"limit_reasons,omitempty"`
 	// Truncated reports that output retention omitted matches.
 	Truncated bool `json:"truncated"`
 }

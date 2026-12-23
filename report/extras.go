@@ -46,6 +46,9 @@ func writeSignatureExtras(b *strings.Builder, r Analysis, q func(string) string)
 		for _, o := range r.Signatures.Outcomes {
 			if o.Status != OutcomeCompleted || o.Truncated {
 				_, _ = fmt.Fprintf(b, "YARA object %s: %s.\n\n", q(o.Path), q(o.Status))
+				if o.Truncated || len(o.LimitReasons) > 0 {
+					_, _ = fmt.Fprintf(b, "YARA evidence incomplete (%s).\n\n", q(strings.Join(o.LimitReasons, ", ")))
+				}
 			}
 		}
 	}

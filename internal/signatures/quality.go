@@ -42,13 +42,14 @@ type Quality struct {
 }
 
 type CaseResult struct {
-	ID         string   `json:"id"`
-	Truncated  bool     `json:"truncated"`
-	Status     string   `json:"status"`
-	Actual     []Match  `json:"actual"`
-	Missing    []string `json:"missing,omitempty"`
-	Unexpected []string `json:"unexpected,omitempty"`
-	Mismatch   []string `json:"mismatch,omitempty"`
+	ID           string   `json:"id"`
+	LimitReasons []string `json:"limit_reasons,omitempty"`
+	Truncated    bool     `json:"truncated"`
+	Status       string   `json:"status"`
+	Actual       []Match  `json:"actual"`
+	Missing      []string `json:"missing,omitempty"`
+	Unexpected   []string `json:"unexpected,omitempty"`
+	Mismatch     []string `json:"mismatch,omitempty"`
 }
 
 func caseInputs(cases []Case, o Options) ([]Input, error) {
@@ -141,7 +142,7 @@ func Evaluate(ctx context.Context, o Options, cases []Case) (Quality, error) {
 }
 
 func (q *Quality) record(c Case, out Outcome) {
-	r := CaseResult{ID: c.ID, Status: out.Status, Actual: out.Matches, Truncated: out.Truncated}
+	r := CaseResult{ID: c.ID, Status: out.Status, Actual: out.Matches, Truncated: out.Truncated, LimitReasons: out.LimitReasons}
 	if out.Truncated || out.Status != report.OutcomeCompleted {
 		q.Incomplete++
 		q.Passed = false
