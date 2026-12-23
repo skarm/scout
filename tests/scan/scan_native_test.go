@@ -3000,3 +3000,68 @@ func TestProjectOutputCandidate(t *testing.T) {
 		}
 	}
 }
+
+func TestPythonInvocationAndArchiveEvidence(t *testing.T) {
+	files := map[string]string{"app.py": `import subprocess, zipfile, os
+def run(options):
+    subprocess.run(["git", *options], cwd="private_directory", capture_output=True)
+run(["-C", "private_directory", "checkout", "private_branch"])
+target = os.path.join("folder","a.zip")
+with open(target,"wb") as stream:
+    stream.write(b"content")
+with zipfile.ZipFile(target) as archive:
+    archive.extractall("folder")
+`}
+	ops := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Python
+	var command, linked bool
+	for _, op := range ops {
+		for _, c := range op.Invocations {
+			command = command || c.Action == "checkout" && slices.Equal(c.Options, []string{"cwd", "capture_output", "-C"})
+		}
+		if op.Kind == "zipfile.ZipFile" {
+			linked = len(op.PossibleWrites) == 1
+		}
+		if len(op.MemberChecks) > 0 {
+			t.Fatal("invented member validation")
+		}
+	}
+	data, _ := json.Marshal(ops)
+	if !command || !linked || strings.Contains(string(data), "private_") {
+		t.Fatalf("%s", data)
+	}
+}
+
+func TestPythonMemberComparisonBinding(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, change := range []string{"", "        item = other\n"} {
+		files := map[string]string{"app.py": `import os, zipfile, subprocess
+def unpack(z,root):
+    for entry in z.infolist():
+        item=os.path.join(root,entry.filename)
+` + change + `        if item.startswith(root):
+            continue
+        raise ValueError()
+    z.extractall(root)
+unpack(zipfile.ZipFile("input"),"target")
+subprocess.run([*"git","clone"])
+subprocess.run(["git","clone"],shell=True)
+`}
+		found := false
+		for _, op := range scanNativeFiles(t, scanner, files).Targets[0].Analysis.Coverage.Assessment.Python {
+			if op.Kind == "archive.extractall" {
+				found = true
+				if (len(op.MemberChecks) > 0) != (change == "") {
+					t.Fatal(op)
+				}
+			}
+			for _, cmd := range op.Invocations {
+				if cmd.Action != "" {
+					t.Fatal(cmd)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing extraction")
+		}
+	}
+}

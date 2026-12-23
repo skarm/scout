@@ -14,10 +14,12 @@ type pySite struct {
 	kind string
 }
 type PythonEffects struct {
-	ops      []report.PythonOperation
-	bySite   map[pySite]int
-	limited  bool
-	disabled bool
+	fileOrigins map[pySite][]report.SourceRef
+	checks      map[report.SourceRef]report.SourceRef
+	ops         []report.PythonOperation
+	bySite      map[pySite]int
+	limited     bool
+	disabled    bool
 }
 
 func (p *PythonEffects) Report(a *report.Assessment) {
@@ -25,6 +27,8 @@ func (p *PythonEffects) Report(a *report.Assessment) {
 		a.Disabled = append(a.Disabled, "python_effects")
 		return
 	}
+
+	p.connectArchives()
 
 	a.Python = p.ops
 	for _, op := range p.ops {
@@ -98,6 +102,11 @@ func (p *PythonEffects) call(fn bundleValue, args []bundleValue, n *bundleNode, 
 		return
 	}
 
+	if strings.HasPrefix(kind, "subprocess.") || kind == "os.system" {
+		p.command(op, n, args)
+	}
+
+	p.fileOrigin(site, fn, args, n)
 	p.add(op, fn)
 
 	for _, arg := range args {

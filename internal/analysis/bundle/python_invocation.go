@@ -1,0 +1,326 @@
+package bundle
+
+import (
+	"path"
+	"slices"
+
+	"github.com/skarm/scout/internal/syntax/frontend"
+	"github.com/skarm/scout/report"
+)
+
+func (p *PythonEffects) command(op *report.PythonOperation, n *bundleNode, args []bundleValue) {
+	cmd := commandShape(op, n, args)
+	for _, old := range op.Invocations {
+		if old.Program == cmd.Program && old.Action == cmd.Action && old.Dynamic == cmd.Dynamic && slices.Equal(old.Options, cmd.Options) {
+			return
+		}
+	}
+
+	if len(op.Invocations) >= 64 {
+		p.limited = true
+		return
+	}
+
+	op.Invocations = append(op.Invocations, cmd)
+}
+
+func commandShape(op *report.PythonOperation, n *bundleNode, args []bundleValue) report.ProcessInvocation {
+	var (
+		cmd  report.ProcessInvocation
+		argv []bundleValue
+	)
+
+	if op.Kind == "os.system" || op.Kind == "subprocess.getoutput" {
+		cmd.Options = append(cmd.Options, "shell")
+	}
+
+	for i, k := range n.argumentNames {
+		if i >= len(args) || i+1 >= len(n.children) {
+			cmd.Dynamic = true
+			break
+		}
+
+		v := args[i]
+
+		switch k {
+		case "", "args":
+			if i == 0 || k == "args" {
+				argv = v.items
+				if argv == nil {
+					argv = v.argvPrefix
+					cmd.Dynamic = true
+				}
+			} else {
+				cmd.Dynamic = true
+			}
+		case "shell", "capture_output", "text":
+			node := n.children[i+1]
+			if node == nil || !node.boolLiteral {
+				cmd.Dynamic = true
+				cmd.Options = append(cmd.Options, k+"_unknown")
+			} else if node.trueLiteral {
+				cmd.Options = append(cmd.Options, k)
+			}
+		case "cwd", "env", "input", "executable", "stdin", "stderr", "stdout":
+			if v.name == "subprocess.PIPE" {
+				k += "_pipe"
+			}
+
+			cmd.Options = append(cmd.Options, k)
+		case "*":
+			cmd.Dynamic = true
+		}
+	}
+
+	if len(argv) == 0 {
+		cmd.Dynamic = true
+	}
+
+	commandOptions(&cmd, argv)
+
+	if !slices.Contains(n.argumentNames, "*") && !slices.Contains(cmd.Options, "shell_unknown") && len(argv) > 0 && argv[0].known && !slices.Contains(cmd.Options, "shell") && !slices.Contains(cmd.Options, "executable") {
+		classifyCommand(&cmd, argv)
+	}
+
+	return cmd
+}
+
+func classifyCommand(c *report.ProcessInvocation, v []bundleValue) {
+	word := func(i int) string {
+		if i >= len(v) || !v[i].known {
+			return ""
+		}
+
+		return v[i].text
+	}
+	switch path.Base(word(0)) {
+	case "gh":
+		c.Program = "gh"
+
+		switch action := word(1) + " " + word(2); action {
+		case "auth status":
+			c.Action = action
+			c.Effects = []string{"auth_status"}
+		case "pr view", "pr checks", "run view", "api graphql":
+			c.Action = action
+			c.Effects = []string{"network"}
+		default:
+			if word(1) == "api" {
+				c.Action = "api"
+				c.Effects = []string{"network"}
+			}
+		}
+	case "git":
+		c.Program = "git"
+
+		i := 1
+		for word(i) == "-C" {
+			i += 2
+		}
+
+		switch action := word(i); action {
+		case "clone", "fetch", "pull":
+			c.Action = action
+			c.Effects = []string{"possible_network", "repository_write"}
+		case "checkout", "sparse-checkout", "switch":
+			c.Action = action
+			c.Effects = []string{"possible_worktree_write"}
+		case "rev-parse", "status", "log":
+			c.Action = action
+			c.Effects = []string{"repository_read"}
+		}
+	}
+}
+
+func (p *PythonEffects) connectArchives() {
+	writes := p.fileWrites()
+	p.archiveWrites(writes)
+}
+
+func (p *PythonEffects) fileWrites() map[report.SourceRef][]report.SourceRef {
+	writes := map[report.SourceRef][]report.SourceRef{}
+
+	for _, op := range p.ops {
+		if op.Kind != "file.write" && op.Kind != "file.writelines" {
+			continue
+		}
+
+		for _, in := range p.fileOrigins[pySite{op.Location, op.Kind}] {
+			{
+				for _, file := range p.fileOrigins[pySite{in, "open"}] {
+					writes[file] = append(writes[file], op.Location)
+				}
+			}
+		}
+	}
+
+	return writes
+}
+
+func (p *PythonEffects) archiveWrites(writes map[report.SourceRef][]report.SourceRef) {
+	for i := range p.ops {
+		op := &p.ops[i]
+		if check, ok := p.checks[op.Location]; ok && op.Kind == "archive.extractall" {
+			op.MemberChecks = []report.SourceRef{check}
+		}
+
+		if op.Kind != "zipfile.ZipFile" && op.Kind != "tarfile.open" {
+			continue
+		}
+
+		for _, in := range p.fileOrigins[pySite{op.Location, op.Kind}] {
+			for _, w := range writes[in] {
+				if len(op.PossibleWrites) >= 16 {
+					p.limited = true
+					break
+				}
+
+				if !slices.Contains(op.PossibleWrites, w) {
+					op.PossibleWrites = append(op.PossibleWrites, w)
+				}
+			}
+		}
+	}
+}
+
+// Record preceding member comparisons, without treating them as proof of containment.
+func (b *bundleAnalysis) archiveLoops(p *bundleProgram, body []*frontend.Node) {
+	for i, loop := range body {
+		if loop.Kind() != frontend.For || i+1 == len(body) {
+			continue
+		}
+
+		iter := loop.Child(frontend.Iter).Child(frontend.Func)
+		call := body[i+1].Child(frontend.FieldValue)
+
+		fn := call.Child(frontend.Func)
+		if fn.String(frontend.Attr) != "extractall" || !slices.Contains([]string{"infolist", "getmembers"}, iter.String(frontend.Attr)) {
+			continue
+		}
+
+		archive := iter.Child(frontend.FieldValue).String(frontend.ID)
+		member := loop.Child(frontend.Target).String(frontend.ID)
+
+		args := call.List(frontend.Args)
+		if archive == "" || member == "" || fn.Child(frontend.FieldValue).String(frontend.ID) != archive || len(args) == 0 {
+			continue
+		}
+
+		dest := args[0].String(frontend.ID)
+		if dest == "" || !memberCompared(loop, member, dest) {
+			continue
+		}
+
+		a, c := b.newNode(p, loop.Start, loop.End), b.newNode(p, call.Start, call.End)
+		if a != nil && c != nil {
+			if b.python.checks == nil {
+				b.python.checks = map[report.SourceRef]report.SourceRef{}
+			}
+
+			b.python.checks[b.refNode(p, c)] = b.refNode(p, a)
+		}
+	}
+}
+
+func memberCompared(loop *frontend.Node, member, dest string) bool {
+	names := map[string]bool{}
+
+	for _, s := range loop.List(frontend.Body) {
+		if s.Kind() == frontend.Assign && len(s.List(frontend.Targets)) == 1 {
+			id := s.List(frontend.Targets)[0].String(frontend.ID)
+			if id == "" || id == member || id == dest {
+				return false
+			}
+
+			delete(names, id)
+
+			rhs := s.Child(frontend.FieldValue)
+			if usesNode(rhs, func(x *frontend.Node) bool { return x.String(frontend.ID) == dest }) && usesNode(rhs, func(x *frontend.Node) bool {
+				return x.Kind() == frontend.Attribute && x.Child(frontend.FieldValue).String(frontend.ID) == member && slices.Contains([]string{"filename", "name"}, x.String(frontend.Attr))
+			}) {
+				names[s.List(frontend.Targets)[0].String(frontend.ID)] = true
+			}
+		}
+
+		if s.Kind() == frontend.If {
+			return usesNode(s.Child(frontend.Test), func(x *frontend.Node) bool {
+				if x.Kind() == frontend.Compare {
+					return names[x.Child(frontend.Left).String(frontend.ID)] || names[x.Child(frontend.Right).String(frontend.ID)]
+				}
+
+				return x.Kind() == frontend.Attribute && x.String(frontend.Attr) == "startswith" && names[x.Child(frontend.FieldValue).String(frontend.ID)]
+			})
+		}
+
+		if s.Kind() != frontend.Assign || len(s.List(frontend.Targets)) != 1 {
+			return false
+		}
+	}
+
+	return false
+}
+
+func usesNode(n *frontend.Node, match func(*frontend.Node) bool) bool {
+	if n == nil {
+		return false
+	}
+
+	if match(n) {
+		return true
+	}
+
+	for _, x := range n.Children() {
+		if usesNode(x, match) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func commandOptions(cmd *report.ProcessInvocation, argv []bundleValue) {
+	for _, v := range argv {
+		if !v.known {
+			cmd.Dynamic = true
+			continue
+		}
+
+		switch v.text {
+		case "--json", "--jq", "--show-toplevel", "--filter=blob:none", "--depth", "--sparse", "--branch", "--single-branch", "--log", "--log-failed", "-C", "-f", "-F", "--method", "-X":
+			if !slices.Contains(cmd.Options, v.text) {
+				cmd.Options = append(cmd.Options, v.text)
+			}
+		}
+	}
+}
+
+func (p *PythonEffects) fileOrigin(site pySite, fn bundleValue, args []bundleValue, n *bundleNode) {
+	var origin *pyOrigin
+
+	switch site.kind {
+	case "file.write", "file.writelines":
+		origin = fn.py
+	case "open", "zipfile.ZipFile", "tarfile.open":
+		if len(args) > 0 && len(n.argumentNames) > 0 && n.argumentNames[0] == "" {
+			origin = args[0].py
+		}
+	}
+
+	if origin == nil {
+		return
+	}
+
+	if p.fileOrigins == nil {
+		p.fileOrigins = map[pySite][]report.SourceRef{}
+	}
+
+	refs := p.fileOrigins[site]
+	if !slices.Contains(refs, origin.ref) {
+		if len(refs) >= 16 {
+			p.limited = true
+			return
+		}
+
+		p.fileOrigins[site] = append(refs, origin.ref)
+	}
+}

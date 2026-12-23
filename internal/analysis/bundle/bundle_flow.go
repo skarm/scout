@@ -41,6 +41,7 @@ type bundleValue struct {
 	origin            string
 	name, text        string
 	refs              []report.SourceRef
+	argvPrefix        []bundleValue
 	items             []bundleValue
 	thrown            bool
 	pending           bool
@@ -622,8 +623,8 @@ func (b *bundleAnalysis) evalAggregate(p *bundleProgram, n *bundleNode, env map[
 		}
 
 		v = mergeBundleValue(v, x)
-		if n.kind == nodeArray {
-			v.items = append(v.items, x)
+		if n.kind == nodeArray && v.items != nil {
+			b.appendElement(&v, child, x)
 		}
 	}
 
@@ -1739,4 +1740,14 @@ func (b *bundleAnalysis) pythonRequest(names []string, args []bundleValue) bundl
 	}
 
 	return bundleValue{request: r}
+}
+
+func (b *bundleAnalysis) appendElement(v *bundleValue, child *bundleNode, x bundleValue) {
+	if child == nil || !child.spread {
+		v.items = append(v.items, x)
+	} else if x.items != nil && b.spend(len(x.items)) {
+		v.items = append(v.items, x.items...)
+	} else {
+		v.argvPrefix, v.items = v.items, nil
+	}
 }

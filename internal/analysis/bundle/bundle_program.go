@@ -63,31 +63,31 @@ const (
 )
 
 type bundleNode struct {
-	record              *pyRecord
-	trueLiteral         bool
-	kind, name, text    string
-	known               bool
-	credential          bool
-	span                source.Span
-	children            []*bundleNode
-	function            *bundleFunction
-	imported            bundleImport
-	locals              map[string]bool
-	globalWrite         bool
-	directStatement     bool
-	isolated            bool // Class body bindings do not escape into the enclosing frame.
-	comprehension       bool
-	rebind              bool
-	valueFirst          bool // Python plain member assignment evaluates the RHS first.
-	pattern             *scriptsyntax.Node
-	methods             *classMembers
-	loop, keys          bool
-	alternatives        bool
-	initializer         *bundleFunction
-	catch, handlesThrow bool
-	raised              bool
-	unpack              []string
-	argumentNames       []string // Python call arguments: empty=positional, *=unresolved expansion.
+	record                           *pyRecord
+	trueLiteral, boolLiteral, spread bool
+	kind, name, text                 string
+	known                            bool
+	credential                       bool
+	span                             source.Span
+	children                         []*bundleNode
+	function                         *bundleFunction
+	imported                         bundleImport
+	locals                           map[string]bool
+	globalWrite                      bool
+	directStatement                  bool
+	isolated                         bool // Class body bindings do not escape into the enclosing frame.
+	comprehension                    bool
+	rebind                           bool
+	valueFirst                       bool // Python plain member assignment evaluates the RHS first.
+	pattern                          *scriptsyntax.Node
+	methods                          *classMembers
+	loop, keys                       bool
+	alternatives                     bool
+	initializer                      *bundleFunction
+	catch, handlesThrow              bool
+	raised                           bool
+	unpack                           []string
+	argumentNames                    []string // Python call arguments: empty=positional, *=unresolved expansion.
 }
 type bundleImport struct {
 	module, symbol string
@@ -280,6 +280,7 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		p.buildingFunction++
 		fn.body = b.pythonNodes(p, n.List(frontend.Body), depth+1)
 		p.buildingFunction--
+		b.archiveLoops(p, n.List(frontend.Body))
 
 		// Definitions bind when reached. Keep each function identity separately
 		// so an earlier alias survives a later definition with the same name.
@@ -312,12 +313,19 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		out.text = templateOrigin(p.unit.View.Text()[n.Start:n.End])
 	case frontend.Constant:
 		out.kind = nodeLiteral
-		out.trueLiteral, _ = n.Field(frontend.FieldValue).Boolean()
+		out.trueLiteral, out.boolLiteral = n.Field(frontend.FieldValue).Boolean()
 		out.text, out.known = n.Field(frontend.FieldValue).Text()
 
 		return b.literalNode(out)
 	case frontend.Dict:
 		return b.pythonDictionary(p, n, out, depth)
+	case frontend.Starred:
+		inner := child(n.Child(frontend.FieldValue))
+		if inner != nil {
+			inner.spread = true
+		}
+
+		return inner
 	case frontend.List, frontend.Tuple:
 		out.kind = nodeArray
 		out.children = b.pythonNodes(p, n.List(frontend.Elts), depth+1)

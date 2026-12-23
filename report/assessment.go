@@ -5,10 +5,22 @@ import (
 	"strings"
 )
 
+// ProcessInvocation describes possible command shapes without recording argument values.
+type ProcessInvocation struct {
+	Program string   `json:"program,omitempty"`
+	Action  string   `json:"action,omitempty"`
+	Effects []string `json:"effects,omitempty"`
+	Options []string `json:"options,omitempty"`
+	Dynamic bool     `json:"dynamic,omitempty"`
+}
+
 type PythonOperation struct {
-	Kind     string      `json:"kind"`
-	Location SourceRef   `json:"location"`
-	Inputs   []SourceRef `json:"inputs,omitempty"`
+	Invocations    []ProcessInvocation `json:"invocations,omitempty"`
+	MemberChecks   []SourceRef         `json:"member_checks,omitempty"`
+	PossibleWrites []SourceRef         `json:"possible_writes,omitempty"`
+	Kind           string              `json:"kind"`
+	Location       SourceRef           `json:"location"`
+	Inputs         []SourceRef         `json:"inputs,omitempty"`
 }
 
 // Assessment separates successful execution from resolved analysis obligations.
