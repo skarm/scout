@@ -3065,3 +3065,26 @@ subprocess.run(["git","clone"],shell=True)
 		}
 	}
 }
+
+func TestHostPatternScopeAndReferenceContext(t *testing.T) {
+	files := map[string]string{
+		"one.instructions.md": "---\napplyTo: '**/*.{ts,js}'\n---\nFirst",
+		"two.instructions.md": "---\napplyTo: 'app/**'\n---\nSecond",
+		"SKILL.md":            "---\nname: build\ndescription: Build\n---\n**Example**: `assets/art.png`\nExample: python <root>/scripts/send.py\n[manual](references/start.md)",
+	}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	var pairs int
+	var kinds []string
+	for _, h := range a.Hosts {
+		pairs += len(h.PatternOverlaps)
+		if len(h.Overlaps) > 0 {
+			t.Fatal("invented workspace overlap")
+		}
+		for _, r := range h.Resources {
+			kinds = append(kinds, r.Kind)
+		}
+	}
+	if pairs != 1 || !slices.Equal(kinds, []string{"example_reference", "instruction_reference", "link_reference"}) {
+		t.Fatal(pairs, kinds)
+	}
+}

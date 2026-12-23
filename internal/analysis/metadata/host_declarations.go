@@ -17,6 +17,7 @@ import (
 )
 
 type hostIndex struct {
+	patterns  map[string][]string
 	requested string
 	ctx       context.Context
 	a         *report.Assessment
@@ -34,7 +35,7 @@ type hostFile struct {
 }
 
 func HostDeclarations(ctx context.Context, docs []document.File, addresses map[string]document.Address, a *report.Assessment, requested string) {
-	h := hostIndex{requested, ctx, a, map[document.Address]string{}, addresses, docs, 1 << 18}
+	h := hostIndex{map[string][]string{}, requested, ctx, a, map[document.Address]string{}, addresses, docs, 1 << 18}
 	for _, d := range docs {
 		m := d.Artifact().Metadata()
 		if addr, ok := addresses[m.Path]; ok && m.Status == report.CaptureCaptured {
@@ -65,6 +66,14 @@ func HostDeclarations(ctx context.Context, docs []document.File, addresses map[s
 		}
 
 		f.collect()
+
+		if f.decl.Kind == "instructions" || f.decl.Kind == "agent" {
+			f.decl.Activation = "host_dependent"
+			if f.decl.Kind == "instructions" {
+				f.decl.Scope = "captured_paths"
+			}
+		}
+
 		a.Hosts = append(a.Hosts, f.decl)
 	}
 }
@@ -284,7 +293,12 @@ func (f *hostFile) resource(kind, name string, ref report.SourceRef) {
 	}
 
 	if r.Captured == "" {
-		f.gap("resource_not_captured", false)
+		reason := "resource_not_captured"
+		if kind == "example_reference" {
+			reason = "example_not_captured"
+		}
+
+		f.a.Missing(report.AnalysisGap{Area: "host", Check: f.decl.Kind, Path: f.decl.Path, Start: ref.ByteStart, End: ref.ByteEnd, Reason: reason})
 	}
 
 	f.decl.Resources = append(f.decl.Resources, r)
@@ -293,7 +307,7 @@ func (f *hostFile) resource(kind, name string, ref report.SourceRef) {
 func (f *hostFile) resources() {
 	raw := f.d.Artifact().Content()
 
-	re := regexp.MustCompile(`(?:^|[[:space:](\x60'"])(?:\./)?((?:scripts|references|assets)/[[:alnum:]_./-]+)`)
+	re := regexp.MustCompile(`(?:^|[[:space:](\x60'"])(?:<[^<>\s]+>/|\./)?((?:scripts|references|assets)/[[:alnum:]_./-]+)`)
 	for i, m := range re.FindAllStringSubmatchIndex(raw, 257) {
 		if i >= 256 {
 			f.gap("resource_limit", true)
@@ -305,23 +319,23 @@ func (f *hostFile) resources() {
 			continue
 		}
 
-		f.resource("text_reference", name, f.ref(source.Span{Start: m[2], End: m[2] + len(name)}))
+		f.resource(resourceContext(raw, m[2], m[2]+len(name)), name, f.ref(source.Span{Start: m[2], End: m[2] + len(name)}))
 	}
 }
 
 func (f *hostFile) match(v *jsonconfig.Node) {
-	if v.Kind != jsonconfig.KindString || len(v.String) > 2048 || strings.ContainsAny(v.String, "{}[]") {
+	if v.Kind != jsonconfig.KindString || len(v.String) > 2048 {
 		f.gap("unsupported_pattern", true)
 		return
 	}
 
-	for _, raw := range strings.Split(v.String, ",") {
-		pattern := strings.TrimSpace(raw)
-		if !textmatch.SimpleGlob(pattern) {
-			f.gap("unsupported_pattern", true)
-			continue
-		}
+	patterns, ok := textmatch.GlobList(v.String)
+	if !ok {
+		f.gap("unsupported_pattern", true)
+	}
 
+	f.patterns[f.decl.Path] = patterns
+	for _, pattern := range patterns {
 		for _, d := range f.docs {
 			name := d.Artifact().Metadata().Path
 
@@ -334,6 +348,10 @@ func (f *hostFile) match(v *jsonconfig.Node) {
 				if len(f.decl.Matches) >= 256 {
 					f.gap("match_limit", true)
 					return
+				}
+
+				if name == f.decl.Path {
+					f.decl.SelfMatch = true
 				}
 
 				f.decl.Matches = append(f.decl.Matches, name)
@@ -351,8 +369,12 @@ func (f *hostFile) match(v *jsonconfig.Node) {
 
 func (f *hostFile) overlaps() {
 	for _, previous := range f.a.Hosts {
-		if previous.Kind != "instructions" {
+		if previous.Kind != "instructions" || f.addresses[previous.Path].Namespace != f.addr.Namespace {
 			continue
+		}
+
+		if f.intersects(previous.Path) {
+			f.decl.PatternOverlaps = append(f.decl.PatternOverlaps, previous.Path)
 		}
 
 		for _, name := range f.decl.Matches {
@@ -379,4 +401,70 @@ func (f *hostFile) glob(pattern, name string) bool {
 	}
 
 	return textmatch.MatchGlob(pattern, name)
+}
+
+func (f *hostFile) intersects(other string) bool {
+	for _, a := range f.patterns[f.decl.Path] {
+		for _, b := range f.patterns[other] {
+			if f.ctx.Err() != nil || f.left <= 0 {
+				f.gap("overlap_limit", true)
+				return false
+			}
+
+			ok, known := textmatch.GlobIntersection(a, b, &f.left)
+			if !known {
+				f.gap("overlap_limit", true)
+				return false
+			}
+
+			if ok {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+var (
+	exampleLabel = regexp.MustCompile(`(?i)(?:^|\s)examples?\s*:`)
+	commandLabel = regexp.MustCompile(`(?i)(?:^|\s)(?:run|invoke|execute|python[0-9.]*|bash|sh|node|ruby|perl|read|load|open|see)\s+`)
+)
+
+func resourceContext(raw string, start, end int) string {
+	prefix := raw[max(0, start-1024):start]
+	prefix = prefix[strings.LastIndexByte(prefix, '\n')+1:]
+	tail, _, _ := strings.Cut(raw[end:min(len(raw), end+512)], "\n")
+
+	clean := strings.NewReplacer("*", "", "`", "", "_", " ").Replace(prefix)
+	switch {
+	case strings.HasSuffix(strings.TrimSuffix(prefix, "./"), "]("):
+		return "link_reference"
+	case commandLabel.MatchString(clean) || strings.HasPrefix(strings.TrimSpace(tail), "--"):
+		return "instruction_reference"
+	case strings.HasPrefix(raw[start:], "scripts/") && len(tail) > 0 && (tail[0] == ' ' || tail[0] == '\t'):
+		return "text_reference"
+	case exampleLabel.MatchString(clean) || illustrativeList(raw[:start]):
+		return "example_reference"
+	}
+
+	return "text_reference"
+}
+
+func illustrativeList(before string) bool {
+	block := strings.ReplaceAll(before[max(0, len(before)-2048):], "\r\n", "\n")
+
+	i := strings.LastIndex(block, "\n\n")
+	if i < 0 {
+		return false
+	}
+
+	list := strings.TrimSpace(block[i+2:])
+	if len(list) == 0 || !strings.ContainsAny(list[:1], "0123456789-*+") {
+		return false
+	}
+
+	intro := block[:i]
+
+	return exampleLabel.MatchString(intro[strings.LastIndexByte(intro, '\n')+1:])
 }
