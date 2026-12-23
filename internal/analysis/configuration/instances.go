@@ -26,10 +26,18 @@ func hasModifier(p *jsNode) bool {
 func (f *frame) assign(lhs *jsNode, value string) {
 	if f.instance != nil && f.s.text(lhs.Child("object")) == "this" {
 		if k := f.fieldKey(lhs); k != "" {
+			if f.joining {
+				value = f.x.combine(f.instance.fields[k], value)
+			}
+
 			f.instance.fields[k] = value
 		}
 
 		return
+	}
+
+	if f.joining && lhs != nil && lhs.Kind == "identifier" {
+		value = f.x.combine(f.vars[f.s.text(lhs)], value)
 	}
 
 	f.bind(lhs, value)

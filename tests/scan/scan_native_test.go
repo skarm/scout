@@ -3160,3 +3160,22 @@ func TestCallbackAcrossModules(t *testing.T) {
 		t.Fatal(ops)
 	}
 }
+
+func TestIteratedPathOrigins(t *testing.T) {
+	for _, body := range []string{"let a=x,b=x;while(flag){a=b;b=y}fs.readFile(a)", "let a=x;try{a=y}catch(e){}fs.readFile(a)", "function rec(p){if(flag)return rec(p);return p}fs.readFile(rec(x)+y)"} {
+		files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});server.registerTool("t",{},({x,y})=>{` + body + `})`}
+		ops := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Registrations[0].FileAccess
+		if len(ops) == 0 || len(ops[len(ops)-1].Sources) != 2 {
+			t.Fatal(body, ops)
+		}
+	}
+}
+
+func TestCallbackMemoSeparatesTargets(t *testing.T) {
+	files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});function read(x){return fs.readFile(x)}function remove(x){return fs.unlink(x)}function through(cb,x){return cb(x)}
+ server.registerTool("t",{},({target})=>{through(read,target);through(remove,target)})`}
+	ops := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Registrations[0].FileAccess
+	if len(ops) != 2 || ops[0].Operation == ops[1].Operation {
+		t.Fatal(ops)
+	}
+}

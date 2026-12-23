@@ -65,6 +65,12 @@ func (f *frame) effect(n, obj *jsNode, kind, scope, op string, values []string) 
 		e.Receiver = &r
 	}
 
+	for _, old := range f.x.tool.Effects {
+		if old.Location == e.Location && old.Scope == e.Scope && old.WholeInput == e.WholeInput && slices.Equal(old.Parameters, e.Parameters) && slices.Equal(old.Conditions, e.Conditions) && slices.Equal(old.Negated, e.Negated) && (old.Allocation == e.Allocation || old.Allocation != nil && e.Allocation != nil && *old.Allocation == *e.Allocation) {
+			return
+		}
+	}
+
 	f.x.tool.Effects = append(f.x.tool.Effects, e)
 }
 

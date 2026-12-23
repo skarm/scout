@@ -3,17 +3,20 @@ package scriptsyntax
 // Flow indexes predecessors at expression granularity. A write takes effect
 // after its operands. Backwards traversal stops at each reaching definition.
 type Flow struct {
-	reachable map[*Node]bool
-	roots     []*Node
-	prev      map[*Node][]*Node
-	entry     map[*Node]*Node
-	step      func() bool
+	finalDepth int
+	copies     map[*Node][]*Node
+	original   map[*Node]*Node
+	reachable  map[*Node]bool
+	roots      []*Node
+	prev       map[*Node][]*Node
+	entry      map[*Node]*Node
+	step       func() bool
 }
 type edges struct{ exit, again, fail, ret []*Node }
 
 func NewFlow(root *Node, step func() bool) *Flow {
 	start := &Node{}
-	f := &Flow{prev: map[*Node][]*Node{}, entry: map[*Node]*Node{}, step: step, roots: []*Node{start}, reachable: map[*Node]bool{}}
+	f := &Flow{copies: map[*Node][]*Node{}, original: map[*Node]*Node{}, prev: map[*Node][]*Node{}, entry: map[*Node]*Node{}, step: step, roots: []*Node{start}, reachable: map[*Node]bool{}}
 	f.visit(root, []*Node{start}, edges{}, start)
 
 	next := map[*Node][]*Node{}
@@ -54,11 +57,26 @@ func (f *Flow) visit(n *Node, in []*Node, e edges, owner *Node) []*Node {
 		return in
 	}
 
+	// A finally clause executes in distinct control contexts. Its AST identity
+	// is shared, but each continuation needs independent predecessor edges.
+	if f.entry[n] != nil {
+		original := n
+		clone := *n
+		n = &clone
+		f.copies[original] = append(f.copies[original], n)
+		f.original[n] = original
+	}
+
 	f.entry[n] = owner
 	child := func(c *Node, prev []*Node) []*Node { return f.visit(c, prev, e, owner) }
 
 	switch n.Kind {
-	case "function_declaration", "function_expression", "arrow_function", "method_definition":
+	case "function_declaration", "function_expression", "arrow_function", "method_definition", "generator_function", "generator_function_declaration":
+		if f.original[n] != nil {
+			f.link(n, in)
+			return []*Node{n}
+		}
+
 		start := &Node{}
 
 		f.roots = append(f.roots, start)
@@ -140,10 +158,22 @@ func (f *Flow) loop(n *Node, in []*Node, e edges, owner *Node) []*Node {
 	e.exit = []*Node{n}
 	e.again = []*Node{next}
 
+	repeat, exit := loopBranches(n, parts[0])
+
 	from := []*Node{head}
 	if n.Kind != "do_statement" {
 		from = f.visit(parts[0], from, e, owner)
-		f.link(n, from)
+		if exit {
+			f.link(n, from)
+		}
+
+		if !repeat {
+			from = nil
+		}
+
+		if n.Kind == "for_in_statement" {
+			from = f.visit(n.Child("left"), from, e, owner)
+		}
 	}
 
 	f.link(next, f.visit(parts[1], from, e, owner))
@@ -151,12 +181,39 @@ func (f *Flow) loop(n *Node, in []*Node, e edges, owner *Node) []*Node {
 	back := f.visit(parts[2], []*Node{next}, e, owner)
 	if n.Kind == "do_statement" {
 		back = f.visit(parts[0], back, e, owner)
-		f.link(n, back)
+		if exit {
+			f.link(n, back)
+		}
+
+		if !repeat {
+			back = nil
+		}
 	}
 
 	f.link(head, back)
 
 	return []*Node{n}
+}
+
+func loopBranches(n, condition *Node) (repeat, exit bool) {
+	if n.Kind == "for_statement" && (condition == nil || condition.Kind == "empty_statement" || condition.Kind == ";") {
+		return true, false
+	}
+
+	for condition != nil && condition.Kind == "parenthesized_expression" {
+		var child *Node
+
+		for _, c := range condition.Children {
+			if c.Kind != "(" && c.Kind != ")" && c.Kind != "comment" {
+				child = c
+				break
+			}
+		}
+
+		condition = child
+	}
+
+	return condition == nil || condition.Kind != "false", condition == nil || condition.Kind != "true"
 }
 
 func (f *Flow) selection(n *Node, in []*Node, e edges, owner *Node) []*Node {
@@ -213,25 +270,44 @@ func (f *Flow) protected(n *Node, in []*Node, e edges, owner *Node) []*Node {
 	}
 
 	if final != nil {
-		for _, v := range exits {
-			if len(f.prev[v]) > 0 {
-				out = append(out, v)
-			}
-		}
-
-		out = f.visit(final, out, e, owner)
-		for i, dest := range [][]*Node{e.exit, e.again, e.fail, e.ret} {
-			if len(f.prev[exits[i]]) > 0 {
-				for _, v := range out {
-					f.jump(dest, v)
-				}
-			}
-		}
+		out = f.finalize(final, out, exits, e, owner)
 	}
 
 	f.link(n, out)
 
 	return []*Node{n}
+}
+
+// Keep nested finally expansion bounded. Beyond two nested finalizer
+// contexts, merge incoming states conservatively across continuations.
+func (f *Flow) finalize(final *Node, out []*Node, exits [4]*Node, e edges, owner *Node) []*Node {
+	f.finalDepth++
+	defer func() { f.finalDepth-- }()
+
+	merge := f.finalDepth > 2
+	if merge {
+		for _, exit := range exits {
+			out = append(out, exit)
+		}
+	}
+
+	out = f.visit(final, out, e, owner)
+	for i, dest := range [][]*Node{e.exit, e.again, e.fail, e.ret} {
+		if len(f.prev[exits[i]]) == 0 {
+			continue
+		}
+
+		next := out
+		if !merge {
+			next = f.visit(final, []*Node{exits[i]}, e, owner)
+		}
+
+		for _, v := range next {
+			f.jump(dest, v)
+		}
+	}
+
+	return out
 }
 
 // Reaching returns possible assignments, plus nil for the initial value.
@@ -249,7 +325,9 @@ func (f *Flow) Reaching(use *Node, writes []*Node) ([]*Node, bool) {
 	var out []*Node
 
 	seen := map[*Node]bool{}
-	todo := []*Node{use}
+
+	todo := append([]*Node{use}, f.copies[use]...)
+	emitted := map[*Node]bool{}
 	initial := false
 
 	for len(todo) > 0 {
@@ -266,8 +344,18 @@ func (f *Flow) Reaching(use *Node, writes []*Node) ([]*Node, bool) {
 		}
 
 		seen[n] = true
-		if targets[n] {
-			out = append(out, n)
+
+		source := n
+		if original := f.original[n]; original != nil {
+			source = original
+		}
+
+		if targets[source] {
+			if !emitted[source] {
+				out = append(out, source)
+				emitted[source] = true
+			}
+
 			continue
 		}
 
