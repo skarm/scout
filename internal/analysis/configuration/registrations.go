@@ -14,6 +14,7 @@ import (
 type (
 	jsNode        = scriptsyntax.Node
 	Registrations struct {
+		captures    []report.CapturedBinding
 		environment []report.SchemaField
 		scripts     []*script
 		seenGaps    map[report.AnalysisGap]struct{}
@@ -26,6 +27,8 @@ type (
 )
 
 func (r Registrations) Report(a *report.Assessment) {
+	a.Captures = r.captures
+
 	a.EnvironmentReads = r.environment
 	for range r.environment {
 		a.Observe("environment_inputs", true)
@@ -80,11 +83,13 @@ func (s sourceCheck) Find(ctx context.Context, d document.File, limit int) (out 
 }
 
 type scope struct {
-	changed map[string][]*jsNode
-	parent  *scope
-	values  map[string]*jsNode
+	boundary *jsNode
+	changed  map[string][]*jsNode
+	parent   *scope
+	values   map[string]*jsNode
 }
 type script struct {
+	recorded  map[*jsNode]bool
 	actuals   map[*jsNode]*jsNode
 	writes    []*jsNode
 	wrappers  []wrapper
@@ -249,6 +254,11 @@ func (s *script) index(n *jsNode, sc *scope) {
 	switch n.Kind {
 	case "program", "statement_block", "function_declaration", "function_expression", "arrow_function", "method_definition":
 		sc = &scope{parent: sc, values: map[string]*jsNode{}, changed: map[string][]*jsNode{}}
+		if n.Kind != "statement_block" {
+			sc.boundary = n
+		} else if sc.parent != nil {
+			sc.boundary = sc.parent.boundary
+		}
 	case "formal_parameters":
 		for _, c := range n.Children {
 			s.inParams[c] = true
@@ -626,7 +636,7 @@ func (s *script) reaching(n, initial *jsNode, writes []*jsNode) *jsNode {
 	s.resolving[n] = true
 	defer delete(s.resolving, n)
 
-	defs, ok := s.flow.Reaching(n, writes)
+	defs, ok := s.possibleWrites(n, initial, writes)
 	if !ok {
 		s.gap(n, "binding_flow_unknown")
 		return nil

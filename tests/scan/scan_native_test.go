@@ -3179,3 +3179,21 @@ func TestCallbackMemoSeparatesTargets(t *testing.T) {
 		t.Fatal(ops)
 	}
 }
+
+func TestMutableCapturedCallback(t *testing.T) {
+	files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});function read(x){return fs.readFile(x)}function remove(x){return fs.unlink(x)}let op=read;function change(){op=remove}server.registerTool("t",{},({path})=>op(path))`}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	if len(a.Captures) == 0 || len(a.Registrations[0].FileAccess) != 2 {
+		t.Fatal(a.Captures, a.Registrations)
+	}
+}
+
+func TestNestedMutationScope(t *testing.T) {
+	for body, want := range map[string]int{"p=y": 2, "let p=y": 1} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});server.registerTool("t",{},({x,y})=>{let p=x;function swap(){` + body + `}swap();fs.readFile(p)})`
+		ops := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0].FileAccess
+		if len(ops) != 1 || len(ops[0].Sources) != want {
+			t.Fatal(body, ops)
+		}
+	}
+}

@@ -91,7 +91,7 @@ func (s *script) definitions(n *jsNode) ([]*jsNode, bool) {
 		s.resolving = map[*jsNode]bool{}
 	}
 
-	defs, ok := s.flow.Reaching(n, writes)
+	defs, ok := s.possibleWrites(n, sc.values[name], writes)
 	if !ok {
 		s.gap(n, "binding_flow_unknown")
 		return nil, false

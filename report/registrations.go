@@ -25,6 +25,11 @@ type StateEffect struct {
 	Parameters []string    `json:"parameters,omitempty"`
 	WholeInput bool        `json:"whole_input,omitempty"`
 }
+type CapturedBinding struct {
+	Use     SourceRef   `json:"use"`
+	Initial *SourceRef  `json:"initial,omitempty"`
+	Writes  []SourceRef `json:"writes"`
+}
 type TraceCause struct {
 	Reason   string      `json:"reason"`
 	Location SourceRef   `json:"location"`

@@ -241,7 +241,21 @@ func (g *fsGraph) linkCall(s *script, n *jsNode) {
 
 	params := jsArgs(target.Child("parameters"))
 	for i, arg := range jsArgs(n.Child("arguments")) {
-		if i >= len(params) || s.server(s.resolve(arg)) == nil {
+		if i >= len(params) {
+			break
+		}
+
+		var server *jsNode
+
+		opts := s.choices(arg)
+		for _, candidate := range opts.nodes {
+			if s.server(candidate) != nil {
+				server = candidate
+				break
+			}
+		}
+
+		if server == nil {
 			continue
 		}
 
@@ -254,7 +268,11 @@ func (g *fsGraph) linkCall(s *script, n *jsNode) {
 			m.linkArguments(target, jsArgs(n.Child("arguments")), params)
 		}
 
-		m.linkEndpoints(target, p, s.resolve(arg))
+		if opts.unknown || len(opts.nodes) > 1 {
+			s.gap(arg, "conditional_server")
+		}
+
+		m.linkEndpoints(target, p, server)
 	}
 }
 

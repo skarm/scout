@@ -229,7 +229,7 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 			result = merged
 		}
 
-		if fn.Kind == "function_declaration" && len(x.tool.Effects) == beforeEffects {
+		if fn.Kind == "function_declaration" && !s.nested(fn) && len(x.tool.Effects) == beforeEffects {
 			x.cache(key, result, via, beforeCauses)
 		}
 	}()
@@ -244,8 +244,10 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 		f.instance = parent.instance
 	}
 
-	if parent != nil && parent.s == s && (fn.Kind == "arrow_function" || fn.Kind == "function_expression") {
+	if parent != nil && parent.s == s && (fn.Kind == "arrow_function" || fn.Kind == "function_expression" || fn.Kind == "function_declaration" && s.nested(fn)) {
 		f.vars = maps.Clone(parent.vars)
+		defer f.propagate(parent, fn)
+
 		f.instances = maps.Clone(parent.instances)
 	}
 
@@ -411,12 +413,9 @@ func (f *frame) invoke(n *jsNode) string {
 
 	method := s.text(fn.Child("property"))
 
-	target := s.resolve(fn)
-	if fn.Kind == "identifier" {
-		a := s.choices(fn)
-		if a.multiple(target) {
-			return f.invokeChoices(n, values, a)
-		}
+	target, opts := s.callTargets(fn)
+	if opts.multiple(target) {
+		return f.invokeChoices(n, values, opts)
 	}
 
 	binding := s.imports[target]
@@ -725,4 +724,17 @@ func (f *frame) callbackKey(actual []*jsNode) string {
 	}
 
 	return key.String()
+}
+
+func (s *script) callTargets(fn *jsNode) (*jsNode, alternatives) {
+	if fn.Kind != "identifier" {
+		return s.resolve(fn), alternatives{}
+	}
+
+	a := s.choices(fn)
+	if len(a.nodes) == 1 && !a.unknown {
+		return a.nodes[0], a
+	}
+
+	return nil, a
 }
