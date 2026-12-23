@@ -97,6 +97,7 @@ type WorkflowFence struct {
 }
 
 type File struct {
+	markdownContexts     []markdown.Context
 	workflow             *workflowAnnotations
 	foldedPattern        string
 	grams                *textmatch.Grams
@@ -211,6 +212,11 @@ func (f File) WithConfigScopes(scopes []ConfigScope) File {
 	f.configScopes = append([]ConfigScope(nil), scopes...)
 	return f
 }
+
+// MarkdownContexts returns CommonMark blocks in source order. Container
+// ranges may enclose other blocks. Offsets refer to the captured file.
+func (f File) MarkdownContexts() []markdown.Context { return slices.Clone(f.markdownContexts) }
+
 func (f File) ConfigScopes() []ConfigScope { return append([]ConfigScope(nil), f.configScopes...) }
 
 func (f File) Artifact() artifact.File { return f.file }

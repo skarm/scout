@@ -59,6 +59,7 @@ func (f *filePreparation) markdownBody(ctx context.Context, text string, at int)
 		result = markdown.Parse(ctx, text, at)
 	}
 
+	f.markdownContexts = result.Contexts
 	if !f.publishMarkdown(ctx, result) {
 		return
 	}

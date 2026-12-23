@@ -365,3 +365,22 @@ func TestShellMetavariableIsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestMarkdownContextsPreservePhysicalOffsets(t *testing.T) {
+	text := "---\r\nname: example\r\n---\r\n# Пример\r\n\r\n- first\r\n  - second\r\n\r\n```sh\r\necho ok\r\n```\r\n"
+	doc := prepare(text)
+	contexts := doc.MarkdownContexts()
+	if len(contexts) != 6 {
+		t.Fatalf("contexts %+v", contexts)
+	}
+	for i, want := range []struct{ kind, content string }{{"heading", "Пример"}, {"list_item", "- first"}, {"paragraph", "first"}, {"list_item", "- second"}, {"paragraph", "second"}, {"code", "echo ok"}} {
+		c := contexts[i]
+		if c.Kind != want.kind || !strings.Contains(text[c.Span.Start:c.Span.End], want.content) {
+			t.Errorf("context %+v, want %+v", c, want)
+		}
+	}
+	contexts[0].Kind = "modified"
+	if doc.MarkdownContexts()[0].Kind != "heading" {
+		t.Fatal("mutable document")
+	}
+}

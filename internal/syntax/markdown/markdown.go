@@ -45,6 +45,7 @@ type Block struct {
 }
 
 type Result struct {
+	Contexts                       []Context
 	Blocks                         []Block
 	Opaque                         []source.Span
 	HTML                           bool
@@ -136,6 +137,10 @@ func parseRange(ctx context.Context, original string, span source.Span, inspectH
 	}
 
 	if root != nil {
+		if inspectHTML && result.Failure == "" {
+			result.Contexts, result.Failure = p.contexts(root, span.Start)
+		}
+
 		for child := root.FirstChild(); child != nil; child = child.NextSibling() {
 			switch child.Kind() {
 			case ast.KindHeading:

@@ -20,6 +20,9 @@ type HostDeclaration struct {
 	Resources       []HostResource  `json:"resources,omitempty"`
 }
 type HostResource struct {
+	Status   string    `json:"status,omitempty"`
+	Context  string    `json:"context,omitempty"`
+	CodeUse  bool      `json:"code_use,omitempty"`
 	Kind     string    `json:"kind"`
 	Source   SourceRef `json:"source"`
 	Captured string    `json:"captured,omitempty"`

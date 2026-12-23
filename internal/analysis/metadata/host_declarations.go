@@ -10,6 +10,7 @@ import (
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
+	"github.com/skarm/scout/internal/syntax/markdown"
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/internal/textmatch"
@@ -17,6 +18,7 @@ import (
 )
 
 type hostIndex struct {
+	excluded  map[string]string
 	patterns  map[string][]string
 	requested string
 	ctx       context.Context
@@ -27,6 +29,8 @@ type hostIndex struct {
 	left      int
 }
 type hostFile struct {
+	contexts  []markdown.Context
+	remaining int
 	*hostIndex
 	d    document.File
 	addr document.Address
@@ -34,8 +38,18 @@ type hostFile struct {
 	decl report.HostDeclaration
 }
 
-func HostDeclarations(ctx context.Context, docs []document.File, addresses map[string]document.Address, a *report.Assessment, requested string) {
-	h := hostIndex{map[string][]string{}, requested, ctx, a, map[document.Address]string{}, addresses, docs, 1 << 18}
+func HostDeclarations(ctx context.Context, docs []document.File, addresses map[string]document.Address, a *report.Assessment, requested string, inventory []report.File) {
+	h := hostIndex{patterns: map[string][]string{}, requested: requested, ctx: ctx, a: a, files: map[document.Address]string{}, addresses: addresses, docs: docs, left: 1 << 18, excluded: map[string]string{}}
+
+	for _, m := range inventory {
+		if m.Status != report.CaptureCaptured {
+			h.excluded[m.Path] = m.Status
+			if m.Reason == report.CaptureOperatorExcluded {
+				h.excluded[m.Path] = "excluded"
+			}
+		}
+	}
+
 	for _, d := range docs {
 		m := d.Artifact().Metadata()
 		if addr, ok := addresses[m.Path]; ok && m.Status == report.CaptureCaptured {
@@ -55,7 +69,7 @@ func HostDeclarations(ctx context.Context, docs []document.File, addresses map[s
 			continue
 		}
 
-		f := hostFile{&h, d, addr, path.Dir(addr.Name), report.HostDeclaration{Path: m.Path, Host: report.HostCopilotCLI}}
+		f := hostFile{hostIndex: &h, d: d, addr: addr, root: path.Dir(addr.Name), decl: report.HostDeclaration{Path: m.Path, Host: report.HostCopilotCLI}}
 		if !f.classify() {
 			continue
 		}
@@ -288,14 +302,36 @@ func (f *hostFile) tools(v *jsonconfig.Node) {
 
 func (f *hostFile) resource(kind, name string, ref report.SourceRef) {
 	r := report.HostResource{Kind: kind, Source: ref}
+
 	if name != "" && !path.IsAbs(name) && !strings.Contains(name, "\\") && path.Clean(name) != ".." && !strings.HasPrefix(path.Clean(name), "../") {
-		r.Captured = f.files[document.Address{Namespace: f.addr.Namespace, Name: path.Join(f.root, name)}]
+		addr := document.Address{Namespace: f.addr.Namespace, Name: path.Join(f.root, name)}
+
+		r.Captured = f.files[addr]
+		if addr.Namespace == artifact.RootNamespace {
+			r.Status = f.excluded[addr.Name]
+		}
 	}
 
-	if r.Captured == "" {
+	if f.decl.Kind == "skill" {
+		f.classifyResource(&r, name)
+	}
+
+	if r.Captured != "" {
+		r.Status = "captured"
+	} else if r.Status == "illustration" {
+		f.a.Observe("host", false)
+	} else {
 		reason := "resource_not_captured"
-		if kind == "example_reference" {
+		if r.Kind == "example_reference" {
 			reason = "example_not_captured"
+		}
+
+		if r.Status == "excluded" {
+			reason = "resource_excluded"
+		}
+
+		if r.Status == "" {
+			r.Status = "not_captured"
 		}
 
 		f.a.Missing(report.AnalysisGap{Area: "host", Check: f.decl.Kind, Path: f.decl.Path, Start: ref.ByteStart, End: ref.ByteEnd, Reason: reason})
@@ -305,6 +341,8 @@ func (f *hostFile) resource(kind, name string, ref report.SourceRef) {
 }
 
 func (f *hostFile) resources() {
+	f.contexts = f.d.MarkdownContexts()
+	f.remaining = 1 << 20
 	raw := f.d.Artifact().Content()
 
 	re := regexp.MustCompile(`(?:^|[[:space:](\x60'"])(?:<[^<>\s]+>/|\./)?((?:scripts|references|assets)/[[:alnum:]_./-]+)`)
@@ -427,8 +465,10 @@ func (f *hostFile) intersects(other string) bool {
 }
 
 var (
-	exampleLabel = regexp.MustCompile(`(?i)(?:^|\s)examples?\s*:`)
-	commandLabel = regexp.MustCompile(`(?i)(?:^|\s)(?:run|invoke|execute|python[0-9.]*|bash|sh|node|ruby|perl|read|load|open|see)\s+`)
+	descriptionCue = regexp.MustCompile(`(?i)^\s+(?:for|as|to illustrate|such as)\s|\b(?:would|could|might)\b`)
+	obligationCue  = regexp.MustCompile(`(?i)\b(?:required|must|mandatory|execute|invoke|run|install)\b`)
+	exampleLabel   = regexp.MustCompile(`(?i)(?:^|\s)examples?\s*:`)
+	commandLabel   = regexp.MustCompile(`(?i)(?:^|\s)(?:run|invoke|execute|python[0-9.]*|bash|sh|node|ruby|perl|read|load|open|see)\s+`)
 )
 
 func resourceContext(raw string, start, end int) string {
@@ -467,4 +507,75 @@ func illustrativeList(before string) bool {
 	intro := block[:i]
 
 	return exampleLabel.MatchString(intro[strings.LastIndexByte(intro, '\n')+1:])
+}
+
+func (f *hostFile) classifyResource(r *report.HostResource, name string) {
+	start, end := r.Source.ByteStart, r.Source.ByteEnd
+
+	raw := f.d.Artifact().Content()
+	for _, c := range f.contexts {
+		if start < c.Span.Start || end > c.Span.End {
+			continue
+		}
+
+		if c.Kind == "code" {
+			r.Context = c.Kind
+			r.Kind = "code_reference"
+
+			return
+		}
+
+		if r.Context == "" || c.Kind == "list_item" {
+			r.Context = c.Kind
+		}
+	}
+
+	if r.Kind != "example_reference" || r.Context != "list_item" || start == 0 || end >= len(raw) || raw[start-1] != 96 || raw[end] != 96 {
+		return
+	}
+
+	suffix, _, _ := strings.Cut(raw[end+1:min(len(raw), end+512)], "\n")
+	if !descriptionCue.MatchString(suffix) || obligationCue.MatchString(suffix) || commandLabel.MatchString(suffix) || strings.HasPrefix(strings.TrimSpace(suffix), "-") {
+		return
+	}
+
+	used, complete := f.codeReference(name)
+
+	r.CodeUse = used
+	if used {
+		r.Kind = "code_reference"
+	} else if complete && r.Status == "" {
+		r.Status = "illustration"
+	}
+}
+
+func (f *hostFile) codeReference(name string) (bool, bool) {
+	for path := range f.excluded {
+		if f.addr.Namespace == artifact.RootNamespace && (f.root == "." || strings.HasPrefix(path, f.root+"/")) {
+			return false, false
+		}
+	}
+
+	for _, d := range f.docs {
+		m := d.Artifact().Metadata()
+
+		a, ok := f.addresses[m.Path]
+		if !ok || a.Namespace != f.addr.Namespace || f.root != "." && !strings.HasPrefix(a.Name, f.root+"/") || strings.HasSuffix(strings.ToLower(a.Name), ".md") {
+			continue
+		}
+
+		text := d.Artifact().Content()
+
+		f.remaining -= len(text) + 1
+		if f.remaining < 0 || m.Status != report.CaptureCaptured || f.ctx.Err() != nil {
+			return false, false
+		}
+
+		base := path.Base(name)
+		if strings.Contains(text, name) || strings.Contains(text, "'"+base+"'") || strings.Contains(text, "\""+base+"\"") {
+			return true, true
+		}
+	}
+
+	return false, true
 }

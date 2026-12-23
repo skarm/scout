@@ -3301,3 +3301,20 @@ unpack(zipfile.ZipFile("x.zip"),"work")`}
 		}
 	}
 }
+
+func TestExampleAndOperationalResource(t *testing.T) {
+	files := map[string]string{"SKILL.md": "---\nname: build\ndescription: Build\n---\n- Example: `assets/help.txt` for context\n- Example: `scripts/run.py` for local work\n\n```sh\npython scripts/task.py\n```\n", "app.py": "open('scripts/run.py')"}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	refs := a.Hosts[0].Resources
+	if len(refs) != 3 || refs[0].Status != "illustration" || !refs[1].CodeUse || refs[2].Context != "code" || refs[2].Status == "illustration" {
+		t.Fatal(refs)
+	}
+}
+
+func TestAmbiguousExamplesRemainObligations(t *testing.T) {
+	files := map[string]string{"SKILL.md": "---\nname: build\ndescription: Build\n---\n- Example: `scripts/run.py` input.txt\n- Example: `scripts/task.sh` is required\n"}
+	refs := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Hosts[0].Resources
+	if len(refs) != 2 || refs[0].Status == "illustration" || refs[1].Status == "illustration" {
+		t.Fatal(refs)
+	}
+}
