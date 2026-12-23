@@ -3,6 +3,9 @@ package report
 // Dependency describes a declaration, NOT a resolved build graph. In go.mod a
 // require version is a minimum under MVS; no installed version is inferred.
 type Dependency struct {
+	RangeParsed     bool   `json:"range_parsed,omitempty"`
+	LockVersion     string `json:"lock_version,omitempty"`
+	LockFile        string `json:"lock_file,omitempty"`
 	LockedID        string `json:"locked_id,omitempty"`
 	LockStatus      string `json:"lock_status,omitempty"`
 	IntegrityStatus string `json:"integrity_status,omitempty"`

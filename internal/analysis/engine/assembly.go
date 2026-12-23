@@ -262,9 +262,9 @@ func (run *execution) finish() (report.Analysis, error) {
 	run.python.Report(r.Coverage.Assessment)
 	run.registrations.Report(r.Coverage.Assessment)
 	addresses := document.CapturedAddresses(run.documents, r.Extraction)
-	tsconfig.Build(run.ctx, run.documents, addresses, r.Coverage.Assessment)
+	projects := tsconfig.Build(run.ctx, run.documents, addresses, r.Coverage.Assessment)
 	metadata.HostDeclarations(run.ctx, run.documents, addresses, r.Coverage.Assessment, run.options.Harness.Host)
-	dependencies.Entrypoints(run.ctx, run.documents, addresses, r.Coverage.Assessment)
+	dependencies.Entrypoints(run.ctx, run.documents, addresses, r.Coverage.Assessment, projects)
 
 	return *r, run.ctx.Err()
 }

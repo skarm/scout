@@ -12,6 +12,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/report"
 )
 
@@ -316,7 +317,7 @@ func (f *hostFile) match(v *jsonconfig.Node) {
 
 	for _, raw := range strings.Split(v.String, ",") {
 		pattern := strings.TrimSpace(raw)
-		if !simpleGlob(pattern) {
+		if !textmatch.SimpleGlob(pattern) {
 			f.gap("unsupported_pattern", true)
 			continue
 		}
@@ -369,24 +370,6 @@ func (f *hostFile) overlaps() {
 	}
 }
 
-func simpleGlob(p string) bool {
-	if p == "" || strings.ContainsAny(p, "!{}\\") || path.IsAbs(p) {
-		return false
-	}
-
-	for _, part := range strings.Split(p, "/") {
-		if part == "" || part == ".." || part == "." || strings.Contains(part, "**") && part != "**" {
-			return false
-		}
-
-		if _, err := path.Match(part, ""); err != nil {
-			return false
-		}
-	}
-
-	return true
-}
-
 func (f *hostFile) glob(pattern, name string) bool {
 	parts := strings.Split(name, "/")
 
@@ -395,25 +378,5 @@ func (f *hostFile) glob(pattern, name string) bool {
 		return false
 	}
 
-	prev := make([]bool, len(parts)+1)
-	prev[0] = true
-
-	for _, p := range strings.Split(pattern, "/") {
-		if p == "**" {
-			for j := range parts {
-				prev[j+1] = prev[j+1] || prev[j]
-			}
-
-			continue
-		}
-
-		for j := len(parts) - 1; j >= 0; j-- {
-			ok, _ := path.Match(p, parts[j])
-			prev[j+1] = prev[j] && ok
-		}
-
-		prev[0] = false
-	}
-
-	return prev[len(parts)]
+	return textmatch.MatchGlob(pattern, name)
 }

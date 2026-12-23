@@ -2986,3 +2986,17 @@ func TestConditionalStateEffects(t *testing.T) {
 		t.Fatalf("effects %+v", effects)
 	}
 }
+
+func TestProjectOutputCandidate(t *testing.T) {
+	s := nativeScanner(t)
+	for _, tc := range []struct {
+		options string
+		want    int
+	}{{"", 1}, {`,"noEmit":true`, 0}, {`,"emitDeclarationOnly":true`, 0}} {
+		files := map[string]string{"package.json": `{"bin":{"example":"build/cli.js"},"dependencies":{"lib":"^2"}}`, "tsconfig.json": `{"compilerOptions":{"rootDir":"src","outDir":"build"` + tc.options + `},"include":["src/**/*.ts"]}`, "src/cli.ts": "export const foo=1"}
+		a := scanNativeFiles(t, s, files).Targets[0].Analysis.Coverage.Assessment
+		if len(a.SourceCandidates) != tc.want {
+			t.Errorf("%+v got %+v", tc, a.SourceCandidates)
+		}
+	}
+}

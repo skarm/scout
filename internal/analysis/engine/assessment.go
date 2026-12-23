@@ -53,6 +53,10 @@ func assessChecks(a *report.Assessment, r *report.Analysis) {
 
 func assessReferences(a *report.Assessment, r *report.Analysis) {
 	for _, d := range r.Dependencies.Declarations {
+		if d.RangeParsed {
+			a.Observe("version_ranges", true)
+		}
+
 		if d.IntegrityStatus == "mismatch" || d.LockStatus == "conflict" {
 			a.Missing(report.AnalysisGap{Area: "resolution", Reason: "dependency_conflict", Check: d.Ecosystem, Path: d.Source.Path, Start: d.Source.ByteStart, End: d.Source.ByteEnd, Review: true})
 			continue

@@ -19,6 +19,7 @@ type (
 		base     string
 		paths    *jsonconfig.Node
 		origin   string
+		origins  map[string]string
 		settings map[string]*jsonconfig.Node
 	}
 )
@@ -111,7 +112,7 @@ func (x *Index) resolve(l location, depth int) options {
 	x.pending[l] = true
 	defer delete(x.pending, l)
 
-	v := options{settings: map[string]*jsonconfig.Node{}}
+	v := options{origins: map[string]string{}, settings: map[string]*jsonconfig.Node{}}
 	x.parents(l, root.Get("extends"), depth, &v)
 	x.apply(l, root, &v)
 
@@ -154,9 +155,10 @@ func (x *Index) apply(l location, root *jsonconfig.Node, v *options) {
 			v.origin = dir
 		}
 
-		for _, key := range []string{"rootDir", "outDir", "module", "moduleResolution"} {
+		for _, key := range []string{"rootDir", "outDir", "module", "moduleResolution", "noEmit", "emitDeclarationOnly", "allowJs"} {
 			if node := opt.Get(key); node != nil {
 				v.settings[key] = node
+				v.origins[key] = dir
 			}
 		}
 	}
@@ -164,6 +166,7 @@ func (x *Index) apply(l location, root *jsonconfig.Node, v *options) {
 	for _, key := range []string{"include", "exclude", "files"} {
 		if node := root.Get(key); node != nil {
 			v.settings[key] = node
+			v.origins[key] = dir
 		}
 	}
 }
@@ -206,6 +209,7 @@ func (x *Index) parents(l location, n *jsonconfig.Node, depth int, v *options) {
 
 		for k, val := range parent.settings {
 			v.settings[k] = val
+			v.origins[k] = parent.origins[k]
 		}
 	}
 }

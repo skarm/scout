@@ -8,8 +8,6 @@ import (
 	"path"
 	"strings"
 
-	"golang.org/x/mod/semver"
-
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/syntax/language"
@@ -48,6 +46,7 @@ func reconcileNPM(ctx context.Context, docs []document.File, out *report.Depende
 		sources[d.Artifact().Metadata().Path] = d
 	}
 
+	yarn := map[string]yarnVersions{}
 	locks := indexLocks(ctx, docs, sources, entries)
 	specs := map[string]map[[2]string]string{}
 
@@ -67,7 +66,19 @@ func reconcileNPM(ctx context.Context, docs []document.File, out *report.Depende
 		}
 
 		spec := specs[d.Source.Path][[2]string{d.Section, d.Module}]
+		_, d.RangeParsed = npmRange(npmSelector(spec), "0.0.0")
+
+		_, manifest, _ := manifestTree(sources[d.Source.Path], language.JSON)
+		if affectsModule(manifest.Get("overrides"), d.Module) || affectsModule(manifest.Get("resolutions"), d.Module) {
+			d.LockStatus = "unverified"
+			continue
+		}
+
 		linkDeclaration(d, spec, locks)
+
+		if d.RangeParsed && d.LockStatus == "" {
+			alternateLock(d, spec, sources, yarn)
+		}
 	}
 }
 
@@ -163,6 +174,10 @@ func linkDeclaration(d *report.Dependency, spec string, locks map[string]*lockIn
 func compatible(spec string, entry *report.Dependency, name string, d *report.Dependency) bool {
 	d.LockStatus = "unverified"
 
+	if strings.HasPrefix(spec, "workspace:") {
+		return false
+	}
+
 	if strings.HasPrefix(spec, "npm:") {
 		s := strings.TrimPrefix(spec, "npm:")
 
@@ -183,30 +198,12 @@ func compatible(spec string, entry *report.Dependency, name string, d *report.De
 		return true
 	}
 
-	base := spec
-	if strings.HasPrefix(spec, "^") || strings.HasPrefix(spec, "~") {
-		base = spec[1:]
+	match, ok := npmRange(spec, v)
+	if ok {
+		d.LockStatus = "conflict"
 	}
 
-	if !exactNPM(base) || strings.ContainsAny(v+base, "-+") {
-		return false
-	}
-
-	d.LockStatus = "conflict"
-
-	if semver.Compare("v"+v, "v"+base) < 0 {
-		return false
-	}
-
-	parts := strings.Split(base, ".")
-	switch {
-	case strings.HasPrefix(spec, "~"), strings.HasPrefix(spec, "^0.") && parts[1] != "0":
-		return semver.MajorMinor("v"+v) == semver.MajorMinor("v"+base)
-	case strings.HasPrefix(spec, "^") && parts[0] != "0":
-		return semver.Major("v"+v) == semver.Major("v"+base)
-	default:
-		return v == base
-	}
+	return ok && match
 }
 
 // A registry URL alone cannot attest captured bytes. Only explicit local
@@ -310,4 +307,18 @@ func (idx *lockIndex) link(d *report.Dependency, spec, rel string) {
 
 	d.LockedID = entry.ID
 	d.LockStatus = "matched"
+}
+
+func affectsModule(n *jsonconfig.Node, name string) bool {
+	if n == nil {
+		return false
+	}
+
+	for _, m := range n.Members {
+		if m.Key == name || strings.HasPrefix(m.Key, name+"@") || strings.HasSuffix(m.Key, "/"+name) || strings.ContainsAny(m.Key, "*?[") {
+			return true
+		}
+	}
+
+	return false
 }
