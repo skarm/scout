@@ -56,6 +56,7 @@ type PythonOperation struct {
 // Assessment separates successful execution from resolved analysis obligations.
 // Absent dimensions have no observations, never an implied completeness claim.
 type Assessment struct {
+	Obligations      *Obligations      `json:"obligations,omitempty"`
 	BuildTargets     []BuildTarget     `json:"build_targets,omitempty"`
 	PackageEvidence  []PackageEvidence `json:"package_evidence,omitempty"`
 	Captures         []CapturedBinding `json:"captures,omitempty"`

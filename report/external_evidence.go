@@ -4,16 +4,31 @@ import "slices"
 
 // RemoteServer links operator declarations by exact identity, without attesting live behavior.
 type RemoteServer struct {
-	Source    SourceRef         `json:"source"`
-	URLSHA256 string            `json:"url_sha256"`
-	Snapshot  *SourceRef        `json:"snapshot,omitempty"`
-	Tools     int               `json:"tools"`
-	Catalogs  []CatalogEvidence `json:"catalogs,omitempty"`
+	Provenance         *SnapshotProvenance `json:"provenance,omitempty"`
+	ToolsSHA256        string              `json:"tools_sha256,omitempty"`
+	CapabilitiesSHA256 string              `json:"capabilities_sha256,omitempty"`
+	Source             SourceRef           `json:"source"`
+	URLSHA256          string              `json:"url_sha256"`
+	Snapshot           *SourceRef          `json:"snapshot,omitempty"`
+	Tools              int                 `json:"tools"`
+	Catalogs           []CatalogEvidence   `json:"catalogs,omitempty"`
 }
+type CatalogPage struct {
+	Source           SourceRef `json:"source"`
+	CursorSHA256     string    `json:"cursor_sha256,omitempty"`
+	NextCursorSHA256 string    `json:"next_cursor_sha256,omitempty"`
+	Entries          int       `json:"entries"`
+}
+
+// CatalogEvidence describes one complete, unambiguous chain. The content
+// digest covers the ordered entries independently of pagination.
 type CatalogEvidence struct {
-	Method  string    `json:"method"`
-	Source  SourceRef `json:"source"`
-	Entries int       `json:"entries"`
+	SnapshotSHA256 string        `json:"snapshot_sha256"`
+	ContentSHA256  string        `json:"content_sha256"`
+	Pages          []CatalogPage `json:"pages"`
+	Method         string        `json:"method"`
+	Source         SourceRef     `json:"source"`
+	Entries        int           `json:"entries"`
 }
 type ExternalEvidence struct {
 	Closure    string             `json:"literal_closure"`
@@ -61,6 +76,7 @@ func (r *Analysis) SummarizeEvidence() {
 		Semantic:   state("semantic", r.Semantic.Enabled, r.Semantic.Completeness),
 	}
 	a.Evidence = e
+	a.Obligations = a.summarizeObligations()
 
 	byPath := map[string]int{}
 	for _, m := range r.Dependencies.Manifests {

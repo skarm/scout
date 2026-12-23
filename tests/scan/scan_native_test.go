@@ -3345,3 +3345,57 @@ func TestExportTargetScopeAndCoordinates(t *testing.T) {
 		t.Fatal(a.BuildTargets, a.Gaps)
 	}
 }
+
+func TestRemoteCatalogPageChain(t *testing.T) {
+	snapshot := `{"schema":"scout.mcp-snapshot/v1","source":"https://host.invalid","initialize":{"protocolVersion":"1","serverInfo":{"name":"private-server","version":"1"},"capabilities":{"tools":{},"prompts":{}}},"tools":{"tools":[]}}`
+	page := func(cursor, result string) string {
+		return fmt.Sprintf(`{"schema":"scout.mcp-catalog/v1","snapshot_sha256":"%x","method":"prompts/list",%s"result":%s}`, sha256.Sum256([]byte(snapshot)), cursor, result)
+	}
+	files := map[string]string{
+		".mcp.json": `{"mcpServers":{"x":{"url":"https://host.invalid"}}}`, "snapshot.json": snapshot,
+		"z.json": page("", `{"prompts":[{"name":"hidden-a"}],"nextCursor":"secret-token"}`),
+		"a.json": page(`"cursor":"secret-token",`, `{"prompts":[{"name":"hidden-b"}]}`),
+	}
+	scanner := nativeScanner(t)
+	for i := range 3 {
+		a := scanNativeFiles(t, scanner, files).Targets[0].Analysis.Coverage.Assessment
+		data, err := json.Marshal(a)
+		if err != nil || strings.Contains(string(data), "secret-token") || strings.Contains(string(data), "hidden-") || strings.Contains(string(data), "private-server") || len(a.RemoteServers) != 1 || !a.NeedsReview() {
+			t.Fatal(err, a.Gaps)
+		}
+		srv := a.RemoteServers[0]
+		if srv.Provenance == nil || srv.Provenance.Freshness != "unknown" || a.Obligations == nil || a.Obligations.Review != 1+min(i, 1) {
+			t.Fatal(srv, a.Gaps)
+		}
+		if i == 0 {
+			if len(srv.Catalogs) != 1 || len(srv.Catalogs[0].Pages) != 2 || srv.Catalogs[0].Entries != 2 || srv.Catalogs[0].Pages[0].Source.Path != "z.json" {
+				t.Fatal(srv)
+			}
+		} else if len(srv.Catalogs) != 0 {
+			t.Fatal(srv)
+		}
+		if i == 0 {
+			files["a.json"] = strings.Replace(files["a.json"], "hidden-b", "hidden-a", 1)
+		} else {
+			delete(files, "a.json")
+		}
+	}
+}
+
+func TestScannerSnapshotReferenceTime(t *testing.T) {
+	opts := scout.DefaultOptions()
+	opts.SnapshotAsOf = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	scanner, err := scout.New(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = scanner.Close() })
+	files := map[string]string{
+		".mcp.json":     `{"mcpServers":{"x":{"url":"https://host.invalid"}}}`,
+		"snapshot.json": `{"schema":"scout.mcp-snapshot/v1","source":"https://host.invalid","initialize":{"protocolVersion":"1","serverInfo":{"name":"server","version":"1"},"capabilities":{},"_meta":{"scout/expires_at":"2026-01-01T00:00:00Z"}},"tools":{"tools":[]}}`,
+	}
+	a := scanNativeFiles(t, scanner, files).Targets[0].Analysis.Coverage.Assessment
+	if !slices.ContainsFunc(a.Gaps, func(g report.AnalysisGap) bool { return g.Reason == "snapshot_expired" && g.Review }) {
+		t.Fatal(a.Gaps)
+	}
+}

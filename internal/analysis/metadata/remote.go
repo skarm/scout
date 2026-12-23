@@ -3,6 +3,7 @@ package metadata
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/capture/artifact"
@@ -16,20 +17,29 @@ import (
 type (
 	remoteKey   struct{ namespace, identity, method string }
 	remoteIndex struct {
+		asOf      time.Time
+		pageRefs  int
 		a         *report.Assessment
 		snapshots map[remoteKey][]remoteSnapshot
-		catalogs  map[remoteKey][]report.CatalogEvidence
+		catalogs  map[remoteKey]*catalogChain
 		servers   []remoteKey
 	}
 )
 
 type remoteSnapshot struct {
-	source report.SourceRef
-	doc    mcpsnapshot.Document
+	provenance          report.SnapshotProvenance
+	capsHash, toolsHash string
+	source              report.SourceRef
+	doc                 mcpsnapshot.Document
 }
 
 func RemoteServers(ctx context.Context, docs []document.File, addresses map[string]document.Address, a *report.Assessment) {
-	idx := remoteIndex{a: a, snapshots: map[remoteKey][]remoteSnapshot{}, catalogs: map[remoteKey][]report.CatalogEvidence{}}
+	RemoteServersAt(ctx, docs, addresses, a, time.Time{})
+}
+
+// RemoteServersAt evaluates snapshot time claims against an explicit reference instant.
+func RemoteServersAt(ctx context.Context, docs []document.File, addresses map[string]document.Address, a *report.Assessment, asOf time.Time) {
+	idx := remoteIndex{asOf: asOf, a: a, snapshots: map[remoteKey][]remoteSnapshot{}, catalogs: map[remoteKey]*catalogChain{}}
 
 	for _, d := range docs {
 		m := d.Artifact().Metadata()
@@ -135,19 +145,53 @@ func (idx *remoteIndex) link(server *report.RemoteServer, key remoteKey) {
 
 	idx.a.Observe("remote_mcp", true)
 
+	p := s.provenance
+	if p.Order == "invalid" || p.CapturedAtStatus == "invalid" || p.ExpiresAtStatus == "invalid" {
+		gap("initialize", "snapshot_time_invalid")
+	}
+
+	switch p.Freshness {
+	case "future":
+		gap("initialize", "snapshot_future")
+	case "expired":
+		gap("initialize", "snapshot_expired")
+	}
+
+	server.Provenance = &p
 	caps := s.doc.Initialize.Get("capabilities")
+	server.CapabilitiesSHA256 = s.capsHash
+
+	server.ToolsSHA256 = s.toolsHash
+	if problem := capabilityProblem(caps.Get("tools"), server.Tools > 0); problem != "" {
+		gap("tools/list", problem)
+	}
+
 	for _, spec := range catalogSpecs() {
-		if capNode := caps.Get(spec.capability); capNode == nil || capNode.Kind != jsonconfig.KindObject {
+		capNode := caps.Get(spec.capability)
+
+		chain := idx.catalogs[remoteKey{key.namespace, s.source.SHA256, spec.method}]
+		if problem := capabilityProblem(capNode, chain != nil); problem != "" {
+			gap(spec.method, problem)
 			continue
 		}
 
-		list := idx.catalogs[remoteKey{key.namespace, s.source.SHA256, spec.method}]
-		if len(list) != 1 {
-			gap(spec.method, "catalog_unresolved")
+		if capNode == nil {
 			continue
 		}
 
-		server.Catalogs = append(server.Catalogs, list[0])
+		evidence, problem := chain.resolve(s.source.SHA256, spec)
+		if problem != "" {
+			gap(spec.method, problem)
+			continue
+		}
+
+		if len(evidence.Pages) > maxMetadataRecords-idx.pageRefs {
+			gap(spec.method, "catalog_reference_limit")
+			continue
+		}
+
+		idx.pageRefs += len(evidence.Pages)
+		server.Catalogs = append(server.Catalogs, evidence)
 
 		idx.a.Observe("remote_mcp", true)
 	}
@@ -165,58 +209,11 @@ func catalogSpecs() []catalogSpec {
 	}
 }
 
-// Supplemental passive captures must pin the exact bytes of the parent snapshot.
-func (idx *remoteIndex) catalog(f hostFile, u document.Unit, root *jsonconfig.Node) {
-	parent, _ := root.Get("snapshot_sha256").Text()
-	method, _ := root.Get("method").Text()
-
-	result := root.Get("result")
-	if root.Get("error") != nil || len(parent) != 64 || result == nil || result.Kind != jsonconfig.KindObject || result.Get("nextCursor") != nil {
-		return
-	}
-
-	if status := result.Get("resultType"); status != nil && status.String != "complete" {
-		return
-	}
-
-	for _, spec := range catalogSpecs() {
-		if method != spec.method {
-			continue
-		}
-
-		list := result.Get(spec.field)
-		if list == nil || list.Kind != jsonconfig.KindArray || len(list.Elements) > maxMetadataRecords {
-			return
-		}
-
-		seen := map[string]bool{}
-
-		for _, x := range list.Elements {
-			id, _ := x.Get(spec.identity).Text()
-
-			name, _ := x.Get("name").Text()
-			if name == "" || id == "" || seen[id] {
-				return
-			}
-
-			seen[id] = true
-		}
-
-		span, err := u.View.Original(list.Span)
-		if err != nil {
-			return
-		}
-
-		key := remoteKey{f.addr.Namespace, parent, method}
-		idx.catalogs[key] = append(idx.catalogs[key], report.CatalogEvidence{Source: f.ref(span), Method: method, Entries: len(list.Elements)})
-	}
-}
-
 func (idx *remoteIndex) snapshot(f hostFile, u document.Unit, root *jsonconfig.Node) {
 	if doc, err := mcpsnapshot.Inspect(root); err == nil {
 		key := remoteKey{f.addr.Namespace, artifact.Hash([]byte(doc.Source.String)), ""}
 		if span, err := u.View.Original(root.Span); err == nil {
-			idx.snapshots[key] = append(idx.snapshots[key], remoteSnapshot{f.ref(span), doc})
+			idx.snapshots[key] = append(idx.snapshots[key], remoteSnapshot{provenance: snapshotProvenance(doc, idx.asOf), source: f.ref(span), doc: doc, capsHash: canonicalHash(doc.Initialize.Get("capabilities")), toolsHash: canonicalHash(doc.List.Get("tools"))})
 		}
 	}
 }

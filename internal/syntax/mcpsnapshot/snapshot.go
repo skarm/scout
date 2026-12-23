@@ -21,9 +21,11 @@ const (
 	fieldServerInfo      = "serverInfo"
 	fieldVersion         = "version"
 	fieldProtocolVersion = "protocolVersion"
-	fieldNextCursor      = "nextCursor"
-	fieldResultType      = "resultType"
-	fieldName            = "name"
+	// PageCursor identifies the continuation parameter of a list request.
+	PageCursor      = "cursor"
+	fieldNextCursor = "nextCursor"
+	fieldResultType = "resultType"
+	fieldName       = "name"
 )
 
 const (
@@ -113,6 +115,7 @@ func validateCapture(root *jsonconfig.Node) error {
 
 	tools := list.Get(fieldTools)
 	if tools == nil || tools.Kind != jsonconfig.KindArray || len(tools.Elements) > MaxTools || list.Get(fieldNextCursor) != nil ||
+		list.Get(PageCursor) != nil || list.Get("params").Get(PageCursor) != nil ||
 		list.Get(fieldResultType) != nil && !stringValue(list.Get(fieldResultType), "complete") {
 		return errors.New("MCP tools list is invalid, paginated or exceeds the tool limit")
 	}

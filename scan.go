@@ -333,6 +333,7 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 
 func (s *Scanner) engineOptions(options targetSettings, slots chan struct{}) engine.RunOptions {
 	settings := engine.RunOptions{
+		SnapshotAsOf:       options.SnapshotAsOf,
 		Engine:             s.identity,
 		Profile:            string(options.Profile),
 		Limits:             options.captureLimits(),

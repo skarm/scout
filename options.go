@@ -149,6 +149,9 @@ type ReviewOptions struct {
 // Options configures a Scanner. Start with DefaultOptions; the zero value is
 // not a valid configuration.
 type Options struct {
+	// SnapshotAsOf evaluates operator-declared MCP snapshot validity at this instant.
+	// A zero time leaves freshness unknown and never consults the system clock.
+	SnapshotAsOf time.Time
 	// Profile selects Standard, Review or Custom. The empty profile is invalid.
 	Profile Profile
 	// Checks must be non-nil for Custom and nil for Standard or Review.

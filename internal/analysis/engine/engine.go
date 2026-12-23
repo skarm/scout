@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/environment"
@@ -44,7 +45,8 @@ type outcome struct {
 // RunOptions contains validated per-target configuration and borrowed services
 // for one execution. Zero values do not enable services.
 type RunOptions struct {
-	Repository *RepositoryPreparation
+	SnapshotAsOf time.Time
+	Repository   *RepositoryPreparation
 	// Engine records the Scanner build and selected rulepack identity for this
 	// analysis.
 	Engine report.EngineIdentity

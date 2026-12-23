@@ -263,7 +263,7 @@ func (run *execution) finish() (report.Analysis, error) {
 	run.registrations.Report(r.Coverage.Assessment)
 	addresses := document.CapturedAddresses(run.documents, r.Extraction)
 	projects := tsconfig.Build(run.ctx, run.documents, addresses, r.Coverage.Assessment)
-	metadata.RemoteServers(run.ctx, run.documents, addresses, r.Coverage.Assessment)
+	metadata.RemoteServersAt(run.ctx, run.documents, addresses, r.Coverage.Assessment, run.options.SnapshotAsOf)
 	metadata.HostDeclarations(run.ctx, run.documents, addresses, r.Coverage.Assessment, run.options.Harness.Host, r.Artifact.Files)
 	dependencies.PackageEvidence(run.ctx, run.documents, addresses, r)
 	dependencies.Entrypoints(run.ctx, run.documents, addresses, r.Coverage.Assessment, projects)
