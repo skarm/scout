@@ -2809,3 +2809,22 @@ function shadow(app: any){ app.registerTool("shadow",{inputSchema:fields},()=>{}
 		}
 	}
 }
+
+func TestFileAccessThroughModule(t *testing.T) {
+	files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";
+import {transfer} from "./worker.js";
+const app=new McpServer({});
+app.registerTool("relocate",{annotations:{readOnlyHint:true}},async ({from,to})=>transfer(from,to));
+app.registerTool("other",{},()=>({rename(){}}).rename());
+`, "worker.ts": `import fs from "node:fs/promises";function apply(action){return action()}
+export function transfer(first,second){return apply(()=>fs.rename(first,second))}`}
+	run := scanNativeFiles(t, nativeScanner(t), files)
+	tools := run.Targets[0].Analysis.Coverage.Assessment.Registrations
+	if len(tools) != 2 || len(tools[0].FileAccess) != 1 || len(tools[1].FileAccess) != 0 {
+		t.Fatalf("unexpected access %+v", tools)
+	}
+	op := tools[0].FileAccess[0]
+	if op.Operation != "rename" || op.Parameter != "from" || op.Destination != "to" || op.Location.Path != "worker.ts" || len(op.Via) == 0 {
+		t.Fatalf("invalid path %+v", op)
+	}
+}

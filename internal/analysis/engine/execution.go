@@ -77,7 +77,7 @@ func (run *execution) prepare() error {
 
 	checks, checkOperations := prepared.Bind(run.ctx, documents, expanded.Report, graph)
 
-	run.registrations = configuration.SourceTools(run.ctx, documents, checks, sourceQuota)
+	run.registrations = configuration.SourceTools(run.ctx, documents, checks, sourceQuota, expanded.Report)
 
 	inputs := make([]report.File, len(files))
 	for i, f := range files {

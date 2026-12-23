@@ -14,10 +14,11 @@ import (
 type (
 	jsNode        = scriptsyntax.Node
 	Registrations struct {
-		omitted int
-		tools   []report.Registration
-		gaps    []report.AnalysisGap
-		hits    map[string]map[string][]check.Match
+		omitted  int
+		handlers []handlerLink
+		tools    []report.Registration
+		gaps     []report.AnalysisGap
+		hits     map[string]map[string][]check.Match
 	}
 )
 
@@ -70,6 +71,7 @@ type scope struct {
 	values map[string]*jsNode
 }
 type script struct {
+	root     *jsNode
 	inParams map[*jsNode]bool
 	ctx      context.Context
 	d        document.File
@@ -82,7 +84,7 @@ type script struct {
 	left     int
 }
 
-func SourceTools(ctx context.Context, docs []document.File, checks []check.Analyzer, quota uint64) Registrations {
+func SourceTools(ctx context.Context, docs []document.File, checks []check.Analyzer, quota uint64, extraction report.ExtractionReport) Registrations {
 	r := Registrations{hits: map[string]map[string][]check.Match{}}
 
 	remaining := int(min(quota, uint64(1<<20)))
@@ -94,7 +96,7 @@ func SourceTools(ctx context.Context, docs []document.File, checks []check.Analy
 				continue
 			}
 
-			s := &script{inParams: map[*jsNode]bool{}, ctx: ctx, d: d, u: u, r: &r, scopes: map[*jsNode]*scope{}, imports: map[*jsNode]string{}, seen: map[*jsNode]map[string]report.SourceRef{}, left: min(remaining, 100000)}
+			s := &script{root: tree.Root, inParams: map[*jsNode]bool{}, ctx: ctx, d: d, u: u, r: &r, scopes: map[*jsNode]*scope{}, imports: map[*jsNode]string{}, seen: map[*jsNode]map[string]report.SourceRef{}, left: min(remaining, 100000)}
 			if !s.sdk(tree.Root) {
 				continue
 			}
@@ -117,6 +119,9 @@ func SourceTools(ctx context.Context, docs []document.File, checks []check.Analy
 		}
 	}
 
+	r.filesystem(ctx, docs, extraction, remaining)
+
+	r.handlers = nil
 	for i, c := range checks {
 		if hits := r.hits[c.Rule().ID]; hits != nil {
 			checks[i] = sourceCheck{c, hits}
@@ -245,6 +250,15 @@ func (s *script) index(n *jsNode, sc *scope) {
 }
 
 func (s *script) importNames(n *jsNode, sc *scope, module string) {
+	if n.Kind == "import_clause" || n.Kind == "namespace_import" {
+		for _, c := range n.Children {
+			if c.Kind == "identifier" {
+				sc.values[s.text(c)] = c
+				s.imports[c] = module + "#default"
+			}
+		}
+	}
+
 	if n.Kind == "import_specifier" {
 		name := s.text(n.Child("name"))
 
@@ -266,6 +280,10 @@ func (s *script) resolve(n *jsNode) *jsNode {
 	for i := 0; n != nil && i < 32 && s.step(); i++ {
 		switch n.Kind {
 		case "identifier", "shorthand_property_identifier":
+			if s.imports[n] != "" {
+				return n
+			}
+
 			name := s.text(n)
 
 			var next *jsNode
@@ -408,6 +426,7 @@ func (s *script) register(n *jsNode) {
 	if handler != nil && (handler.Kind == "function_declaration" || handler.Kind == "arrow_function" || handler.Kind == "function_expression") {
 		r := s.ref(handler)
 		t.Handler = &r
+		s.r.handlers = append(s.r.handlers, handlerLink{s, handler, len(s.r.tools)})
 	} else {
 		s.gap(n, "handler")
 	}
