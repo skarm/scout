@@ -3274,3 +3274,30 @@ func TestMutatedCommandNotAssumedExact(t *testing.T) {
 		}
 	}
 }
+
+func TestArchivePreflightControl(t *testing.T) {
+	for body, want := range map[string]string{"root": "bare_prefix", "root + os.sep": "realpath_separator", "other": ""} {
+		files := map[string]string{"check.py": `import os,zipfile
+def unpack(z,d):
+    root=os.path.realpath(d)
+    for m in z.infolist():
+        path=os.path.realpath(os.path.join(d,m.filename))
+        if path == root or path.startswith(` + body + `):
+            continue
+        raise ValueError()
+    z.extractall(d)
+unpack(zipfile.ZipFile("x.zip"),"work")`}
+		found := false
+		for _, op := range scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Python {
+			if op.Kind == "archive.extractall" {
+				found = true
+				if op.Preflight == nil && want != "" || op.Preflight != nil && op.Preflight.Boundary != want {
+					t.Fatal(body, op)
+				}
+			}
+		}
+		if !found {
+			t.Fatal(body)
+		}
+	}
+}

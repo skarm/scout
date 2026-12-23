@@ -281,7 +281,7 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		p.buildingFunction++
 		fn.body = b.pythonNodes(p, n.List(frontend.Body), depth+1)
 		p.buildingFunction--
-		b.archiveLoops(p, n.List(frontend.Body))
+		b.archiveLoops(p, fn, n.List(frontend.Body))
 
 		// Definitions bind when reached. Keep each function identity separately
 		// so an earlier alias survives a later definition with the same name.

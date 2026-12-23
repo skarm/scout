@@ -14,6 +14,8 @@ type pySite struct {
 	kind string
 }
 type PythonEffects struct {
+	archives    *archiveIndex
+	preflight   map[report.SourceRef]*report.ArchivePreflight
 	fileOrigins map[pySite][]report.SourceRef
 	checks      map[report.SourceRef]report.SourceRef
 	ops         []report.PythonOperation
@@ -106,6 +108,7 @@ func (p *PythonEffects) call(fn bundleValue, args []bundleValue, n *bundleNode, 
 		p.command(op, n, args)
 	}
 
+	p.matchArchive(op, n, args)
 	p.fileOrigin(site, fn, args, n)
 	p.add(op, fn)
 

@@ -165,6 +165,7 @@ func (p *PythonEffects) archiveWrites(writes map[report.SourceRef][]report.Sourc
 		op := &p.ops[i]
 		if check, ok := p.checks[op.Location]; ok && op.Kind == "archive.extractall" {
 			op.MemberChecks = []report.SourceRef{check}
+			op.Preflight = p.preflight[op.Location]
 		}
 
 		if op.Kind != "zipfile.ZipFile" && op.Kind != "tarfile.open" {
@@ -187,7 +188,11 @@ func (p *PythonEffects) archiveWrites(writes map[report.SourceRef][]report.Sourc
 }
 
 // Record preceding member comparisons, without treating them as proof of containment.
-func (b *bundleAnalysis) archiveLoops(p *bundleProgram, body []*frontend.Node) {
+func (b *bundleAnalysis) archiveLoops(p *bundleProgram, fn *bundleFunction, body []*frontend.Node) {
+	if fn.locals["os"] || slices.Contains(fn.params, "os") {
+		return
+	}
+
 	for i, loop := range body {
 		if loop.Kind() != frontend.For || i+1 == len(body) {
 			continue
@@ -220,7 +225,12 @@ func (b *bundleAnalysis) archiveLoops(p *bundleProgram, body []*frontend.Node) {
 				b.python.checks = map[report.SourceRef]report.SourceRef{}
 			}
 
-			b.python.checks[b.refNode(p, c)] = b.refNode(p, a)
+			location := b.refNode(p, c)
+
+			b.python.checks[location] = b.refNode(p, a)
+			if i > 0 && len(call.List(frontend.Keywords)) == 0 && len(args) == 1 {
+				b.archivePreflight(p, location, body[i-1], loop, archive, dest, member)
+			}
 		}
 	}
 }

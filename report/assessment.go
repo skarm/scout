@@ -19,13 +19,38 @@ type ProcessInvocation struct {
 	Dynamic            bool     `json:"dynamic,omitempty"`
 }
 
+// ArchivePreflight records structural evidence only. Filesystem semantics,
+// member types and the contents of the actual archive remain independent.
+type ArchivePreflight struct {
+	SyntaxOnly bool      `json:"syntax_only"`
+	Loop       SourceRef `json:"loop"`
+	Predicate  SourceRef `json:"predicate"`
+	Rejection  SourceRef `json:"rejection"`
+	Boundary   string    `json:"boundary"`
+}
+
+// CapturedArchive is a local candidate under a possible working directory.
+// Extraction describes the captured bytes and does not attest runtime identity.
+type CapturedArchive struct {
+	DecodedSHA256 string `json:"decoded_sha256,omitempty"`
+	Path          string `json:"path"`
+	SHA256        string `json:"sha256"`
+	Base          string `json:"base"`
+	Extractor     string `json:"extractor"`
+	Extraction    string `json:"extraction"`
+	Members       int    `json:"members"`
+	Skipped       int    `json:"skipped"`
+}
+
 type PythonOperation struct {
-	Invocations    []ProcessInvocation `json:"invocations,omitempty"`
-	MemberChecks   []SourceRef         `json:"member_checks,omitempty"`
-	PossibleWrites []SourceRef         `json:"possible_writes,omitempty"`
-	Kind           string              `json:"kind"`
-	Location       SourceRef           `json:"location"`
-	Inputs         []SourceRef         `json:"inputs,omitempty"`
+	ArchiveCandidates []CapturedArchive   `json:"archive_candidates,omitempty"`
+	Preflight         *ArchivePreflight   `json:"archive_preflight,omitempty"`
+	Invocations       []ProcessInvocation `json:"invocations,omitempty"`
+	MemberChecks      []SourceRef         `json:"member_checks,omitempty"`
+	PossibleWrites    []SourceRef         `json:"possible_writes,omitempty"`
+	Kind              string              `json:"kind"`
+	Location          SourceRef           `json:"location"`
+	Inputs            []SourceRef         `json:"inputs,omitempty"`
 }
 
 // Assessment separates successful execution from resolved analysis obligations.

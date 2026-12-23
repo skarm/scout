@@ -231,6 +231,7 @@ func bind(ctx context.Context, checks []analyzer, docs []document.File, extracti
 		b.docs[d.Artifact().Metadata().Path] = d
 	}
 
+	b.python.indexArchives(b, extraction)
 	b.projects = tsconfig.Build(ctx, docs, b.addresses, nil)
 	b.discover(docs)
 	b.indexIntents()
