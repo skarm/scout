@@ -223,7 +223,7 @@ func (s *script) index(n *jsNode, sc *scope) {
 		return
 	}
 
-	if n.Kind == "function_declaration" {
+	if n.Kind == "function_declaration" || n.Kind == "class_declaration" {
 		sc.values[s.text(n.Child("name"))] = n
 	}
 
@@ -242,6 +242,9 @@ func (s *script) index(n *jsNode, sc *scope) {
 		sc.values[s.text(n.Child("name"))] = n.Child("value")
 	case "required_parameter", "optional_parameter":
 		sc.values[s.text(n.Child("pattern"))] = nil
+		if v := n.Child("value"); v != nil {
+			sc.values[s.text(n.Child("pattern"))] = n
+		}
 	case "identifier":
 		if n.Field == "parameter" || n.Field == "" && s.inParams[n] {
 			sc.values[s.text(n)] = nil

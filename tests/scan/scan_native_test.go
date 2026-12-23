@@ -2928,3 +2928,18 @@ func TestRegistrationControlFlow(t *testing.T) {
 		}
 	}
 }
+
+func TestImportedInstanceFlow(t *testing.T) {
+	files := map[string]string{
+		"app.ts": `import {McpServer} from "@modelcontextprotocol/server";
+ import {Store} from "./store.js";
+ const server=new McpServer({});function read(p){const s=new Store(p);return s.load()}
+ server.registerTool("open",{},async ({filename,other})=>{read(filename);return read(other)});`,
+		"store.ts": `import fs from "node:fs/promises";
+ export class Store {constructor(private target:string){} load(){return this.read()} read(){return fs.readFile(this["target"])}}`,
+	}
+	tools := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Registrations
+	if len(tools) != 1 || len(tools[0].FileAccess) != 2 || tools[0].FileAccess[1].ParameterSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("other"))) || tools[0].FileAccess[0].ParameterSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("filename"))) {
+		t.Fatalf("missing instance path %+v", tools)
+	}
+}

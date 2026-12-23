@@ -145,6 +145,8 @@ type callback struct {
 	fn    *jsNode
 }
 type frame struct {
+	instances map[*jsNode]*instance
+	instance  *instance
 	x         *fsTrace
 	s         *script
 	vars      map[string]string
@@ -190,9 +192,14 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 		}
 	}()
 
-	f := frame{x, s, map[string]string{}, via, "", map[string]callback{}}
+	f := frame{instances: map[*jsNode]*instance{}, x: x, s: s, vars: map[string]string{}, via: via, callbacks: map[string]callback{}}
+	if parent != nil && (fn.Kind == "method_definition" || fn.Kind == "arrow_function") {
+		f.instance = parent.instance
+	}
+
 	if parent != nil && parent.s == s && (fn.Kind == "arrow_function" || fn.Kind == "function_expression") {
 		f.vars = maps.Clone(parent.vars)
+		f.instances = maps.Clone(parent.instances)
 	}
 
 	f.parameters(fn, args, parent, actual)
@@ -243,19 +250,14 @@ func (f *frame) eval(n *jsNode) string {
 	case "arrow_function", "function_expression", "function_declaration", "method_definition":
 		return ""
 	case "member_expression", "subscript_expression":
-		v := f.eval(n.Child("object"))
-		if v == "*" {
-			if idx := n.Child("index"); idx != nil && idx.Kind == "string" {
-				return s.key(idx)
-			}
-
-			return s.text(n.Child("property"))
-		}
-
-		return v
+		return f.member(n)
 	case "if_statement":
 		f.condition(n)
 	case "new_expression":
+		if f.construct(n) != nil {
+			return ""
+		}
+
 		if s.text(n.Child("constructor")) == "Promise" {
 			if cb := firstJS(n.Child("arguments")); cb != nil {
 				return f.follow(n, s, cb, nil)
@@ -267,7 +269,7 @@ func (f *frame) eval(n *jsNode) string {
 		f.bind(n.Child("name"), f.eval(n.Child("value")))
 		return ""
 	case "assignment_expression":
-		f.bind(n.Child("left"), f.eval(n.Child("right")))
+		f.assign(n.Child("left"), f.eval(n.Child("right")))
 		return ""
 	}
 
@@ -339,6 +341,10 @@ func (f *frame) invoke(n *jsNode) string {
 	binding := s.imports[target]
 
 	if receiver != nil {
+		if obj := f.object(receiver); obj != nil {
+			return f.method(obj, n, method, values)
+		}
+
 		v := f.eval(receiver)
 
 		if (method == "map" || method == "forEach") && len(args) > 0 {
@@ -452,17 +458,27 @@ func (f *frame) parameters(fn *jsNode, args []string, parent *frame, actual []*j
 	}
 
 	for i, p := range params {
+		original := p
 		if v := p.Child("pattern"); v != nil {
 			p = v
 		}
 
 		if i < len(args) {
 			f.bind(p, args[i])
+
+			if f.instance != nil && f.s.text(fn.Child("name")) == "constructor" && original.Child("pattern") != nil && hasModifier(original) {
+				f.instance.fields[f.s.text(p)] = args[i]
+			}
 		} else {
 			f.bind(p, "")
 		}
 
 		if parent != nil && i < len(actual) {
+			if cb, ok := parent.callbacks[parent.s.text(actual[i])]; ok {
+				f.callbacks[f.s.text(p)] = cb
+				continue
+			}
+
 			if cb := parent.s.resolve(actual[i]); cb != nil && cb.Child("body") != nil {
 				f.callbacks[f.s.text(p)] = callback{parent, cb}
 			}
@@ -489,4 +505,22 @@ func (f *frame) callbacksFor(n *jsNode, module, method string, args []*jsNode) {
 			}
 		}
 	}
+}
+
+func (f *frame) member(n *jsNode) string {
+	s := f.s
+	if f.instance != nil && s.text(n.Child("object")) == "this" {
+		return f.instance.fields[f.fieldKey(n)]
+	}
+
+	v := f.eval(n.Child("object"))
+	if v == "*" {
+		if idx := n.Child("index"); idx != nil && idx.Kind == "string" {
+			return s.key(idx)
+		}
+
+		return s.text(n.Child("property"))
+	}
+
+	return v
 }
