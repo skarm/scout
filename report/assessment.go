@@ -14,15 +14,16 @@ type PythonOperation struct {
 // Assessment separates successful execution from resolved analysis obligations.
 // Absent dimensions have no observations, never an implied completeness claim.
 type Assessment struct {
-	Endpoints     []Registration    `json:"mcp_endpoints,omitempty"`
-	Hosts         []HostDeclaration `json:"hosts,omitempty"`
-	Python        []PythonOperation `json:"python,omitempty"`
-	Registrations []Registration    `json:"registrations,omitempty"`
-	Dimensions    []Dimension       `json:"dimensions"`
-	Gaps          []AnalysisGap     `json:"gaps,omitempty"`
-	Disabled      []string          `json:"disabled,omitempty"`
-	OmittedReview int               `json:"omitted_review,omitempty"`
-	Omitted       int               `json:"omitted,omitempty"`
+	EnvironmentReads []SchemaField     `json:"environment_reads,omitempty"`
+	Endpoints        []Registration    `json:"mcp_endpoints,omitempty"`
+	Hosts            []HostDeclaration `json:"hosts,omitempty"`
+	Python           []PythonOperation `json:"python,omitempty"`
+	Registrations    []Registration    `json:"registrations,omitempty"`
+	Dimensions       []Dimension       `json:"dimensions"`
+	Gaps             []AnalysisGap     `json:"gaps,omitempty"`
+	Disabled         []string          `json:"disabled,omitempty"`
+	OmittedReview    int               `json:"omitted_review,omitempty"`
+	Omitted          int               `json:"omitted,omitempty"`
 }
 
 // Dimension counts individual observations, not percentages of program behavior.

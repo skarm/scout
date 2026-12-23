@@ -121,6 +121,14 @@ func (f *frame) branch(n *jsNode) string {
 		fields = maps.Clone(f.instance.fields)
 	}
 
+	conditions := f.conditions
+
+	negated := f.negated
+	if test != nil && len(conditions) < 12 {
+		f.conditions = append(f.conditions, f.s.ref(test))
+		f.negated = append(f.negated, false)
+	}
+
 	f.eval(n.Child("consequence"))
 
 	var yesFields map[string]string
@@ -131,8 +139,15 @@ func (f *frame) branch(n *jsNode) string {
 
 	yes := f.vars
 	f.vars = before
+
 	f.guards = guards
+	if len(f.negated) > len(negated) {
+		f.negated[len(negated)] = true
+	}
+
 	f.eval(n.Child("alternative"))
+	f.negated = negated
+	f.conditions = conditions
 
 	if f.instance != nil {
 		for k, val := range yesFields {

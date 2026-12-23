@@ -55,6 +55,12 @@ func (r *Registrations) filesystem(ctx context.Context, docs []document.File, ex
 		}
 	}
 
+	for _, d := range docs {
+		if s := graph.modules[graph.addresses[d.Artifact().Metadata().Path]]; s != nil {
+			s.environment(s.root, false)
+		}
+	}
+
 	graph.endpoints(r)
 
 	for _, d := range docs {
@@ -155,15 +161,17 @@ type callback struct {
 	fn    *jsNode
 }
 type frame struct {
-	guards    []pathGuard
-	instances map[*jsNode]*instance
-	instance  *instance
-	x         *fsTrace
-	s         *script
-	vars      map[string]string
-	via       []report.SourceRef
-	result    string
-	callbacks map[string]callback
+	negated    []bool
+	conditions []report.SourceRef
+	guards     []pathGuard
+	instances  map[*jsNode]*instance
+	instance   *instance
+	x          *fsTrace
+	s          *script
+	vars       map[string]string
+	via        []report.SourceRef
+	result     string
+	callbacks  map[string]callback
 }
 
 func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.SourceRef, parent *frame, actual []*jsNode) (result string) {
@@ -195,15 +203,22 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 		return ""
 	}
 
+	beforeEffects := len(x.tool.Effects)
+
 	x.visited[key] = true
 	defer delete(x.visited, key)
 	defer func() {
-		if fn.Kind == "function_declaration" {
+		if fn.Kind == "function_declaration" && len(x.tool.Effects) == beforeEffects {
 			x.memo[key] = result
 		}
 	}()
 
 	f := frame{instances: map[*jsNode]*instance{}, x: x, s: s, vars: map[string]string{}, via: via, callbacks: map[string]callback{}}
+	if parent != nil {
+		f.conditions = slices.Clone(parent.conditions)
+		f.negated = slices.Clone(parent.negated)
+	}
+
 	if parent != nil && (fn.Kind == "method_definition" || fn.Kind == "arrow_function") {
 		f.instance = parent.instance
 	}
@@ -291,6 +306,8 @@ func (f *frame) eval(n *jsNode) string {
 	case "variable_declarator":
 		f.bind(n.Child("name"), f.eval(n.Child("value")))
 		return ""
+	case "unary_expression":
+		f.observeDelete(n)
 	case "assignment_expression":
 		f.guards = nil
 		f.assign(n.Child("left"), f.eval(n.Child("right")))
@@ -353,6 +370,7 @@ func (f *frame) invoke(n *jsNode) string {
 	}
 
 	receiver := fn.Child("object")
+	f.observeEffect(n, fn, receiver, values)
 	method := s.text(fn.Child("property"))
 	target := s.resolve(fn)
 	binding := s.imports[target]

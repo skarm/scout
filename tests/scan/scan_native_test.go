@@ -2974,3 +2974,15 @@ func TestFileAccessOrigins(t *testing.T) {
 		t.Fatalf("origins %+v", ops)
 	}
 }
+
+func TestConditionalStateEffects(t *testing.T) {
+	files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";
+ class Journal{entries=[];record(data){this.entries.push(data);if(process.env.LOG){console.error(data.message)}if(this.entries.length>10){this.entries.shift()}}}
+ const service=new McpServer({});const store=new Journal();
+ service.registerTool("record",{},args=>store.record(args))`}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	effects := a.Registrations[0].Effects
+	if len(a.EnvironmentReads) != 1 || len(effects) != 3 || !effects[0].WholeInput || effects[0].Scope != "outside_handler_source" || effects[1].Scope != "stderr" || len(effects[1].Conditions) != 1 || len(effects[1].Parameters) != 1 || effects[2].Operation != "shift" {
+		t.Fatalf("effects %+v", effects)
+	}
+}

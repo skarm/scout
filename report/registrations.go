@@ -13,7 +13,20 @@ type FileAccess struct {
 	DestinationSHA256 string      `json:"destination_sha256,omitempty"`
 	Via               []SourceRef `json:"via,omitempty"`
 }
+type StateEffect struct {
+	Negated    []bool      `json:"negated,omitempty"`
+	Allocation *SourceRef  `json:"allocation,omitempty"`
+	Kind       string      `json:"kind"`
+	Scope      string      `json:"scope"`
+	Operation  string      `json:"operation"`
+	Location   SourceRef   `json:"location"`
+	Receiver   *SourceRef  `json:"receiver,omitempty"`
+	Conditions []SourceRef `json:"conditions,omitempty"`
+	Parameters []string    `json:"parameters,omitempty"`
+	WholeInput bool        `json:"whole_input,omitempty"`
+}
 type Registration struct {
+	Effects           []StateEffect `json:"effects,omitempty"`
 	Kind              string        `json:"kind,omitempty"`
 	Wrappers          []SourceRef   `json:"wrappers,omitempty"`
 	RemovalConditions []SourceRef   `json:"removal_conditions,omitempty"`

@@ -14,17 +14,23 @@ import (
 type (
 	jsNode        = scriptsyntax.Node
 	Registrations struct {
-		scripts  []*script
-		seenGaps map[report.AnalysisGap]struct{}
-		omitted  int
-		handlers []handlerLink
-		tools    []report.Registration
-		gaps     []report.AnalysisGap
-		hits     map[string]map[string][]check.Match
+		environment []report.SchemaField
+		scripts     []*script
+		seenGaps    map[report.AnalysisGap]struct{}
+		omitted     int
+		handlers    []handlerLink
+		tools       []report.Registration
+		gaps        []report.AnalysisGap
+		hits        map[string]map[string][]check.Match
 	}
 )
 
 func (r Registrations) Report(a *report.Assessment) {
+	a.EnvironmentReads = r.environment
+	for range r.environment {
+		a.Observe("environment_inputs", true)
+	}
+
 	a.Omitted += r.omitted
 	a.OmittedReview += r.omitted
 

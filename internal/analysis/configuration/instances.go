@@ -1,11 +1,16 @@
 package configuration
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/skarm/scout/report"
+)
 
 type instance struct {
-	module *script
-	body   *jsNode
-	fields map[string]string
+	allocation report.SourceRef
+	module     *script
+	body       *jsNode
+	fields     map[string]string
 }
 
 func hasModifier(p *jsNode) bool {
@@ -68,7 +73,7 @@ func (f *frame) construct(n *jsNode) *instance {
 		f.instances = map[*jsNode]*instance{}
 	}
 
-	obj := &instance{s, ctor.Child("body"), map[string]string{}}
+	obj := &instance{f.s.ref(n), s, ctor.Child("body"), map[string]string{}}
 	f.instances[n] = obj
 
 	var args []string
