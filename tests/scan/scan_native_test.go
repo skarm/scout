@@ -2828,3 +2828,36 @@ export function transfer(first,second){return apply(()=>fs.rename(first,second))
 		t.Fatalf("invalid path %+v", op)
 	}
 }
+
+func TestPythonEffects(t *testing.T) {
+	files := map[string]string{"lib.py": `from subprocess import run
+class Result:
+    def __init__(self, value):
+        self.data = value
+def fetch(cmd):
+    return Result(run(cmd, capture_output=True).stdout).data
+`, "main.py": `from lib import fetch
+from pathlib import Path
+import zipfile
+target = Path("folder") / "out"
+target.write_bytes(fetch(["tool"]))
+with zipfile.ZipFile(target) as archive:
+    archive.extractall("dir")
+def ignored(subprocess):
+    subprocess.run("not a module")
+`}
+	run := scanNativeFiles(t, nativeScanner(t), files)
+	ops := run.Targets[0].Analysis.Coverage.Assessment.Python
+	seen := map[string]int{}
+	for _, op := range ops {
+		seen[op.Kind]++
+		if op.Kind == "path.write_bytes" && !slices.ContainsFunc(op.Inputs, func(r report.SourceRef) bool { return r.Path == "lib.py" }) {
+			t.Error("missing process provenance")
+		}
+	}
+	for _, kind := range []string{"subprocess.run", "path.write_bytes", "archive.extractall"} {
+		if seen[kind] != 1 {
+			t.Errorf("%s count=%d", kind, seen[kind])
+		}
+	}
+}

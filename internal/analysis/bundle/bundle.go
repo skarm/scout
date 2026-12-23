@@ -47,6 +47,7 @@ type bundleScope struct {
 	hosts          map[string]struct{}
 }
 type bundleAnalysis struct {
+	python            *PythonEffects
 	forwardDepth      int
 	projects          *tsconfig.Index
 	ctx               context.Context
@@ -190,12 +191,16 @@ func Consumers(checks []analyzer) int {
 
 // Bind owns one quota-charged prepass. Its observations are immutable
 // before parallel checks start, and never persist in a Scanner across runs.
-func Bind(ctx context.Context, checks []analyzer, docs []document.File, extraction report.ExtractionReport, limit int) []analyzer {
-	return bind(ctx, checks, docs, extraction, limit, nil)
+func Bind(ctx context.Context, checks []analyzer, docs []document.File, extraction report.ExtractionReport, limit int, effects ...*PythonEffects) []analyzer {
+	return bind(ctx, checks, docs, extraction, limit, nil, effects...)
 }
 
-func bind(ctx context.Context, checks []analyzer, docs []document.File, extraction report.ExtractionReport, limit int, surface *environment.Surface) []analyzer {
+func bind(ctx context.Context, checks []analyzer, docs []document.File, extraction report.ExtractionReport, limit int, surface *environment.Surface, effects ...*PythonEffects) []analyzer {
 	if Consumers(checks) == 0 && surface == nil {
+		if len(effects) > 0 && effects[0] != nil {
+			effects[0].disabled = true
+		}
+
 		return checks
 	}
 
@@ -210,6 +215,10 @@ func bind(ctx context.Context, checks []analyzer, docs []document.File, extracti
 		endpoints: map[string][]bundleEndpoint{},
 		secrets:   map[string][]report.SourceRef{},
 		surface:   surface,
+	}
+
+	if len(effects) > 0 {
+		b.python = effects[0]
 	}
 
 	for _, a := range checks {

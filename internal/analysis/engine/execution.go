@@ -19,6 +19,7 @@ import (
 )
 
 type execution struct {
+	python          bundle.PythonEffects
 	registrations   configuration.Registrations
 	engine          *Engine
 	ctx             context.Context
@@ -75,7 +76,7 @@ func (run *execution) prepare() error {
 		*run.options.Environment = bundle.CollectSurface(run.ctx, documents, expanded.Report, environmentOperations, run.options.Environment.IncludeCapabilityDetails)
 	}
 
-	checks, checkOperations := prepared.Bind(run.ctx, documents, expanded.Report, graph)
+	checks, checkOperations := prepared.Bind(run.ctx, documents, expanded.Report, graph, &run.python)
 
 	run.registrations = configuration.SourceTools(run.ctx, documents, checks, sourceQuota, expanded.Report)
 

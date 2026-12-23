@@ -24,15 +24,14 @@ const (
 )
 
 type bundleValue struct {
+	record            *pyRecord
+	py                *pyOrigin
 	promise           *promiseValue
 	branch            *bundleNode // Set only on the conditional scope marker.
 	fields            map[string]bundleValue
 	closure           map[string]bundleValue
 	methods           *classMembers
 	request           *requestState
-	thrown            bool
-	pending           bool
-	projected         bool
 	initializer       *bundleFunction
 	secret, remote    *report.SourceRef
 	function          *bundleFunction
@@ -43,6 +42,9 @@ type bundleValue struct {
 	name, text        string
 	refs              []report.SourceRef
 	items             []bundleValue
+	thrown            bool
+	pending           bool
+	projected         bool
 	parameter         bool
 	optional          bool
 	instance          bool
@@ -296,6 +298,10 @@ func (b *bundleAnalysis) exportValue(p *bundleProgram, name string) bundleValue 
 }
 
 func mergeBundleValue(a, c bundleValue) bundleValue {
+	if a.py == nil && c.py != nil {
+		a.py = c.py
+	}
+
 	a.known = a.known && c.known && a.text == c.text
 	if !a.known {
 		a.text = ""
@@ -459,11 +465,24 @@ func (b *bundleAnalysis) evalOperation(p *bundleProgram, n *bundleNode, env map[
 			v = b.eval(p, c, env, depth+1)
 		}
 
+		if n.record != nil {
+			v.record = n.record
+		}
+
 		return v
 	case nodeScalar:
 		return b.evalScalar(p, n, env, depth)
 	case nodePythonCompare:
 		return b.evalPythonComparison(p, n, env, depth)
+	case nodePathJoin:
+		a, c := child(0), child(1)
+
+		v := mergeBundleValue(bundleValue{}, mergeBundleValue(a, c))
+		if a.py != nil && a.py.kind == "path" {
+			v.py = a.py
+		}
+
+		return v
 	case nodeConcat:
 		a, c := child(0), child(1)
 		v := mergeBundleValue(a, c)
@@ -1087,6 +1106,10 @@ func (b *bundleAnalysis) evalCall(p *bundleProgram, n *bundleNode, env map[strin
 	}
 
 	result := b.externalCall(p, n, callee, args, ref)
+	if p.language == language.Python && b.python != nil {
+		b.python.call(callee, args, n, ref, &result)
+	}
+
 	if n.raised {
 		// An external exception can expose constructor arguments through
 		// BaseException.args and its string representation.
@@ -1310,7 +1333,12 @@ func (b *bundleAnalysis) evalMember(p *bundleProgram, n *bundleNode, env map[str
 		property = key.text
 	}
 
-	return b.memberValue(p, n, v, property)
+	value := b.memberValue(p, n, v, property)
+	if value.py == nil && v.py != nil && p.language == language.Python {
+		value.py = v.py.member(property)
+	}
+
+	return value
 }
 
 func (b *bundleAnalysis) goFunction(p *bundleProgram, name string) *bundleFunction {
@@ -1498,6 +1526,10 @@ func (b *bundleAnalysis) bindParameters(fn *bundleFunction, args []bundleValue, 
 }
 
 func (b *bundleAnalysis) externalCall(p *bundleProgram, n *bundleNode, callee bundleValue, args []bundleValue, ref report.SourceRef) bundleValue {
+	if callee.record != nil {
+		return callee.record.instance(args, n.argumentNames)
+	}
+
 	name := callee.name
 	if callee.projected {
 		b.gap = errors.New("unresolved callable from destructuring")

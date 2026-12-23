@@ -33,9 +33,9 @@ func Prepare(ctx context.Context, checks []Analyzer, docs []document.File, candi
 
 // Bind attaches scope-dependent observations and returns the operation share
 // for each independent check. A positive run limit can yield a zero share.
-func (p PreparedChecks) Bind(ctx context.Context, docs []document.File, extraction report.ExtractionReport, graph report.ComponentGraph) ([]Analyzer, uint64) {
+func (p PreparedChecks) Bind(ctx context.Context, docs []document.File, extraction report.ExtractionReport, graph report.ComponentGraph, effects ...*bundle.PythonEffects) ([]Analyzer, uint64) {
 	checks := configuration.Bind(ctx, p.checks, docs, extraction)
-	checks = bundle.Bind(phaseQuota(ctx, checks, bundle.Consumers(checks), p.operations), checks, docs, extraction, p.candidates)
+	checks = bundle.Bind(phaseQuota(ctx, checks, bundle.Consumers(checks), p.operations), checks, docs, extraction, p.candidates, effects...)
 	checks = BindGraph(checks, docs, graph)
 	// Count consumers before Python replaces them with their bound projections.
 	share := operationShare(checks, p.operations)

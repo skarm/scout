@@ -37,6 +37,7 @@ const (
 	nodeAssignGroup   = "parallel-assign"
 	nodeDeclare       = "declare-if-absent"
 	nodeMutate        = "compound-write"
+	nodePathJoin      = "path-join"
 	nodeNumericIndex  = "numericIndex"
 	nodeIndex         = "index"
 	nodeMember        = "member"
@@ -62,6 +63,8 @@ const (
 )
 
 type bundleNode struct {
+	record              *pyRecord
+	trueLiteral         bool
 	kind, name, text    string
 	known               bool
 	credential          bool
@@ -87,13 +90,11 @@ type bundleNode struct {
 	argumentNames       []string // Python call arguments: empty=positional, *=unresolved expansion.
 }
 type bundleImport struct {
-	defaultImport  bool
 	module, symbol string
+	defaultImport  bool
 	local          bool
 }
 type bundleFunction struct {
-	async      bool
-	getter     bool
 	references map[string]bool
 	program    *bundleProgram
 	locals     map[string]bool
@@ -104,6 +105,8 @@ type bundleFunction struct {
 	self       string
 	params     []string
 	body       []*bundleNode
+	async      bool
+	getter     bool
 	exported   bool
 	rest       bool
 	nested     bool
@@ -296,7 +299,7 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		expressions = append(expressions, b.pythonNodes(p, n.List(frontend.Bases), depth+1)...)
 		expressions = append(expressions, b.pythonNodes(p, n.List(frontend.Keywords), depth+1)...)
 		expressions = append(expressions, &bundleNode{kind: nodeScope, isolated: true, children: body})
-		out.children = []*bundleNode{{kind: nodeSequence, children: expressions}}
+		out.children = []*bundleNode{{kind: nodeSequence, children: expressions, record: pythonRecord(n)}}
 
 		return out
 	case frontend.Import, frontend.ImportFrom:
@@ -309,6 +312,7 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		out.text = templateOrigin(p.unit.View.Text()[n.Start:n.End])
 	case frontend.Constant:
 		out.kind = nodeLiteral
+		out.trueLiteral, _ = n.Field(frontend.FieldValue).Boolean()
 		out.text, out.known = n.Field(frontend.FieldValue).Text()
 
 		return b.literalNode(out)
@@ -396,7 +400,7 @@ func (b *bundleAnalysis) pythonExpression(p *bundleProgram, n *frontend.Node, ou
 		out.alternatives = true
 	case frontend.While, frontend.With, frontend.AsyncWith:
 		if n.Kind() == frontend.With || n.Kind() == frontend.AsyncWith {
-			out.kind = nodeBranch
+			out.kind = nodeScope
 			out.children = b.pythonNodes(p, n.List(frontend.Items), depth+1)
 			out.children = append(out.children, b.pythonNodes(p, n.List(frontend.Body), depth+1)...)
 
@@ -417,7 +421,9 @@ func (b *bundleAnalysis) pythonExpression(p *bundleProgram, n *frontend.Node, ou
 		}
 	case frontend.BinOp:
 		switch n.String(frontend.Op) {
-		case "-", "/", "*":
+		case "/":
+			out.kind = nodePathJoin
+		case "-", "*":
 			// Numeric, path and repetition results depend on both operands.
 			// Never infer exact text or a callable from an overloaded operator.
 			out.kind = nodeAggregate
