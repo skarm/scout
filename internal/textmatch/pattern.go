@@ -17,6 +17,7 @@ const (
 // input still goes through the original expression, guards and source mapping.
 type PatternFilter struct {
 	ascii, universal *condition
+	start            *startFilter
 }
 
 // An internal node requires all children for concatenation or any child for
@@ -41,32 +42,42 @@ func NewPatternFilter(expression string) *PatternFilter {
 		return nil
 	}
 
+	filter.start = newStartFilter(expression, tree)
+
 	return &filter
 }
 
 // Allows checks text returned by FoldPattern. Unavailable views (such
 // as binary content) must always go through the full check.
 func (filter *PatternFilter) Allows(text string, ascii bool) bool {
+	return filter.allows(text, ascii, nil)
+}
+
+func (filter *PatternFilter) allows(text string, ascii bool, index *Grams) bool {
 	if filter == nil || !ascii && text == "" {
 		return true
 	}
 
 	if ascii {
-		return filter.ascii.allows(text)
+		return filter.ascii.allows(text, index)
 	}
 
-	return filter.universal.allows(text)
+	return filter.universal.allows(text, index)
 }
 
-func (c *condition) allows(text string) bool {
-	return c == nil || c.earliestEnd(text, 0) >= 0
+func (c *condition) allows(text string, index *Grams) bool {
+	return c == nil || c.earliestEnd(text, 0, index) >= 0
 }
 
 // Return a lower bound on the end of any match, or -1 when impossible.
 // Starting the next search at the earliest possible end preserves every
 // later candidate. Offsets refer only to folded text, never to evidence.
-func (c *condition) earliestEnd(text string, start int) int {
+func (c *condition) earliestEnd(text string, start int, index *Grams) int {
 	if c.literal != "" {
+		if !index.possible(c.literal) {
+			return -1
+		}
+
 		return c.literalEnd(text, start)
 	}
 
@@ -74,7 +85,7 @@ func (c *condition) earliestEnd(text string, start int) int {
 		best := -1
 
 		for _, child := range c.children {
-			end := child.earliestEnd(text, start)
+			end := child.earliestEnd(text, start, index)
 			if end >= 0 && (best < 0 || end < best) {
 				best = end
 			}
@@ -84,7 +95,7 @@ func (c *condition) earliestEnd(text string, start int) int {
 	}
 
 	for _, child := range c.children {
-		start = child.earliestEnd(text, start)
+		start = child.earliestEnd(text, start, index)
 		if start < 0 {
 			break
 		}

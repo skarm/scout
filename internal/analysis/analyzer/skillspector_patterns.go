@@ -453,13 +453,14 @@ type familyAnalyzer struct {
 }
 
 type patternInput struct {
+	grams        *textmatch.Grams
 	text, folded string
 	ascii        bool
 }
 
 func preparedPatternInput(d document.File) patternInput {
 	folded, ascii := d.FoldedPattern()
-	return patternInput{text: d.Artifact().Content(), folded: folded, ascii: ascii}
+	return patternInput{text: d.Artifact().Content(), folded: folded, ascii: ascii, grams: d.PatternGrams()}
 }
 
 func (a familyAnalyzer) patternInput(text string) patternInput {
@@ -646,7 +647,7 @@ func (a familyAnalyzer) inspectSecurityViews(ctx context.Context, d document.Fil
 
 func (a familyAnalyzer) inspectTransformedViews(ctx context.Context, d document.File, views []document.SecurityView, budget int, out *Result, collected *check.MatchCollector) (bool, error) {
 	for _, v := range views {
-		input := patternInput{text: v.Text(), folded: v.Folded, ascii: v.ASCII}
+		input := patternInput{text: v.Text(), folded: v.Folded, ascii: v.ASCII, grams: v.Grams}
 		result, scanErr := a.findTextWhere(ctx, input, budget+1, &matchGuard{doc: d, view: &v.View})
 
 		out.Truncated = out.Truncated || result.Truncated
@@ -774,8 +775,12 @@ func (a familyAnalyzer) findPatternMatches(ctx context.Context, input patternInp
 			return false
 		}
 
-		if i < len(a.patternHints) && !a.patternHints[i].Allows(input.folded, input.ascii) {
+		if i < len(a.patternHints) && !a.patternHints[i].AllowsMatch(ctx, input.text, input.folded, input.ascii, input.grams) {
 			continue
+		}
+
+		if ctx.Err() != nil {
+			return false
 		}
 
 		matchLimit := budget + 1

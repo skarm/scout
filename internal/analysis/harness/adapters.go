@@ -9,6 +9,7 @@ import (
 	"github.com/skarm/scout/internal/agentconfig"
 	"github.com/skarm/scout/internal/artifactpath"
 	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/internal/syntax/hookevent"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/report"
@@ -87,8 +88,14 @@ func (p *plugin) discover() {
 	}
 
 	if p.projectSettings {
-		p.discoverHostConfig(artifact.ClaudeProjectSettings)
-		p.discoverHostConfig(artifact.ClaudeProjectLocalSettings)
+		project := p.discoverHostConfig(artifact.ClaudeProjectSettings)
+		local := p.discoverHostConfig(artifact.ClaudeProjectLocalSettings)
+
+		if project && local && !p.b.work.Stopped() && !p.b.issues["issue_limit"] {
+			plugin := &p.b.r.Plugins[p.index]
+			plugin.Contract = report.CommandHookSettingsContract
+			plugin.FormatStatus = report.OutcomeCompleted
+		}
 
 		return
 	}
@@ -193,10 +200,13 @@ func (p *plugin) discoverHostConfigs() {
 	}
 }
 
-func (p *plugin) discoverHostConfig(name string) {
+// Absent optional files impose no additional settings. Every present file
+// must independently satisfy the static schema. References and discovery
+// failures retain their separate required validation tasks.
+func (p *plugin) discoverHostConfig(name string) bool {
 	e := p.entry(name)
 	if e == nil {
-		return
+		return true
 	}
 
 	id := p.component(componentHostConfig, e, activationUnknown, basisPackageInventory, whole(e), name)
@@ -204,10 +214,16 @@ func (p *plugin) discoverHostConfig(name string) {
 		strings.HasSuffix(name, "/settings.json") || strings.HasSuffix(name, "/settings.local.json") {
 		if settings := p.object(e); settings != nil {
 			p.settings(e, settings, id)
+
+			if p.projectSettings && hookevent.CommandSettings(settings) {
+				return id != ""
+			}
 		}
 	}
 
 	p.issue(issuePluginHostConfigurationUnverified, e.Meta.Path, report.OutcomePartial)
+
+	return false
 }
 
 func (p *plugin) discoverExtensions(root *jsonconfig.Node) {

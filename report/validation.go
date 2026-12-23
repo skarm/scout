@@ -80,6 +80,9 @@ type HarnessLimits struct {
 	Operations int `json:"operations"`
 }
 
+// CommandHookSettingsContract covers the captured project declaration only.
+const CommandHookSettingsContract = "static-command-hook-settings-v1"
+
 // PluginInterpretation records how a manifest was interpreted for a host,
 // without proving actual host activation.
 type PluginInterpretation struct {

@@ -17,8 +17,16 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+const maxNestedScripts = 4
+
 // OriginHookShell identifies shell source projected from a hook command.
 const OriginHookShell = "hook-command"
+
+// HookScriptWithin identifies executable units in a handler. Closed decoder
+// wrappers publish their own script, which is the unit to trace and link.
+func (u Unit) HookScriptWithin(span source.Span) bool {
+	return u.Origin == OriginHookShell && !u.HookDecoder && u.Span.Start >= span.Start && u.Span.End <= span.End
+}
 
 type hookShellContext struct {
 	span  source.Span
@@ -317,7 +325,12 @@ func (f *filePreparation) parseHookUnit(ctx context.Context, view source.View, s
 	}
 
 	unit := f.parseUnit(ctx, parserLanguage, OriginHookShell, span, view)
+
 	unit.HookCommandText = argumentLanguage != ""
+	if f.projectDecodedHook(ctx, unit, depth) {
+		return
+	}
+
 	f.publishUnit(ctx, unit)
 
 	if tree, ok := unit.Tree.(parse.ShellTree); ok {
@@ -498,7 +511,6 @@ func (f *filePreparation) projectHookScript(ctx context.Context, parent source.V
 		return
 	}
 
-	const maxNestedScripts = 4
 	if depth >= maxNestedScripts {
 		f.hookWordGap(parent, word.Span)
 

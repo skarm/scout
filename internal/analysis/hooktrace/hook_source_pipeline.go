@@ -269,3 +269,25 @@ func hookDisownLastJob(cmd *shellsyntax.Command, state hookSourceState) bool {
 
 	return len(cmd.Redirects) == 0 || len(cmd.Redirects) == 1 && hookDiscardedOutput(cmd.Redirects[0])
 }
+
+// DownloadHandler identifies a fully captured inline launcher. The downstream
+// interpreter reads stdin and does not name a local handler file.
+func DownloadHandler(tree *shellsyntax.File) bool {
+	if tree == nil || tree.OmittedExecution || len(tree.Statements) != 1 {
+		return false
+	}
+
+	s := tree.Statements[0]
+	if s.Negated || s.Background || len(s.Commands) != 2 || len(s.Pipes) != 1 || s.Pipes[0] != shellsyntax.Pipe {
+		return false
+	}
+
+	fetch, run := s.Commands[0], s.Commands[1]
+	if len(fetch.Assignments)+len(fetch.Redirects)+len(run.Assignments)+len(run.Redirects) != 0 || len(run.Words) != 1 {
+		return false
+	}
+
+	name, _ := run.Words[0].Literal()
+
+	return IsShellInterpreter(name) && shell.LiteralDownload(fetch.Words)
+}

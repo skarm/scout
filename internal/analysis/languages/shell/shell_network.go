@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/skarm/scout/internal/syntax/shellsyntax"
@@ -61,6 +62,7 @@ type shellBody struct {
 type curlRequest struct {
 	valid, remote, stdout bool
 	unsafeTransport       bool
+	hasValueOption        bool
 	bodies                []shellBody
 	outputs               []shellValue
 	urls                  int
@@ -156,6 +158,8 @@ func (r *curlRequest) consumeArgument(args []shellValue, i int, options *bool) (
 	if !r.valueOption(key, attached) {
 		return i, true
 	}
+
+	r.hasValueOption = true
 
 	if !attached {
 		i++
@@ -428,4 +432,47 @@ func wgetShortOptions(flags string, args []shellValue, i int, stdout bool) (bool
 	}
 
 	return stdout, i, true
+}
+
+// LiteralDownload reports a closed HTTP transfer to stdout with no local
+// operands. It establishes the source of the stream, never its response bytes.
+func LiteralDownload(words []*shellsyntax.Word) bool {
+	if len(words) < 2 {
+		return false
+	}
+
+	name, _ := words[0].Literal()
+
+	args := make([]shellValue, 0, len(words)-1)
+	for _, word := range words[1:] {
+		value, ok := word.Literal()
+		if !ok {
+			return false
+		}
+
+		args = append(args, shellValue{known: true, text: value})
+	}
+
+	endpoint, err := url.ParseRequestURI(args[len(args)-1].text)
+	if err != nil || endpoint.Hostname() == "" || !httpURL(args[len(args)-1].text) {
+		return false
+	}
+
+	switch name {
+	case "curl":
+		// Restrict the launcher to switches without operands. Header, config
+		// and data options may reference files even when stdout is a pipe.
+		request := curlArguments(args)
+		return request.valid && request.remote && request.stdout && request.urls == 1 && !request.hasValueOption
+	case "wget":
+		for _, arg := range args[:len(args)-1] {
+			if wgetOption(arg) == wgetOperand {
+				return false
+			}
+		}
+
+		return wgetStdout(args)
+	}
+
+	return false
 }

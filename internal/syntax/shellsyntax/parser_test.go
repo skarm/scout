@@ -231,9 +231,25 @@ printf done
 	}
 }
 
+func TestInputProcessSubstitution(t *testing.T) {
+	const text = "cat <(echo hi)"
+	tree, err := shellsyntax.Parse(t.Context(), text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	word := tree.Statements[0].Commands[0].Words[1]
+	part := word.Parts[0]
+	if part.Kind != shellsyntax.PartProcessSubstitution || text[part.Span.Start:part.Span.End] != "<(echo hi)" || !word.Expands || len(part.Tree.Statements) != 1 {
+		t.Fatal(part)
+	}
+	if value, ok := part.Tree.Statements[0].Commands[0].Words[1].Literal(); !ok || value != "hi" {
+		t.Fatal("lost substitution body")
+	}
+}
+
 func TestRejectUnsupportedOrMalformed(t *testing.T) {
 	for _, text := range []string{
-		"()", "(\n)", "if true; then echo hi; fi", "for x in a; do echo x; done", "f() { echo hi; }", "{ echo hi; }", "[[ x ]]", "((x++))", "cat <(echo hi)",
+		"()", "(\n)", "if true; then echo hi; fi", "for x in a; do echo x; done", "f() { echo hi; }", "{ echo hi; }", "[[ x ]]", "((x++))", "cat <(echo hi", "cat <(echo hi)suffix", "cat pre<(echo hi)", "cat >(echo hi)",
 		"echo `id`", `echo $'\x41'`, `echo "${TOKEN:-x}"`, `echo $((1+2))`,
 		"echo '", "echo \"", "echo $(echo hi", "echo \\", "echo |", "echo &&", "cat <<EOF\nx\n", "cat >", "| echo", "; echo", "echo )", "cat ;; echo", "x\x00y", "\xff",
 		"cat <<#END\nbody\n#END\n", "cat << \\\n#END\nbody\n#END\n",

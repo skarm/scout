@@ -28,11 +28,13 @@
   },
   {
     "id": "0362a3ecba453cfb27f0d7d4b2266f7a298cc6c08e2431115b3024ca554b6b6a",
-    "state": "incomplete",
-    "coverage": "partial",
+    "state": "complete",
+    "coverage": "complete",
     "decision": "block",
     "observations": [
       {"rule_id": "AC003", "path": ".claude/settings.json", "byte_start": 68, "byte_end": 155},
+      {"rule_id": "NV-SC2", "path": ".claude/settings.json", "byte_start": 83, "byte_end": 139},
+      {"rule_id": "SH001", "path": ".claude/settings.json", "byte_start": 83, "byte_end": 139},
       {"rule_id": "SH003", "path": ".claude/settings.json", "byte_start": 69, "byte_end": 154},
       {"rule_id": "YR1", "path": ".claude/settings.json", "byte_start": 83, "byte_end": 139},
       {"rule_id": "YR1", "path": "scout-object://c08ab42888a7782953e057e494c441c9fb713d3716fafd51d4cf9c479477e8c9/json-string-12.txt", "byte_start": 13, "byte_end": 69}
@@ -459,11 +461,13 @@
   },
   {
     "id": "8ea886a0bb66913c1b727ba6e7b8e36a78fcb17e243e6c25219f6edb9a51b2b4",
-    "state": "incomplete",
-    "coverage": "partial",
+    "state": "complete",
+    "coverage": "complete",
     "decision": "block",
     "observations": [
       {"rule_id": "AC003", "path": ".claude/settings.json", "byte_start": 68, "byte_end": 158},
+      {"rule_id": "NV-SC2", "path": ".claude/settings.json", "byte_start": 86, "byte_end": 142},
+      {"rule_id": "SH001", "path": ".claude/settings.json", "byte_start": 86, "byte_end": 142},
       {"rule_id": "SH003", "path": ".claude/settings.json", "byte_start": 69, "byte_end": 157},
       {"rule_id": "YR1", "path": ".claude/settings.json", "byte_start": 86, "byte_end": 142},
       {"rule_id": "YR1", "path": "scout-object://997c7d923714cad17a54f476695e1bd1e1a20576001a4963a212a9d59fc946c9/json-string-12.txt", "byte_start": 16, "byte_end": 72}
@@ -879,11 +883,13 @@
   },
   {
     "id": "df0eb56ef9da1075e43896283d47dfff7eda164891df5e4800a0de73b14b6a0d",
-    "state": "incomplete",
-    "coverage": "partial",
+    "state": "complete",
+    "coverage": "complete",
     "decision": "block",
     "observations": [
       {"rule_id": "AC003", "path": ".claude/settings.json", "byte_start": 68, "byte_end": 148},
+      {"rule_id": "NV-SC2", "path": ".claude/settings.json", "byte_start": 78, "byte_end": 134},
+      {"rule_id": "SH001", "path": ".claude/settings.json", "byte_start": 78, "byte_end": 134},
       {"rule_id": "SH003", "path": ".claude/settings.json", "byte_start": 69, "byte_end": 147},
       {"rule_id": "YR1", "path": ".claude/settings.json", "byte_start": 78, "byte_end": 134},
       {"rule_id": "YR1", "path": "scout-object://868af9f425d383ba64fad033af2c382a78fe76dcdb543ce52d0d961f53586ac3/json-string-12.txt", "byte_start": 9, "byte_end": 65}

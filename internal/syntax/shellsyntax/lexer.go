@@ -46,7 +46,11 @@ func (p *parser) lex() (token, error) {
 		return token{kind: tokenNewline, span: source.Span{Start: start, End: p.at}}, nil
 	}
 
-	for _, op := range []string{";;&", ";&", "((", "<(", ">("} {
+	if strings.HasPrefix(p.text[start:p.end], "<(") {
+		return p.inputProcessWord(start)
+	}
+
+	for _, op := range []string{";;&", ";&", "((", ">("} {
 		if strings.HasPrefix(p.text[p.at:p.end], op) {
 			return token{}, p.fail(codeUnsupportedOperator)
 		}
@@ -60,6 +64,29 @@ func (p *parser) lex() (token, error) {
 	}
 
 	return p.lexWord(start)
+}
+
+// An input process substitution yields a generated path. Only standalone
+// words are supported; adjacent fragments must not become separate arguments.
+func (p *parser) inputProcessWord(start int) (token, error) {
+	if start > 0 && !strings.ContainsRune(" \t\n;|&(", rune(p.text[start-1])) {
+		return token{}, p.fail(codeUnsupportedOperator)
+	}
+
+	w := &Word{Expands: true, Span: source.Span{Start: start}}
+
+	p.at++
+	if err := p.substitution(w, false, start, PartProcessSubstitution); err != nil {
+		return token{}, err
+	}
+
+	if p.at < p.end && !ordinaryWord.boundary(p.text[p.at]) {
+		return token{}, p.fail(codeUnsupportedOperator)
+	}
+
+	w.Span.End = p.at
+
+	return token{kind: tokenWord, word: w, span: w.Span}, nil
 }
 
 func (p *parser) lexWord(start int) (token, error) {
@@ -228,13 +255,13 @@ func (p *parser) expansion(w *Word, mode wordMode) error {
 	}
 
 	if c == '(' {
-		return p.commandSubstitution(w, quoted, start)
+		return p.substitution(w, quoted, start, PartSubstitution)
 	}
 
 	return p.parameterExpansion(w, quoted, start, c)
 }
 
-func (p *parser) commandSubstitution(w *Word, quoted bool, start int) error {
+func (p *parser) substitution(w *Word, quoted bool, start int, kind string) error {
 	p.at++
 	if p.at < p.end && p.text[p.at] == '(' {
 		return p.fail(codeUnsupportedArithmeticExpansion)
@@ -257,7 +284,7 @@ func (p *parser) commandSubstitution(w *Word, quoted bool, start int) error {
 
 	p.at = q.at
 	w.Parts = append(w.Parts, Part{
-		Kind:   PartSubstitution,
+		Kind:   kind,
 		Tree:   tree,
 		Span:   source.Span{Start: start, End: p.at},
 		Quoted: quoted,

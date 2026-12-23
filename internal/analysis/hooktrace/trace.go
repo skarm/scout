@@ -117,7 +117,8 @@ func (t *Tracer) Trace(e *File, hook *jsonconfig.Node, event, matcher string, sc
 	t.sources.Commands = append(t.sources.Commands, Command{SourceRef: *initial, FileArgv: fileArgv})
 
 	for _, unit := range e.Doc.Units() {
-		if unit.Origin != document.OriginHookShell || unit.Span.Start < hook.Span.Start || unit.Span.End > hook.Span.End {
+		// A closed decoder has no external source operands. Trace its projected script.
+		if !unit.HookScriptWithin(hook.Span) {
 			continue
 		}
 

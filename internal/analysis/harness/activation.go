@@ -2,6 +2,7 @@ package harness
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/skarm/scout/internal/agentconfig"
@@ -379,12 +380,29 @@ func (p *plugin) linkTracedHook(e *entry, h *jsonconfig.Node, event, matcher, id
 	}
 
 	for _, unit := range e.Doc.Units() {
-		if unit.Origin != document.OriginHookShell || unit.Span.Start < h.Span.Start || unit.Span.End > h.Span.End {
+		if !unit.HookScriptWithin(h.Span) {
 			continue
 		}
 
 		tree, ok := unit.Tree.(parse.ShellTree)
 		if !ok {
+			continue
+		}
+
+		if tree.ExecutionError == nil && hooktrace.DownloadHandler(tree.Tree) {
+			p.linkInlineHook(e, unit, id, activation, s)
+			plugin := &p.b.r.Plugins[p.index]
+
+			const boundary = "The captured launcher reads remote code from a network stream. Response bytes are not fetched or analyzed."
+			if !slices.Contains(plugin.Assumptions, boundary) {
+				plugin.Assumptions = append(plugin.Assumptions, boundary)
+			}
+
+			return true
+		}
+
+		// A child cannot account for sibling commands, substitutions or redirects.
+		if hooktrace.LiteralScriptWrapper(tree) {
 			continue
 		}
 
@@ -416,6 +434,8 @@ func (p *plugin) linkTracedHook(e *entry, h *jsonconfig.Node, event, matcher, id
 				}
 			}
 		}
+
+		return false
 	}
 
 	return false

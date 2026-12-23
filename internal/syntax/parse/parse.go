@@ -199,7 +199,7 @@ func (shellBackend) Descriptor() Descriptor {
 	return Descriptor{
 		ID:        "shell-native-subset",
 		Language:  language.Shell,
-		Version:   "8",
+		Version:   "9",
 		UnitBytes: shellsyntax.MaxBytes,
 		ScanBytes: MaxScanBytes,
 	}

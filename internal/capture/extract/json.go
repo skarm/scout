@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/internal/syntax/hookevent"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/report"
 )
@@ -156,9 +157,7 @@ func extractJSONString(o *operation, value string, ordinal int, span report.Byte
 	return o.text(fmt.Sprintf("json-string-%d.txt", ordinal), value, &span)
 }
 
-// A fully decoded remote-only MCP declaration has no launcher or embedded
-// configuration left to interpret. Keep the general extraction caveat and
-// never extend this to mixed servers, extra keys or incomplete streams.
+// A completed string pass still requires a recognized, closed document schema.
 func (o *operation) completeJSONScope(code string) bool {
 	if code != codeExtractionScopeLimited || o.step < 0 || o.step >= len(o.b.result.Report.Steps) {
 		return false
@@ -174,6 +173,11 @@ func (o *operation) completeJSONScope(code string) bool {
 	}
 
 	name := o.parent.file.BaseName()
+	if (name == artifact.ClaudeSettings || name == artifact.ClaudeLocalSettings) && path.Base(path.Dir(o.parent.file.Metadata().Path)) == ".claude" {
+		root, err := jsonconfig.Parse(o.b.ctx, o.parent.file.Content())
+		return err == nil && hookevent.CommandSettings(root)
+	}
+
 	if name != artifact.MCPConfig && name != "package.json" && name != "tsconfig.json" {
 		return false
 	}
@@ -190,6 +194,10 @@ func (o *operation) completeJSONScope(code string) bool {
 		return typescriptManifest(root)
 	}
 
+	return remoteOnlyMCP(root)
+}
+
+func remoteOnlyMCP(root *jsonconfig.Node) bool {
 	if len(root.Members) != 1 {
 		return false
 	}

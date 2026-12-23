@@ -71,8 +71,10 @@ type Unit struct {
 	Tree                                              any
 	HookSource                                        bool
 	HookCommandText                                   bool
-	failureCategory                                   string
-	preparationDiagnostic                             report.Diagnostic
+	// HookDecoder marks a closed wrapper whose decoded script follows as a separate unit.
+	HookDecoder           bool
+	failureCategory       string
+	preparationDiagnostic report.Diagnostic
 }
 
 // ConfigScope is a non-authoritative structural role attached by harness discovery.
@@ -97,6 +99,7 @@ type WorkflowFence struct {
 type File struct {
 	workflow             *workflowAnnotations
 	foldedPattern        string
+	grams                *textmatch.Grams
 	isASCII              bool
 	securityViews        []SecurityView
 	configScopes         []ConfigScope
@@ -212,6 +215,9 @@ func (f File) ConfigScopes() []ConfigScope { return append([]ConfigScope(nil), f
 
 func (f File) Artifact() artifact.File { return f.file }
 
+// PatternGrams returns the optional immutable index of the folded content.
+func (f File) PatternGrams() *textmatch.Grams { return f.grams }
+
 // FoldedPattern is prepared once and shared by concurrent read-only checks.
 func (f File) FoldedPattern() (string, bool) { return f.foldedPattern, f.isASCII }
 
@@ -224,7 +230,9 @@ func (f File) HasAdditionalViews() bool { return len(f.units) > 0 || len(f.secur
 type SecurityView struct {
 	source.View
 	Folded string
-	ASCII  bool
+	// Grams is the optional read-only index of Folded.
+	Grams *textmatch.Grams
+	ASCII bool
 }
 
 func (f File) SecurityViews() []SecurityView { return slices.Clone(f.securityViews) }
@@ -710,6 +718,7 @@ func prepare(ctx context.Context, file artifact.File, budget *parseBudget, regis
 
 	if file.Metadata().Kind == report.FileKindText {
 		out.foldedPattern, out.isASCII = textmatch.FoldPattern(file.Content())
+		out.grams = textmatch.IndexGrams(out.foldedPattern)
 	} else {
 		out.foldedPattern, out.isASCII = textmatch.FoldASCII(file.Content())
 	}
@@ -766,7 +775,7 @@ func (f *filePreparation) prepareSecurityViews(ctx context.Context) {
 		views, limited := securitytext.Views(ctx, f.file.Content())
 		for _, v := range views {
 			folded, ascii := textmatch.FoldPattern(v.Text())
-			f.securityViews = append(f.securityViews, SecurityView{View: v, Folded: folded, ASCII: ascii})
+			f.securityViews = append(f.securityViews, SecurityView{View: v, Folded: folded, ASCII: ascii, Grams: textmatch.IndexGrams(folded)})
 		}
 
 		if limited {

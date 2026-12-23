@@ -215,10 +215,15 @@ func (l *Ledger) CompleteSemantic(completeness report.Completeness) {
 func (l *Ledger) planLoaders(plugins []report.PluginInterpretation) {
 	for _, p := range plugins {
 		t := report.AnalysisTask{Kind: "loader_contract", PluginID: p.ID, Version: p.AdapterVersion, Required: true}
+		status, reason := report.OutcomeUnsupported, "full_runtime_loader_contract_not_verified"
 
-		id := l.add(t)
-		if id != "" {
-			l.record(id, report.OutcomeUnsupported, "full_runtime_loader_contract_not_verified")
+		if p.Host == report.HostClaudeCode && p.Contract == report.CommandHookSettingsContract && p.FormatStatus == report.OutcomeCompleted {
+			t.Kind, t.Version = "command_hook_settings", "1"
+			status, reason = report.OutcomeCompleted, "captured_command_settings_only"
+		}
+
+		if id := l.add(t); id != "" {
+			l.record(id, status, reason)
 		}
 	}
 }

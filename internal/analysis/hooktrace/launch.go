@@ -240,3 +240,18 @@ func SymbolicWord(w *shellsyntax.Word, host string, hook bool) (string, bool) {
 
 	return b.String(), true
 }
+
+// LiteralScriptWrapper reports a standalone interpreter invocation whose
+// complete command is represented by the next projected shell unit.
+func LiteralScriptWrapper(tree parse.ShellTree) bool {
+	cmd, ok := SimpleShellCommand(tree.Tree)
+	if !ok || tree.ExecutionError != nil || tree.Tree.OmittedExecution || len(cmd.Words) != 3 || tree.Tree.Statements[0].Negated || tree.Tree.Statements[0].Background {
+		return false
+	}
+
+	name, _ := cmd.Words[0].Literal()
+	option, _ := cmd.Words[1].Literal()
+	_, fixed := cmd.Words[2].Literal()
+
+	return IsShellInterpreter(name) && option == "-c" && fixed
+}
