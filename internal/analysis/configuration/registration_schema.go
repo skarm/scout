@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
+	"github.com/skarm/scout/internal/syntax/scriptsyntax"
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/report"
 )
@@ -34,7 +35,7 @@ func (s *script) schema(node *jsNode, out *[]report.SchemaField, input bool, dep
 		if s.schemaCall(n, out, input, depth) {
 			return
 		}
-	case "object":
+	case scriptsyntax.KindObject:
 		if s.jsonShape(n) {
 			root := s.schemaJSON(n, depth)
 			if err := inspectSchemaReferences(s.ctx, root, func(at source.Span) { s.hit(ruleMC004, s.ref(&jsNode{Start: at.Start, End: at.End})) }); err != nil {
@@ -78,7 +79,7 @@ func (s *script) field(n *jsNode, out *[]report.SchemaField, input bool) {
 
 	ref := s.ref(n)
 
-	*out = append(*out, report.SchemaField{Name: name, Location: ref})
+	*out = append(*out, report.SchemaField{NameSHA256: identifierHash(name), Location: ref})
 	if input && highlySensitiveParameter(name) {
 		s.hit(ruleMC003, ref)
 	}
@@ -131,7 +132,7 @@ func (s *script) schemaCall(n *jsNode, out *[]report.SchemaField, input bool, de
 
 		s.schema(arg, out, input, depth+1)
 	case "union", "tuple":
-		if arg == nil || arg.Kind != "array" {
+		if arg == nil || arg.Kind != scriptsyntax.KindArray {
 			return false
 		}
 
@@ -173,9 +174,9 @@ func (s *script) schemaJSON(node *jsNode, depth int) *jsonconfig.Node {
 
 	v := &jsonconfig.Node{Kind: n.Kind, Span: source.Span{Start: n.Start, End: n.End}}
 	switch n.Kind {
-	case "string":
+	case scriptsyntax.KindString:
 		v.String = s.key(n)
-	case "object":
+	case scriptsyntax.KindObject:
 		for _, p := range jsArgs(n) {
 			if !s.step() {
 				break
@@ -189,7 +190,7 @@ func (s *script) schemaJSON(node *jsNode, depth int) *jsonconfig.Node {
 
 			v.Members = append(v.Members, jsonconfig.Member{Key: s.key(key), KeySpan: source.Span{Start: key.Start, End: key.End}, Value: s.schemaJSON(p.Child("value"), depth+1)})
 		}
-	case "array":
+	case scriptsyntax.KindArray:
 		for _, c := range jsArgs(n) {
 			if !s.step() {
 				break
@@ -200,7 +201,7 @@ func (s *script) schemaJSON(node *jsNode, depth int) *jsonconfig.Node {
 	case "true", "false":
 		v.Kind = jsonconfig.KindBool
 		v.Bool = n.Kind == "true"
-	case "null", "number":
+	case scriptsyntax.KindNull, scriptsyntax.KindNumber:
 	default:
 		s.gap(n, "json_value")
 	}
@@ -217,7 +218,7 @@ func (s *script) jsonFields(n *jsonconfig.Node, out *[]report.SchemaField, input
 		for _, m := range props.Members {
 			ref := s.ref(&jsNode{Start: m.KeySpan.Start, End: m.KeySpan.End})
 
-			*out = append(*out, report.SchemaField{Name: m.Key, Location: ref})
+			*out = append(*out, report.SchemaField{NameSHA256: identifierHash(m.Key), Location: ref})
 			if input && highlySensitiveParameter(m.Key) {
 				s.hit(ruleMC003, ref)
 			}
@@ -239,7 +240,7 @@ func (s *script) jsonFields(n *jsonconfig.Node, out *[]report.SchemaField, input
 
 func (s *script) jsonShape(n *jsNode) bool {
 	for _, k := range []string{"properties", "type", "$ref", "$dynamicRef", "oneOf", "allOf", "anyOf", "items"} {
-		if val := s.resolve(s.prop(n, k)); val != nil && (val.Kind == "string" || val.Kind == "object" || val.Kind == "array") {
+		if val := s.resolve(s.prop(n, k)); val != nil && (val.Kind == scriptsyntax.KindString || val.Kind == scriptsyntax.KindObject || val.Kind == scriptsyntax.KindArray) {
 			return true
 		}
 	}

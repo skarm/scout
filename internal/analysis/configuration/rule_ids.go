@@ -1,6 +1,7 @@
 package configuration
 
 const (
+	ruleTC001             = "TC001"
 	ruleAC001             = "AC001"
 	ruleAC002             = "AC002"
 	ruleAC003             = "AC003"

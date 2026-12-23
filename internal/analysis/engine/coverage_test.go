@@ -126,3 +126,12 @@ func TestAssessmentDetectsAbsentRuleOutcome(t *testing.T) {
 		t.Fatalf("missing rule lost: %+v", a)
 	}
 }
+
+func TestLockAndIntegrityObligations(t *testing.T) {
+	var r report.Analysis
+	r.Dependencies.Declarations = []report.Dependency{{LockStatus: "missing"}, {LockStatus: "unverified"}, {IntegrityStatus: "declared", LockStatus: "matched"}}
+	assess(&r)
+	if len(r.Coverage.Assessment.Gaps) != 3 {
+		t.Fatalf("missing independent evidence gaps: %+v", r.Coverage.Assessment)
+	}
+}

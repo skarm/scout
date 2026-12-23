@@ -67,10 +67,12 @@ func (s sourceCheck) Find(ctx context.Context, d document.File, limit int) (out 
 }
 
 type scope struct {
-	parent *scope
-	values map[string]*jsNode
+	changed map[string][]*jsNode
+	parent  *scope
+	values  map[string]*jsNode
 }
 type script struct {
+	direct   map[*jsNode]bool
 	root     *jsNode
 	inParams map[*jsNode]bool
 	ctx      context.Context
@@ -210,23 +212,29 @@ func (s *script) index(n *jsNode, sc *scope) {
 		sc.values[s.text(n.Child("name"))] = n
 	}
 
+	if n.Kind == "program" || n.Kind == "statement_block" {
+		for _, stmt := range n.Children {
+			if stmt.Kind == "expression_statement" {
+				if c := firstJS(stmt); c != nil && c.Kind == "assignment_expression" {
+					if s.direct == nil {
+						s.direct = map[*jsNode]bool{}
+					}
+
+					s.direct[c] = true
+				}
+			}
+		}
+	}
+
 	switch n.Kind {
 	case "program", "statement_block", "function_declaration", "function_expression", "arrow_function", "method_definition":
-		sc = &scope{sc, map[string]*jsNode{}}
+		sc = &scope{parent: sc, values: map[string]*jsNode{}, changed: map[string][]*jsNode{}}
 	case "formal_parameters":
 		for _, c := range n.Children {
 			s.inParams[c] = true
 		}
 	case "assignment_expression":
-		if target := n.Child("left"); target != nil && target.Kind == "identifier" {
-			name := s.text(target)
-			for parent := sc; parent != nil; parent = parent.parent {
-				if _, ok := parent.values[name]; ok {
-					parent.values[name] = nil
-					break
-				}
-			}
-		}
+		s.assignment(n, sc)
 	case "shorthand_property_identifier_pattern":
 		sc.values[s.text(n)] = nil
 	case "variable_declarator":
@@ -284,18 +292,7 @@ func (s *script) resolve(n *jsNode) *jsNode {
 				return n
 			}
 
-			name := s.text(n)
-
-			var next *jsNode
-
-			for sc := s.scopes[n]; sc != nil; sc = sc.parent {
-				if v, ok := sc.values[name]; ok {
-					next = v
-					break
-				}
-			}
-
-			n = next
+			n = s.binding(n)
 		case "as_expression", "satisfies_expression", "parenthesized_expression", "non_null_expression":
 			n = firstJS(n)
 		default:
@@ -394,7 +391,7 @@ func (s *script) register(n *jsNode) {
 		return
 	}
 
-	for _, id := range []string{ruleMC003, ruleMC004, "TC001"} {
+	for _, id := range []string{ruleMC003, ruleMC004, ruleTC001} {
 		path := s.d.Artifact().Metadata().Path
 		if s.r.hits[id] == nil {
 			s.r.hits[id] = map[string][]check.Match{}
@@ -419,7 +416,7 @@ func (s *script) register(n *jsNode) {
 		return
 	}
 
-	t := report.Registration{Name: s.key(name), Location: s.ref(args[0])}
+	t := report.Registration{NameSHA256: identifierHash(s.key(name)), Location: s.ref(args[0])}
 	s.collision(server, t)
 
 	handler := s.resolve(args[len(args)-1])
@@ -440,10 +437,10 @@ func (s *script) collision(server *jsNode, t report.Registration) {
 		s.seen[server] = map[string]report.SourceRef{}
 	}
 
-	if prior, ok := s.seen[server][t.Name]; ok {
-		s.hit("TC001", t.Location, prior)
+	if prior, ok := s.seen[server][t.NameSHA256]; ok {
+		s.hit(ruleTC001, t.Location, prior)
 	} else {
-		s.seen[server][t.Name] = t.Location
+		s.seen[server][t.NameSHA256] = t.Location
 	}
 }
 
@@ -481,4 +478,58 @@ func (s *script) configuration(fn *jsNode, args []*jsNode, t *report.Registratio
 		s.schema(input, &t.Input, true, 0)
 		s.schema(s.prop(cfg, "outputSchema"), &t.Output, false, 0)
 	}
+}
+
+func identifierHash(name string) string {
+	if name == "" {
+		return ""
+	}
+
+	return artifact.Hash([]byte(name))
+}
+
+func (s *script) assignment(n *jsNode, sc *scope) {
+	target := n.Child("left")
+	if target == nil || target.Kind != "identifier" {
+		return
+	}
+
+	name := s.text(target)
+	for parent := sc; parent != nil; parent = parent.parent {
+		if _, ok := parent.values[name]; ok {
+			parent.changed[name] = append(parent.changed[name], n)
+			return
+		}
+	}
+}
+
+func (s *script) binding(n *jsNode) *jsNode {
+	name := s.text(n)
+	for sc := s.scopes[n]; sc != nil; sc = sc.parent {
+		v, ok := sc.values[name]
+		if !ok {
+			continue
+		}
+
+		for _, change := range sc.changed[name] {
+			if !s.step() {
+				return nil
+			}
+
+			if change.End > n.Start {
+				continue
+			}
+
+			if s.scopes[change] != sc || !s.direct[change] {
+				s.gap(n, "reassigned_binding")
+				return nil
+			}
+
+			v = change.Child("right")
+		}
+
+		return v
+	}
+
+	return nil
 }

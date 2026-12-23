@@ -5,13 +5,14 @@ import (
 	"strings"
 )
 
-// Assessment separates successful execution from resolved analysis obligations.
-// Absent dimensions have no observations, never an implied completeness claim.
 type PythonOperation struct {
 	Kind     string      `json:"kind"`
 	Location SourceRef   `json:"location"`
 	Inputs   []SourceRef `json:"inputs,omitempty"`
 }
+
+// Assessment separates successful execution from resolved analysis obligations.
+// Absent dimensions have no observations, never an implied completeness claim.
 type Assessment struct {
 	Hosts         []HostDeclaration `json:"hosts,omitempty"`
 	Python        []PythonOperation `json:"python,omitempty"`

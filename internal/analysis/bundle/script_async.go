@@ -172,11 +172,19 @@ func (b *bundleAnalysis) promiseGroup(kind string, items []bundleValue) bundleVa
 
 	var failedValues bundleValue
 
-	failures := 0
+	failures, possible := 0, 0
 
 	for _, item := range items {
+		var alternative *bundleValue
+
 		failed := item.promise != nil && item.promise.rejected
 		if item.promise != nil {
+			alternative = item.promise.failure
+			if alternative != nil {
+				possible++
+				failedValues = mergeBundleValue(failedValues, *alternative)
+			}
+
 			item = item.promise.payload
 		}
 
@@ -188,12 +196,7 @@ func (b *bundleAnalysis) promiseGroup(kind string, items []bundleValue) bundleVa
 		}
 
 		if kind == "Promise.allSettled" {
-			key, status := "value", "fulfilled"
-			if failed {
-				key, status = "reason", "rejected"
-			}
-
-			item = bundleValue{fields: map[string]bundleValue{key: item, "status": {known: true, text: status}}, secret: item.secret, remote: item.remote, remoteKind: item.remoteKind, refs: item.refs}
+			item = settled(item, failed, alternative)
 		}
 
 		if all {
@@ -201,6 +204,10 @@ func (b *bundleAnalysis) promiseGroup(kind string, items []bundleValue) bundleVa
 		}
 
 		result = mergeBundleValue(result, item)
+	}
+
+	if possible > 0 && ((kind == "Promise.all" && failures == 0) || kind == "Promise.race" || kind == "Promise.any" && possible+failures == len(items)) {
+		return mixedPromise(result, failedValues)
 	}
 
 	if failures > 0 {
@@ -278,4 +285,20 @@ func (b *bundleAnalysis) continuation(callee bundleValue, args []bundleValue, de
 	}
 
 	return promised(v, v.thrown)
+}
+
+func settled(item bundleValue, failed bool, alternative *bundleValue) bundleValue {
+	key, status := "value", "fulfilled"
+	if failed {
+		key, status = "reason", "rejected"
+	}
+
+	item = bundleValue{fields: map[string]bundleValue{key: item, "status": {known: true, text: status}}, secret: item.secret, remote: item.remote, remoteKind: item.remoteKind, refs: item.refs}
+	if alternative != nil {
+		item.fields["reason"] = *alternative
+		item.fields["status"] = bundleValue{}
+		item = mergeBundleValue(item, *alternative)
+	}
+
+	return item
 }

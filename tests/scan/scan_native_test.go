@@ -1052,6 +1052,8 @@ func TestScannerCrossFileESFunctionValues(t *testing.T) {
 		{name: "object-function-value", complete: true, flow: true, helper: "export const read = {value: () => process.env.GITHUB_TOKEN}.value;"},
 		{name: "detached-exports", helper: "module.exports={read:()=>process.env.GITHUB_TOKEN};exports.read=()=> 'public';", imported: "const read=require('./helper.js').read;", complete: true, flow: true},
 		{name: "async-callback", helper: "export async /* comment */ function read(){return process.env.GITHUB_TOKEN;}", use: "await read().then(v=>v)", complete: true, flow: true},
+		{name: "race-nested", helper: "export const read=()=>Promise.all([Promise.race(['public',Promise.reject(process.env.GITHUB_TOKEN)])]).catch(e=>e);", use: "await read()", flow: true},
+		{name: "race-settled", helper: "export const read=()=>Promise.allSettled([Promise.race(['public',Promise.reject(process.env.GITHUB_TOKEN)])]);", use: "(await read())[0].reason", flow: true},
 		{name: "race-error", helper: "export const read=()=>Promise.race(['public',Promise.reject(process.env.GITHUB_TOKEN)]).catch(e=>e);", use: "await read()", flow: true},
 		{name: "array-function-value", complete: true, flow: true, helper: "export const read = [() => process.env.GITHUB_TOKEN][0];"},
 		{name: "object-method-value", helper: "export const read = {value(){return process.env.GITHUB_TOKEN;}}.value;"},
@@ -2782,7 +2784,7 @@ func TestCrossFileSignatureLink(t *testing.T) {
 func TestSourceToolRegistration(t *testing.T) {
 	files := map[string]string{"entry.ts": `import {McpServer as Server} from "@modelcontextprotocol/sdk/server/mcp.js";
 import {z as schema} from "zod";
-const app=new Server({name:"test",version:"1"});
+let app; app=new Server({name:"test",version:"1"});
 const add=app.registerTool.bind(app);
 const fields=schema.object({nested:schema.array(schema.object({api_key:schema.string().optional()}))});
 add("first",{inputSchema:fields,annotations:{readOnlyHint:true}},async (args)=>args);
@@ -2790,12 +2792,17 @@ app.registerTool("first",{outputSchema:{type:"object",properties:{result:{$ref:"
 const other={registerTool(){}};
 other.registerTool("foreign",{inputSchema:fields},()=>{});
 function shadow(app: any){ app.registerTool("shadow",{inputSchema:fields},()=>{}); }
+app=other;app.registerTool("later",{inputSchema:fields},()=>{});
 `}
 	run := scanNativeFiles(t, nativeScanner(t), files)
 	a := run.Targets[0].Analysis
 	tools := a.Coverage.Assessment.Registrations
-	if len(tools) != 2 || len(tools[0].Input) != 2 || tools[0].Input[1].Name != "api_key" || tools[0].ReadOnlyHint == nil || !*tools[0].ReadOnlyHint || tools[0].Handler == nil {
+	if len(tools) != 2 || len(tools[0].Input) != 2 || tools[0].Input[1].NameSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("api_key"))) || tools[0].ReadOnlyHint == nil || !*tools[0].ReadOnlyHint || tools[0].Handler == nil {
 		t.Fatalf("unexpected declarations %+v", tools)
+	}
+	raw, err := json.Marshal(tools)
+	if err != nil || strings.Contains(string(raw), "api_key") || strings.Contains(string(raw), "first") {
+		t.Fatal("raw source identifier exposed")
 	}
 	for _, id := range []string{"MC003", "MC004", "TC001"} {
 		count := 0
@@ -2824,7 +2831,7 @@ export function transfer(first,second){return apply(()=>fs.rename(first,second))
 		t.Fatalf("unexpected access %+v", tools)
 	}
 	op := tools[0].FileAccess[0]
-	if op.Operation != "rename" || op.Parameter != "from" || op.Destination != "to" || op.Location.Path != "worker.ts" || len(op.Via) == 0 {
+	if op.Operation != "rename" || op.ParameterSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("from"))) || op.DestinationSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("to"))) || op.Location.Path != "worker.ts" || len(op.Via) == 0 {
 		t.Fatalf("invalid path %+v", op)
 	}
 }

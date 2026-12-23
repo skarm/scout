@@ -2,16 +2,16 @@ package report
 
 // FileAccess records a possible call path, without asserting runtime authorization.
 type FileAccess struct {
-	Operation   string      `json:"operation"`
-	Location    SourceRef   `json:"location"`
-	Parameter   string      `json:"parameter,omitempty"`
-	Destination string      `json:"destination,omitempty"`
-	Via         []SourceRef `json:"via,omitempty"`
+	Operation         string      `json:"operation"`
+	Location          SourceRef   `json:"location"`
+	ParameterSHA256   string      `json:"parameter_sha256,omitempty"`
+	DestinationSHA256 string      `json:"destination_sha256,omitempty"`
+	Via               []SourceRef `json:"via,omitempty"`
 }
 type Registration struct {
 	Conditions   []SourceRef   `json:"throw_conditions,omitempty"`
 	FileAccess   []FileAccess  `json:"file_access,omitempty"`
-	Name         string        `json:"name"`
+	NameSHA256   string        `json:"name_sha256"`
 	Location     SourceRef     `json:"location"`
 	Handler      *SourceRef    `json:"handler,omitempty"`
 	Input        []SchemaField `json:"input,omitempty"`
@@ -19,6 +19,6 @@ type Registration struct {
 	ReadOnlyHint *bool         `json:"read_only_hint,omitempty"`
 }
 type SchemaField struct {
-	Name     string    `json:"name"`
-	Location SourceRef `json:"location"`
+	NameSHA256 string    `json:"name_sha256"`
+	Location   SourceRef `json:"location"`
 }

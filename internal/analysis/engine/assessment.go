@@ -58,6 +58,17 @@ func assessReferences(a *report.Assessment, r *report.Analysis) {
 			continue
 		}
 
+		if d.IntegrityStatus == "verified" {
+			a.Observe("integrity", true)
+		} else if d.IntegrityStatus != "" {
+			a.Missing(report.AnalysisGap{Area: "integrity", Reason: "integrity_" + d.IntegrityStatus, Check: d.Ecosystem, Path: d.Source.Path, Start: d.Source.ByteStart, End: d.Source.ByteEnd})
+		}
+
+		if d.LockStatus == "missing" || d.LockStatus == "unverified" {
+			a.Missing(report.AnalysisGap{Area: "resolution", Reason: "lock_" + d.LockStatus, Check: d.Ecosystem, Path: d.Source.Path, Start: d.Source.ByteStart, End: d.Source.ByteEnd})
+			continue
+		}
+
 		if d.LockedID == "" && (d.VersionSemantics == report.VersionUnresolved || d.VersionSemantics == report.VersionGoMinimum) {
 			a.Missing(report.AnalysisGap{Area: "resolution", Reason: "unresolved_version", Check: d.Ecosystem, Path: d.Source.Path, Start: d.Source.ByteStart, End: d.Source.ByteEnd})
 			continue

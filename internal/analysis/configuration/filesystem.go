@@ -426,19 +426,20 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 
 	op := report.FileAccess{Operation: name, Location: f.s.ref(n), Via: slices.Clone(f.via)}
 	if len(values) > 0 {
-		op.Parameter = values[0]
+		op.ParameterSHA256 = identifierHash(values[0])
 	}
 
 	switch name {
 	case "rename", "copyFile", "link", "symlink", "cp":
 		if len(values) > 1 {
-			op.Destination = values[1]
+			op.DestinationSHA256 = identifierHash(values[1])
 		}
 	}
 
 	f.x.tool.FileAccess = append(f.x.tool.FileAccess, op)
-	if name == "realpath" || name == "open" {
-		return op.Parameter
+
+	if len(values) > 0 && (name == "realpath" || name == "open") {
+		return values[0]
 	}
 
 	return ""
