@@ -2,6 +2,11 @@ package report
 
 // FileAccess records a possible call path, without asserting runtime authorization.
 type FileAccess struct {
+	Sources           []string    `json:"source_parameters,omitempty"`
+	Destinations      []string    `json:"destination_parameters,omitempty"`
+	Guards            []SourceRef `json:"preceding_checks,omitempty"`
+	Descriptor        *SourceRef  `json:"descriptor_origin,omitempty"`
+	Access            string      `json:"access,omitempty"`
 	Operation         string      `json:"operation"`
 	Location          SourceRef   `json:"location"`
 	ParameterSHA256   string      `json:"parameter_sha256,omitempty"`

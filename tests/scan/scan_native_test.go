@@ -2958,3 +2958,19 @@ func TestSourceResourceHandlers(t *testing.T) {
 		t.Fatalf("missing endpoint links %+v", a.Endpoints)
 	}
 }
+
+func TestFileAccessOrigins(t *testing.T) {
+	files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";
+ import fs from "node:fs/promises";import path from "node:path";
+ const app=new McpServer({});
+ app.registerTool("open",{},async ({base,name,other})=>{
+ let p=path.join(base,name);
+ if(!p)throw Error();
+ const fd=await fs.open(p,"r");await fd.readFile();p=path.join(p,"sub");await fs.rename(p,other)
+ });`}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	ops := a.Registrations[0].FileAccess
+	if len(ops) != 3 || len(ops[0].Sources) != 2 || len(ops[0].Guards) != 1 || ops[1].Descriptor == nil || *ops[1].Descriptor != ops[0].Location || len(ops[2].Guards) != 0 || len(ops[2].Destinations) != 1 || ops[2].DestinationSHA256 == ops[2].Sources[0] {
+		t.Fatalf("origins %+v", ops)
+	}
+}

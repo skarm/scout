@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/skarm/scout/internal/analysis/document"
@@ -86,6 +87,7 @@ type visit struct {
 	args string
 }
 type fsTrace struct {
+	opened  map[string]report.SourceRef
 	memo    map[visit]string
 	graph   *fsGraph
 	tool    *report.Registration
@@ -153,6 +155,7 @@ type callback struct {
 	fn    *jsNode
 }
 type frame struct {
+	guards    []pathGuard
 	instances map[*jsNode]*instance
 	instance  *instance
 	x         *fsTrace
@@ -230,9 +233,19 @@ func (f *frame) bind(n *jsNode, value string) {
 		for _, p := range jsArgs(n) {
 			switch p.Kind {
 			case "pair_pattern":
-				f.vars[f.s.text(p.Child("value"))] = f.s.key(p.Child("key"))
+				f.vars[f.s.text(p.Child("value"))] = identifierHash(f.s.key(p.Child("key")))
 			case "shorthand_property_identifier_pattern":
-				f.vars[f.s.text(p)] = f.s.text(p)
+				f.vars[f.s.text(p)] = identifierHash(f.s.text(p))
+			}
+		}
+
+		return
+	}
+
+	if n.Kind == "object_pattern" && value != "" {
+		for _, p := range jsArgs(n) {
+			if p.Kind == "shorthand_property_identifier_pattern" {
+				f.vars[f.s.text(p)] = value
 			}
 		}
 
@@ -259,8 +272,10 @@ func (f *frame) eval(n *jsNode) string {
 		return ""
 	case "member_expression", "subscript_expression":
 		return f.member(n)
+	case "try_statement", "for_statement", "while_statement", "do_statement", "switch_statement", "statement_block":
+		defer func() { f.guards = nil }()
 	case "if_statement":
-		f.condition(n)
+		return f.branch(n)
 	case "new_expression":
 		if f.construct(n) != nil {
 			return ""
@@ -277,7 +292,9 @@ func (f *frame) eval(n *jsNode) string {
 		f.bind(n.Child("name"), f.eval(n.Child("value")))
 		return ""
 	case "assignment_expression":
+		f.guards = nil
 		f.assign(n.Child("left"), f.eval(n.Child("right")))
+
 		return ""
 	}
 
@@ -285,20 +302,12 @@ func (f *frame) eval(n *jsNode) string {
 
 	for _, c := range n.Children {
 		if v := f.eval(c); v != "" {
-			if value != "" && value != v {
-				f.x.unknown = true
-			}
-
-			value = v
+			value = f.x.combine(value, v)
 		}
 	}
 
 	if n.Kind == "return_statement" {
-		if f.result != "" && f.result != value {
-			f.x.unknown = true
-		}
-
-		f.result = value
+		f.result = f.x.combine(f.result, value)
 	}
 
 	return value
@@ -355,6 +364,14 @@ func (f *frame) invoke(n *jsNode) string {
 
 		v := f.eval(receiver)
 
+		if f.x.handle(v) && isHandleOperation(method) {
+			return f.access(n, method, []string{v})
+		}
+
+		if preservesText(method) && v != "" {
+			return f.x.combine(v, f.x.combine(values...))
+		}
+
 		if (method == "map" || method == "forEach") && len(args) > 0 {
 			if cb := s.resolve(args[0]); cb != nil {
 				return f.follow(n, s, cb, []string{v})
@@ -375,6 +392,10 @@ func (f *frame) invoke(n *jsNode) string {
 		name = method
 	}
 
+	if module == "fs" && name == "open" && len(args) >= 3 {
+		return f.openCallback(n, args, values)
+	}
+
 	f.callbacksFor(n, module, method, args)
 
 	if s.left <= 0 {
@@ -391,11 +412,7 @@ func (f *frame) dispatch(n, target *jsNode, module, name string, values []string
 	case "fs", "fs/promises":
 		return f.access(n, name, values)
 	case "path", "path/posix", "path/win32":
-		for _, v := range values {
-			if v != "" {
-				return v
-			}
-		}
+		return f.x.combine(values...)
 	case "":
 		if target != nil && target.Child("body") != nil {
 			return f.follow(n, s, target, values)
@@ -410,14 +427,12 @@ func (f *frame) dispatch(n, target *jsNode, module, name string, values []string
 		}
 	}
 
-	for _, v := range values {
-		if v != "" {
-			f.x.unknown = true
-			break
-		}
+	origins := f.x.combine(values...)
+	if origins != "" {
+		f.x.unknown = true
 	}
 
-	return ""
+	return origins
 }
 
 func (f *frame) follow(n *jsNode, s *script, fn *jsNode, args []string) string {
@@ -440,19 +455,33 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 
 	op := report.FileAccess{Operation: name, Location: f.s.ref(n), Via: slices.Clone(f.via)}
 	if len(values) > 0 {
-		op.ParameterSHA256 = identifierHash(values[0])
+		op.Sources, op.ParameterSHA256, op.Descriptor = f.x.sources(values[0])
+		f.checks(&op, values[0], n, 0)
 	}
 
 	switch name {
 	case "rename", "copyFile", "link", "symlink", "cp":
 		if len(values) > 1 {
-			op.DestinationSHA256 = identifierHash(values[1])
+			op.Destinations, op.DestinationSHA256, _ = f.x.sources(values[1])
+			f.checks(&op, values[1], n, 1)
 		}
 	}
 
+	op.Access = accessMode(name)
 	f.x.tool.FileAccess = append(f.x.tool.FileAccess, op)
 
-	if len(values) > 0 && (name == "realpath" || name == "open") {
+	if name == "open" && len(values) > 0 {
+		if f.x.opened == nil {
+			f.x.opened = map[string]report.SourceRef{}
+		}
+
+		key := "@" + op.Location.SpanSHA256 + strconv.Itoa(len(f.x.tool.FileAccess))
+		f.x.opened[key] = op.Location
+
+		return f.x.combine(values[0], key)
+	}
+
+	if len(values) > 0 && name == "realpath" {
 		return values[0]
 	}
 
@@ -524,10 +553,10 @@ func (f *frame) member(n *jsNode) string {
 	v := f.eval(n.Child("object"))
 	if v == "*" {
 		if idx := n.Child("index"); idx != nil && idx.Kind == "string" {
-			return s.key(idx)
+			return identifierHash(s.key(idx))
 		}
 
-		return s.text(n.Child("property"))
+		return identifierHash(s.text(n.Child("property")))
 	}
 
 	return v
