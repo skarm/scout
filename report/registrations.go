@@ -2,6 +2,9 @@ package report
 
 // FileAccess records a possible call path, without asserting runtime authorization.
 type FileAccess struct {
+	PriorClose        []SourceRef `json:"possible_prior_close,omitempty"`
+	DirectoryChanges  []SourceRef `json:"possible_chdir,omitempty"`
+	OpenAccess        string      `json:"open_access,omitempty"`
 	Sources           []string    `json:"source_parameters,omitempty"`
 	Destinations      []string    `json:"destination_parameters,omitempty"`
 	Guards            []SourceRef `json:"preceding_checks,omitempty"`

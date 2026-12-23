@@ -6,7 +6,6 @@ import (
 	"maps"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/skarm/scout/internal/analysis/document"
@@ -88,19 +87,23 @@ type visit struct {
 	args string
 }
 type fsTrace struct {
-	traceCost int
-	returns   map[visit]string
-	recursive map[visit]bool
-	changed   bool
-	opened    map[string]report.SourceRef
-	memo      map[visit]callSummary
-	graph     *fsGraph
-	tool      *report.Registration
-	visited   map[visit]bool
-	left      int
-	site      *jsNode
-	frame     *frame
-	limited   bool
+	cwdReads    int
+	cwd         string
+	closed      map[string][]report.SourceRef
+	directories []report.SourceRef
+	traceCost   int
+	returns     map[visit]string
+	recursive   map[visit]bool
+	changed     bool
+	opened      map[string]report.SourceRef
+	memo        map[visit]callSummary
+	graph       *fsGraph
+	tool        *report.Registration
+	visited     map[visit]bool
+	left        int
+	site        *jsNode
+	frame       *frame
+	limited     bool
 }
 
 func (x *fsTrace) issue(s *script, n *jsNode, reason string) {
@@ -216,6 +219,8 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 	}
 
 	beforeCauses := len(x.tool.Causes)
+	beforeCwd := x.cwdReads
+	beforeFiles := len(x.tool.FileAccess)
 	beforeEffects := len(x.tool.Effects)
 
 	x.visited[key] = true
@@ -231,7 +236,7 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 			result = merged
 		}
 
-		if fn.Kind == "function_declaration" && !s.nested(fn) && len(x.tool.Effects) == beforeEffects {
+		if fn.Kind == "function_declaration" && !s.nested(fn) && len(x.tool.Effects) == beforeEffects && len(x.tool.FileAccess) == beforeFiles && !x.handle(result) && x.cwdReads == beforeCwd {
 			x.cache(key, result, via, beforeCauses)
 		}
 	}()
@@ -423,6 +428,10 @@ func (f *frame) invoke(n *jsNode) string {
 	binding := s.imports[target]
 
 	if receiver != nil {
+		if result, ok := f.processOrHandle(n, receiver, method, values); ok {
+			return result
+		}
+
 		if obj := f.object(receiver); obj != nil {
 			return f.method(obj, n, method, values)
 		}
@@ -463,8 +472,20 @@ func (f *frame) invoke(n *jsNode) string {
 		name = method
 	}
 
+	return f.invokeModule(n, target, module, method, name, args, values)
+}
+
+func (f *frame) invokeModule(n, target *jsNode, module, method, name string, args []*jsNode, values []string) string {
+	s := f.s
 	if module == "fs" && name == "open" && len(args) >= 3 {
 		return f.openCallback(n, args, values)
+	}
+
+	if module == "fs" && name == "close" {
+		f.access(n, name, values)
+		f.callbacksFor(n, module, method, args)
+
+		return ""
 	}
 
 	f.callbacksFor(n, module, method, args)
@@ -482,6 +503,14 @@ func (f *frame) dispatch(n, target *jsNode, module, name string, values []string
 	switch module {
 	case "fs", "fs/promises":
 		return f.access(n, name, values)
+	case "process":
+		if name == "chdir" {
+			return f.access(n, name, values)
+		}
+
+		if name == "cwd" {
+			return f.x.directoryOrigin()
+		}
 	case "url":
 		if name == "pathToFileURL" || name == "fileURLToPath" {
 			return f.x.combine(values...)
@@ -517,7 +546,7 @@ func (f *frame) follow(n *jsNode, s *script, fn *jsNode, args []string) string {
 func (f *frame) access(n *jsNode, name string, values []string) string {
 	name = strings.TrimSuffix(name, "Sync")
 	switch name {
-	case "read", "write", "readFile", "writeFile", "appendFile", "rename", "copyFile", "unlink", "rm", "rmdir", "mkdir", "readdir", "stat", "lstat", "realpath", "access", "open", "createReadStream", "createWriteStream", "truncate", "link", "symlink", "cp", "readlink", "chmod", "chown", "opendir", "ftruncate", "fstat":
+	case "chdir", "close", "fchmod", "fchown", "futimes", "utimes", "fsync", "fdatasync", "sync", "datasync", "readv", "writev", "read", "write", "readFile", "writeFile", "appendFile", "rename", "copyFile", "unlink", "rm", "rmdir", "mkdir", "readdir", "stat", "lstat", "realpath", "access", "open", "createReadStream", "createWriteStream", "truncate", "link", "symlink", "cp", "readlink", "chmod", "chown", "opendir", "ftruncate", "fstat":
 	default:
 		f.cause(n, "fs_operation")
 		return ""
@@ -542,9 +571,11 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 		}
 	}
 
+	f.lifecycle(n, &op, values)
+
 	op.Access = accessMode(name)
 	if !slices.ContainsFunc(f.x.tool.FileAccess, func(v report.FileAccess) bool {
-		return v.Location == op.Location && v.Operation == op.Operation && slices.Equal(v.Via, op.Via) && slices.Equal(v.Sources, op.Sources) && slices.Equal(v.Destinations, op.Destinations) && slices.Equal(v.Guards, op.Guards) && (v.Descriptor == op.Descriptor || v.Descriptor != nil && op.Descriptor != nil && *v.Descriptor == *op.Descriptor)
+		return slices.Equal(v.PriorClose, op.PriorClose) && slices.Equal(v.DirectoryChanges, op.DirectoryChanges) && v.Location == op.Location && v.Operation == op.Operation && slices.Equal(v.Via, op.Via) && slices.Equal(v.Sources, op.Sources) && slices.Equal(v.Destinations, op.Destinations) && slices.Equal(v.Guards, op.Guards) && (v.Descriptor == op.Descriptor || v.Descriptor != nil && op.Descriptor != nil && *v.Descriptor == *op.Descriptor)
 	}) {
 		f.x.tool.FileAccess = append(f.x.tool.FileAccess, op)
 	}
@@ -554,7 +585,7 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 			f.x.opened = map[string]report.SourceRef{}
 		}
 
-		key := "@" + identifierHash(op.Location.Path) + ":" + strconv.Itoa(op.Location.ByteStart)
+		key := "@" + identifierHash(fmt.Sprint(op.Location, op.Via))
 		f.x.opened[key] = op.Location
 
 		return f.x.combine(values[0], key)

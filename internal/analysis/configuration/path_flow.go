@@ -75,7 +75,7 @@ func (x *fsTrace) sources(value string) ([]string, string, *report.SourceRef) {
 func (x *fsTrace) handle(v string) bool { return strings.Contains(v, "@") }
 func isHandleOperation(m string) bool {
 	switch m {
-	case "read", "write", "readFile", "writeFile", "stat", "truncate", "chmod", "appendFile":
+	case "readv", "writev", "close", "utimes", "chown", "sync", "datasync", "createReadStream", "createWriteStream", "read", "write", "readFile", "writeFile", "stat", "truncate", "chmod", "appendFile":
 		return true
 	}
 
@@ -93,9 +93,9 @@ func preservesText(m string) bool {
 
 func accessMode(m string) string {
 	switch m {
-	case "read", "readFile", "readdir", "readlink", "createReadStream", "opendir":
+	case "readv", "read", "readFile", "readdir", "readlink", "createReadStream", "opendir":
 		return "read"
-	case "write", "writeFile", "appendFile", "truncate", "ftruncate", "createWriteStream", "mkdir":
+	case "writev", "write", "writeFile", "appendFile", "truncate", "ftruncate", "createWriteStream", "mkdir":
 		return "write"
 	case "rename", "link", "symlink", "cp", "copyFile":
 		return "transfer"
@@ -103,7 +103,13 @@ func accessMode(m string) string {
 		return "delete"
 	case "open":
 		return "flags_dependent"
-	case "chmod", "chown":
+	case "close":
+		return "release"
+	case "chdir":
+		return "working_directory"
+	case "utimes", "futimes":
+		return "metadata_write"
+	case "chmod", "chown", "fchmod", "fchown":
 		return "permissions"
 	default:
 		return "metadata"
@@ -130,7 +136,10 @@ func (f *frame) branch(n *jsNode) string {
 		f.negated = append(f.negated, false)
 	}
 
+	saved := f.x.forkLifecycle()
 	f.eval(n.Child("consequence"))
+	yesLife := f.x.forkLifecycle()
+	f.x.restoreLifecycle(saved)
 
 	var yesFields map[string]string
 	if f.instance != nil {
@@ -147,6 +156,7 @@ func (f *frame) branch(n *jsNode) string {
 	}
 
 	f.eval(n.Child("alternative"))
+	f.x.joinLifecycle(yesLife)
 	f.negated = negated
 	f.conditions = conditions
 

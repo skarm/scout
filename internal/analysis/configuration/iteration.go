@@ -18,6 +18,9 @@ func (x *fsTrace) solve(h handlerLink) {
 	x.recursive = map[visit]bool{}
 
 	for round := 0; round < 16; round++ {
+		x.cwd = ""
+		x.closed = nil
+		x.directories = nil
 		x.changed = false
 		x.memo = map[visit]callSummary{}
 

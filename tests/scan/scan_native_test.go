@@ -3215,3 +3215,19 @@ func TestMutatedBuiltinAndArrayCallback(t *testing.T) {
 		t.Fatal(reg)
 	}
 }
+
+func TestFileHandleLifetime(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});server.registerTool("t",{},async({dir,p})=>{process.chdir(dir);const h=await fs.open(p,"wx");await h.chmod(420);await h.close();await h.stat()})`
+	ops := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0].FileAccess
+	if len(ops) != 5 || ops[1].OpenAccess != "write" || len(ops[1].DirectoryChanges) != 1 || ops[3].Descriptor == nil || len(ops[4].PriorClose) != 1 {
+		t.Fatal(ops)
+	}
+}
+
+func TestFileBranchLifetime(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});import process from "node:process";server.registerTool("t",{},async({p})=>{const h=await fs.open(p,"r");if(flag){await h.close()}else{await h.stat()}process.chdir(p);await h.stat()})`
+	ops := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0].FileAccess
+	if len(ops) != 5 || len(ops[2].PriorClose) != 0 || ops[3].Operation != "chdir" || len(ops[4].PriorClose) != 1 {
+		t.Fatal(ops)
+	}
+}
