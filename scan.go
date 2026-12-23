@@ -362,7 +362,16 @@ func (s *Scanner) engineOptions(options targetSettings, slots chan struct{}) eng
 
 func (s *Scanner) describeAnalysis(analysis *report.Analysis, source *fetch.Provenance, captureErr error) {
 	analysis.Source = source
+
 	analysis.Inspection = s.InspectionPlan()
+	if a := analysis.Coverage.Assessment; a != nil {
+		for _, c := range analysis.Inspection.Checks {
+			if !c.Selected {
+				a.Disabled = append(a.Disabled, c.ID)
+			}
+		}
+	}
+
 	analysis.SchemaVersion = report.AnalysisSchema
 	analysis.EngineVersion = s.identity.Version
 	analysis.RulepackDigest = s.identity.RulepackDigest

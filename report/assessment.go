@@ -1,0 +1,104 @@
+package report
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Assessment separates successful execution from resolved analysis obligations.
+// Absent dimensions have no observations, never an implied completeness claim.
+type Assessment struct {
+	Dimensions    []Dimension   `json:"dimensions"`
+	Gaps          []AnalysisGap `json:"gaps,omitempty"`
+	Disabled      []string      `json:"disabled,omitempty"`
+	OmittedReview int           `json:"omitted_review,omitempty"`
+	Omitted       int           `json:"omitted,omitempty"`
+}
+
+// Dimension counts individual observations, not percentages of program behavior.
+type Dimension struct {
+	Area          string `json:"area"`
+	Completed     int    `json:"completed"`
+	Unresolved    int    `json:"unresolved"`
+	NotApplicable int    `json:"not_applicable"`
+}
+
+// AnalysisGap locates missing evidence without copying potentially sensitive values.
+type AnalysisGap struct {
+	Area   string `json:"area"`
+	Reason string `json:"reason"`
+	Check  string `json:"check,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Start  int    `json:"byte_start,omitempty"`
+	End    int    `json:"byte_end,omitempty"`
+	Review bool   `json:"review,omitempty"`
+}
+
+func (a *Assessment) dimension(area string) *Dimension {
+	for i := range a.Dimensions {
+		if a.Dimensions[i].Area == area {
+			return &a.Dimensions[i]
+		}
+	}
+
+	a.Dimensions = append(a.Dimensions, Dimension{Area: area})
+
+	return &a.Dimensions[len(a.Dimensions)-1]
+}
+
+// Observe records a resolved or inapplicable obligation.
+func (a *Assessment) Observe(area string, applicable bool) {
+	d := a.dimension(area)
+	if applicable {
+		d.Completed++
+	} else {
+		d.NotApplicable++
+	}
+}
+
+// Missing retains bounded evidence and counts all unresolved obligations.
+func (a *Assessment) Missing(g AnalysisGap) {
+	a.dimension(g.Area).Unresolved++
+	if len(a.Gaps) >= 1024 {
+		a.Omitted++
+		if g.Review {
+			a.OmittedReview++
+		}
+
+		return
+	}
+
+	a.Gaps = append(a.Gaps, g)
+}
+
+// NeedsReview disallows automatic admission on unresolved material operations.
+func (a *Assessment) NeedsReview() bool {
+	if a == nil {
+		return false
+	}
+
+	for _, g := range a.Gaps {
+		if g.Review {
+			return true
+		}
+	}
+
+	return a.OmittedReview > 0
+}
+
+func writeAssessment(b *strings.Builder, a *Assessment) {
+	if a == nil {
+		return
+	}
+
+	if len(a.Gaps) > 0 || a.Omitted > 0 {
+		_, _ = fmt.Fprintf(b, "Unresolved analysis obligations: %d (%d details omitted)\n", len(a.Gaps)+a.Omitted, a.Omitted+max(0, len(a.Gaps)-10))
+		for _, g := range a.Gaps[:min(len(a.Gaps), 10)] {
+			_, _ = fmt.Fprintf(b, "  %q %q %q [%d,%d)\n", g.Area, g.Reason, mdCode(g.Path), g.Start, g.End)
+		}
+	}
+
+	if len(a.Disabled) > 0 {
+		_, _ = fmt.Fprintf(b, "Unselected checks: %q\n", a.Disabled)
+	}
+}

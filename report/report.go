@@ -166,6 +166,7 @@ func terminal(w io.Writer, r Analysis, evaluation Evaluation) error {
 
 	_, _ = fmt.Fprintf(&b, "Completeness: %s\nFiles: %d captured; derived objects: %d; analyzed objects: %d (%d text)\nFindings: %d (%s)\n",
 		r.Coverage.Completeness, r.Coverage.CapturedFiles, len(r.Extraction.Objects), r.Coverage.AnalyzedObjects, r.Coverage.TextFiles, len(r.Findings), severitySummary(r.Findings))
+	writeAssessment(&b, r.Coverage.Assessment)
 	writeTerminalFindings(&b, r, evaluation)
 	writeTerminalSemantic(&b, r)
 	writeVulnerabilityExtras(&b, r, strconv.QuoteToASCII)

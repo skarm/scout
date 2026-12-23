@@ -243,7 +243,7 @@ func (out *outcome) recordLimit(id, path string, r check.Result) {
 
 	if r.BundleLimited && !out.bundleGapReported {
 		out.bundleGapReported = true
-		out.diagnostics = append(out.diagnostics, report.Diagnostic{Code: "bundle_flow_incomplete", Message: id + ": some cross-file bindings or destinations could not be resolved.", AffectsScope: true})
+		out.diagnostics = append(out.diagnostics, report.Diagnostic{Code: "bundle_flow_incomplete", Path: path, AnalyzerID: id, Message: id + ": some cross-file bindings or destinations could not be resolved.", AffectsScope: true})
 	}
 
 	if !r.Truncated {

@@ -50,6 +50,7 @@ func markdown(w io.Writer, r Analysis, evaluation Evaluation) error {
 	_, _ = fmt.Fprintf(&b, "Completeness: %s. Captured files: **%d**; derived objects: **%d**; analyzed objects: **%d** (**%d** text).\n\n",
 		mdCode(string(r.Coverage.Completeness)), r.Coverage.CapturedFiles, len(r.Extraction.Objects), r.Coverage.AnalyzedObjects, r.Coverage.TextFiles)
 	_, _ = fmt.Fprintf(&b, "Static findings: **%d** (%s).\n\n", len(r.Findings), severitySummary(r.Findings))
+	writeAssessment(&b, r.Coverage.Assessment)
 	writeMarkdownFindings(&b, r, evaluation)
 	writeMarkdownSemantic(&b, r)
 

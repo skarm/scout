@@ -28,6 +28,10 @@ func TestSavedReplayContract(t *testing.T) {
 		}
 	}
 	cases := map[string]func(*replaywire.Record){
+		"gap": func(r *replaywire.Record) {
+			r.Decision = report.Allow
+			r.Assessment = &report.Assessment{Omitted: 1, OmittedReview: 1}
+		},
 		"version":          func(r *replaywire.Record) { r.Version = "other" },
 		"empty_version":    func(r *replaywire.Record) { r.Version = "" },
 		"budget_zero":      func(r *replaywire.Record) { r.BudgetSeconds = 0 },

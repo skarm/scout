@@ -225,6 +225,7 @@ type TraceStep struct {
 // Diagnostic records an analysis condition and whether it leaves a gap in the
 // selected scope.
 type Diagnostic struct {
+	AnalyzerID string `json:"analyzer_id,omitempty"`
 	// Code is a stable machine-readable condition identifier.
 	Code string `json:"code"`
 	// Path identifies the affected inventory object, when the diagnostic is
@@ -326,6 +327,7 @@ type Check struct {
 // Coverage records execution and file coverage for the selected inspection
 // plan.
 type Coverage struct {
+	Assessment *Assessment `json:"assessment,omitempty"`
 	// AnalyzedObjects counts objects included in analysis.
 	AnalyzedObjects int `json:"analyzed_objects"`
 	// Completeness records coverage of the selected work, independently of

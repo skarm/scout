@@ -257,6 +257,7 @@ func (run *execution) finish() (report.Analysis, error) {
 	})
 
 	reduceCoverage(run.ctx, r)
+	assess(r)
 
 	return *r, run.ctx.Err()
 }

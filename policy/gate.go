@@ -293,6 +293,10 @@ func (g *Gate) evaluateTarget(target report.TargetResult, now time.Time, result 
 }
 
 func (g *Gate) evaluateScope(analysis report.Analysis, result *gateEvaluation) {
+	if analysis.Coverage.Assessment.NeedsReview() {
+		result.review("unresolved_analysis_obligations")
+	}
+
 	if g.options.Scope == ConservativeScope {
 		for _, diagnostic := range analysis.Diagnostics {
 			if !diagnostic.AffectsScope && strings.HasSuffix(diagnostic.Code, "_semantics_limited") {

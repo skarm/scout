@@ -100,3 +100,29 @@ func TestSkippedHookSourceDoesNotInventParserOrAnalyzerGaps(t *testing.T) {
 		t.Fatalf("lost missing checks for a captured file: %v", gaps)
 	}
 }
+
+func TestAssessmentDistinguishesResolutionFromExecution(t *testing.T) {
+	var r report.Analysis
+	r.Dependencies.Declarations = []report.Dependency{{VersionSemantics: report.VersionUnresolved, Source: report.SourceRef{Path: "package.json", ByteStart: 9, ByteEnd: 13}}}
+	r.Coverage.Files = []report.FileCoverage{{Path: "package.json", ReadStatus: report.CaptureCaptured, Units: []report.UnitCoverage{{Status: report.UnitParsedLimited}}}}
+	r.Coverage.Checks = []report.Check{{AnalyzerID: "test", Status: report.OutcomeNotApplicable}}
+	assess(&r)
+	a := r.Coverage.Assessment
+	if len(a.Gaps) != 1 || a.Gaps[0].Start != 9 || a.NeedsReview() {
+		t.Fatalf("incorrect declaration gap: %+v", a)
+	}
+	a.Missing(report.AnalysisGap{Area: "data_flow", Reason: "unresolved_operation", Review: true})
+	if !a.NeedsReview() {
+		t.Fatal("material gap allowed")
+	}
+}
+
+func TestAssessmentDetectsAbsentRuleOutcome(t *testing.T) {
+	var r report.Analysis
+	r.Validation.Tasks = []report.AnalysisTask{{ID: "task", Required: true, AnalyzerID: "rule"}}
+	assess(&r)
+	a := r.Coverage.Assessment
+	if !a.NeedsReview() || len(a.Gaps) != 1 || a.Gaps[0].Check != "rule" {
+		t.Fatalf("missing rule lost: %+v", a)
+	}
+}

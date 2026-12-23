@@ -470,3 +470,18 @@ func TestPolicyConfiguredWireIdentity(t *testing.T) {
 		t.Fatalf("configured policy identity changed: %s", g.Digest())
 	}
 }
+
+func TestMaterialObligationRequiresReviewEvenForSelectedScope(t *testing.T) {
+	run := gateRun(t, report.Low)
+	a := &report.Assessment{}
+	run.Targets[0].Analysis.Coverage.Assessment = a
+	gate := newGate(t, policy.Options{FailAt: report.High, Scope: policy.SelectedScope})
+	a.Missing(report.AnalysisGap{Area: "resolution", Reason: "unresolved_version"})
+	if got := gate.Evaluate(sealGateRun(t, run), gateTime()); got.Decision != report.Allow {
+		t.Fatalf("informational gap blocked: %+v", got)
+	}
+	a.Missing(report.AnalysisGap{Area: "data_flow", Reason: "unresolved_operation", Review: true})
+	if got := gate.Evaluate(sealGateRun(t, run), gateTime()); got.Decision != report.Review {
+		t.Fatalf("material gap allowed: %+v", got)
+	}
+}

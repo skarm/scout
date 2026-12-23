@@ -32,6 +32,7 @@ const (
 )
 
 type Record struct {
+	Assessment    *report.Assessment  `json:"assessment,omitempty"`
 	ID            string              `json:"id"`
 	Version       string              `json:"version"`
 	BudgetSeconds int                 `json:"budget_seconds"`
@@ -77,6 +78,10 @@ func InputRefusal(code string) bool {
 func (r Record) Validate(version string) error {
 	if err := r.validateIdentity(version); err != nil {
 		return err
+	}
+
+	if r.Decision == report.Allow && r.Assessment.NeedsReview() {
+		return errors.New("material analysis gap allowed")
 	}
 
 	if err := r.validateOutcome(); err != nil {

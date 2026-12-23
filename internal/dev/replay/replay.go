@@ -539,6 +539,8 @@ func acceptRun(answer *result, run report.Run, gate *policy.Gate) {
 func acceptAnalysis(answer *result, target report.TargetResult) {
 	analysis := target.Analysis
 
+	answer.Assessment = analysis.Coverage.Assessment
+
 	answer.Coverage, answer.Findings = analysis.Coverage.Completeness, analysis.Findings
 	if target.State == report.RunCancelled && answer.Coverage == "" {
 		answer.Coverage = report.Failed
