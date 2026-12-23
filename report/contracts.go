@@ -198,6 +198,8 @@ type SignatureSpan struct {
 // SignatureMatch records a named signature and the source intervals that
 // matched it.
 type SignatureMatch struct {
+ // View names the static transformation. Spans always address the original input.
+ View string `json:"view,omitempty"`
 	// Rule names the signature whose condition matched the scanned object.
 	Rule string `json:"rule"`
 	// Category is the category assigned to the matching signature.

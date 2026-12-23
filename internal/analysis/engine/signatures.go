@@ -43,7 +43,7 @@ func SignatureRules() []report.Rule {
 
 		out = append(out, report.Rule{
 			ID:          x.id,
-			Version:     "7",
+			Version:     "8",
 			Title:       x.title,
 			Description: x.title,
 			Severity:    severity,
@@ -86,10 +86,14 @@ func applySignatures(ctx context.Context, r *report.Analysis, docs []document.Fi
 		return
 	}
 
+	if err == nil {
+		inspectSignatureViews(ctx, &r.Signatures, docs, o, runtime)
+	}
+
 	rules := SignatureRules()
 	r.Rules = append(r.Rules, rules...)
 
-	partial := err != nil || out.Completeness != string(report.Complete)
+	partial := err != nil || r.Signatures.Completeness != string(report.Complete)
 	filesDone, findings := 0, 0
 
 	for i := range r.Signatures.Outcomes {
