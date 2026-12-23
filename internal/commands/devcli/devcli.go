@@ -29,10 +29,12 @@ func Run(ctx context.Context, args []string, out, diag io.Writer) int {
 	out = output.CheckedWriter(out)
 
 	if len(args) == 0 {
-		return failure(diag, errors.New("usage: scout-dev evaluate|hook-scenarios|corpus collect|corpus review-template|releasecheck|<maintenance-command> [flags]"))
+		return failure(diag, errors.New("usage: scout-dev pack validate|pack test|pack diff|evaluate|hook-scenarios|corpus collect|corpus review-template|releasecheck|<maintenance-command> [flags]"))
 	}
 
 	switch args[0] {
+	case "pack":
+		return qualityCommand(ctx, args[1:], out, diag)
 	case "provenance":
 		return provenanceCommand(ctx, args[1:], out, diag)
 	case "replay":

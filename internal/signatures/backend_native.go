@@ -55,6 +55,10 @@ func Backend() Capability {
 }
 
 func compileRules(ctx context.Context, source string) (compiledEngine, error) {
+	return compileInventory(ctx, source, nil)
+}
+
+func compileInventory(ctx context.Context, source string, info *Inventory) (compiledEngine, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
@@ -69,9 +73,23 @@ func compileRules(ctx context.Context, source string) (compiledEngine, error) {
 		return nil, e
 	}
 
+	if info != nil {
+		for _, w := range compiler.Warnings() {
+			info.WarningCodes = append(info.WarningCodes, w.Code)
+		}
+	}
+
 	rules, e := buildNativeRules(compiler)
 	if e != nil {
 		return nil, e
+	}
+
+	if info != nil {
+		for _, rule := range rules.Slice() {
+			info.Rules = append(info.Rules, rule.Identifier())
+		}
+
+		slices.Sort(info.Rules)
 	}
 
 	return ownNativeRules(rules)
