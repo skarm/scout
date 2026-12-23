@@ -47,6 +47,7 @@ type bundleScope struct {
 	hosts          map[string]struct{}
 }
 type bundleAnalysis struct {
+	forwardDepth      int
 	projects          *tsconfig.Index
 	ctx               context.Context
 	docs              map[string]document.File

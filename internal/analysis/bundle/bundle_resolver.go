@@ -189,6 +189,12 @@ func (b *bundleAnalysis) resolverWrite(p *bundleProgram, n *bundleNode, env map[
 		return bundleValue{}
 	}
 
+	if (p.language == language.JavaScript || p.language == language.TypeScript) && (receiver.name == "module" || receiver.name == "module.exports" || receiver.name == "exports") {
+		if b.commonWrite(p, receiver.name, property, value, known, env["*conditional*"].branch != nil) {
+			return value
+		}
+	}
+
 	if receiver.methods != nil && receiver.fields != nil {
 		b.writeClassMember(receiver, property, known, value, env["*conditional*"].branch != nil, depth)
 

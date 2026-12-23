@@ -37,6 +37,7 @@ const (
 	nodeAssignGroup   = "parallel-assign"
 	nodeDeclare       = "declare-if-absent"
 	nodeMutate        = "compound-write"
+	nodeNumericIndex  = "numericIndex"
 	nodeIndex         = "index"
 	nodeMember        = "member"
 	nodeCall          = "call"
@@ -91,6 +92,7 @@ type bundleImport struct {
 	local          bool
 }
 type bundleFunction struct {
+	async      bool
 	getter     bool
 	references map[string]bool
 	program    *bundleProgram
@@ -111,6 +113,10 @@ type bundlePythonParameters struct {
 	required                   []bool
 }
 type bundleProgram struct {
+	forwarding                map[string]bundleImport
+	forwardingActive          map[bundleImport]bool
+	commonReplaced            bool
+	common                    *bundleValue
 	file, language, pkg       string
 	unit                      document.Unit
 	imports                   map[string]bundleImport
@@ -756,7 +762,9 @@ func (b *bundleAnalysis) scriptExpression(p *bundleProgram, n *scriptsyntax.Node
 		out.children = []*bundleNode{child(n.Child(scriptsyntax.FieldObject))}
 	case scriptsyntax.KindSubscriptExpression:
 		out.kind = nodeIndex
+
 		out.children = []*bundleNode{child(n.Child(scriptsyntax.FieldObject)), child(n.Child(scriptsyntax.FieldIndex))}
+		scriptIndex(p, n, out)
 	case scriptsyntax.KindCallExpression, scriptsyntax.KindNewExpression:
 		return b.scriptCallNode(p, n, out, depth)
 	case scriptsyntax.KindReturnStatement, scriptsyntax.KindExpressionStatement:
@@ -1360,7 +1368,7 @@ func (b *bundleAnalysis) scriptModuleSpecifier(p *bundleProgram, n *scriptsyntax
 }
 
 func (b *bundleAnalysis) scriptFunction(p *bundleProgram, n *scriptsyntax.Node, depth int) *bundleFunction {
-	fn := &bundleFunction{nested: p.buildingFunction > 0 || len(p.scriptScopes) > 0, program: p, name: scriptText(p, n.Child(scriptsyntax.FieldName)), locals: map[string]bool{}}
+	fn := &bundleFunction{async: scriptAsync(n), nested: p.buildingFunction > 0 || len(p.scriptScopes) > 0, program: p, name: scriptText(p, n.Child(scriptsyntax.FieldName)), locals: map[string]bool{}}
 	if fn.nested || n.Kind != scriptsyntax.KindFunctionDeclaration {
 		fn.self = fn.name
 		// This key cannot collide with a source-level identifier. Expressions
@@ -1493,4 +1501,11 @@ func (b *bundleAnalysis) pythonComprehension(p *bundleProgram, n *frontend.Node,
 	}
 
 	return out
+}
+
+func scriptIndex(p *bundleProgram, n *scriptsyntax.Node, out *bundleNode) {
+	if idx := n.Child(scriptsyntax.FieldIndex); idx != nil && idx.Kind == scriptsyntax.KindNumber && out.children[1] != nil {
+		out.children[1].kind = nodeNumericIndex
+		out.children[1].text = scriptText(p, idx)
+	}
 }

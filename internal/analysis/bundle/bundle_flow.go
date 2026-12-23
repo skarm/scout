@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/skarm/scout/internal/analysis/check"
@@ -23,6 +24,7 @@ const (
 )
 
 type bundleValue struct {
+	promise           *promiseValue
 	branch            *bundleNode // Set only on the conditional scope marker.
 	fields            map[string]bundleValue
 	closure           map[string]bundleValue
@@ -175,7 +177,7 @@ func (b *bundleAnalysis) localModule(p *bundleProgram, imp bundleImport) *bundle
 
 		if path.Ext(rel) == "" {
 			for _, ext := range []string{".js", ".ts", ".mjs", ".mts", ".tsx", ".jsx"} {
-				candidates = append(candidates, rel+ext)
+				candidates = append(candidates, rel+ext, path.Join(rel, "index"+ext))
 			}
 		}
 	}
@@ -263,6 +265,10 @@ func (b *bundleAnalysis) importValue(p *bundleProgram, imp bundleImport) bundleV
 
 func (b *bundleAnalysis) exportValue(p *bundleProgram, name string) bundleValue {
 	if p.language == language.Python || p.language == language.JavaScript || p.language == language.TypeScript {
+		if imp, ok := p.forwarding[name]; ok {
+			return b.forwardValue(p, imp)
+		}
+
 		binding, ok := name, p.language == language.Python
 		if !ok {
 			binding, ok = p.exports[name]
@@ -546,6 +552,22 @@ func (b *bundleAnalysis) evalValueNode(p *bundleProgram, n *bundleNode, env map[
 		for _, child := range n.children {
 			v = mergeBundleValue(v, b.eval(p, child, env, depth+1))
 		}
+	}
+
+	if n.kind == nodeAwait && v.promise != nil {
+		if v.promise.failure != nil && b.handler != nil {
+			b.handler.value = mergeBundleValue(b.handler.value, *v.promise.failure)
+		}
+
+		if v.promise.rejected {
+			if b.handler != nil {
+				b.handler.value = mergeBundleValue(b.handler.value, v.promise.payload)
+			}
+
+			return bundleValue{thrown: true}
+		}
+
+		v = v.promise.payload
 	}
 
 	v.returned = n.kind == nodeReturn
@@ -1051,7 +1073,17 @@ func (b *bundleAnalysis) evalCall(p *bundleProgram, n *bundleNode, env map[strin
 			v.refs = append(slices.Clone(v.refs), ref)
 		}
 
+		if callee.function.async {
+			return promised(v, v.thrown)
+		}
+
 		return v
+	}
+
+	if p.language == language.JavaScript || p.language == language.TypeScript {
+		if v, handled := b.promiseCall(callee, args, depth, ref); handled {
+			return v
+		}
 	}
 
 	result := b.externalCall(p, n, callee, args, ref)
@@ -1131,6 +1163,14 @@ func (b *bundleAnalysis) requireValue(p *bundleProgram, specifier string) bundle
 		local:  strings.HasPrefix(specifier, "."),
 	}
 	if target := b.localModule(p, imp); target != nil {
+		if !target.initializing {
+			b.initializeProgram(target)
+
+			if target.common != nil && !target.failed {
+				return *target.common
+			}
+		}
+
 		return bundleValue{module: target}
 	}
 
@@ -1251,6 +1291,13 @@ func (b *bundleAnalysis) evalMember(p *bundleProgram, n *bundleNode, env map[str
 
 	property := n.name
 	if n.kind == nodeIndex {
+		if v.items != nil && len(n.children) > 1 && n.children[1] != nil && n.children[1].kind == nodeNumericIndex {
+			i, e := strconv.Atoi(n.children[1].text)
+			if e == nil && i >= 0 && i < len(v.items) {
+				return v.items[i]
+			}
+		}
+
 		key := child(1)
 		if !key.known {
 			if v.hasCallableIdentity() {
@@ -1546,6 +1593,10 @@ func (b *bundleAnalysis) networkArgument(p *bundleProgram, args []bundleValue, i
 }
 
 func (b *bundleAnalysis) memberValue(p *bundleProgram, n *bundleNode, v bundleValue, property string) bundleValue {
+	if v.promise != nil && promiseMethod(property) {
+		return bundleValue{name: property, promise: v.promise}
+	}
+
 	if v.request != nil {
 		switch property {
 		case "add_header", "add_unredirected_header":

@@ -9,7 +9,7 @@ import (
 
 func (b *bundleAnalysis) scriptExport(p *bundleProgram, n *scriptsyntax.Node, out *bundleNode, depth int) *bundleNode {
 	if n.Child(scriptsyntax.FieldSource) != nil {
-		b.gap = errors.New("script bundle re-exports are unresolved")
+		b.forwardExports(p, n)
 		return nil
 	}
 
