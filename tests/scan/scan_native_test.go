@@ -118,7 +118,7 @@ rule OperatorCritical { meta: severity="critical" strings:$s="OPERATOR_CRITICAL"
 					continue
 				}
 				found++
-				if finding.Severity != tc.severity || finding.RuleID != tc.group || finding.RuleVersion != "7" || !strings.Contains(finding.Message, tc.message) {
+				if finding.Severity != tc.severity || finding.RuleID != tc.group || finding.RuleVersion != "8" || !strings.Contains(finding.Message, tc.message) {
 					t.Fatalf("wrong signature assessment: %+v", finding)
 				}
 				if finding.Location.ByteEnd <= finding.Location.ByteStart || finding.Evidence.SpanSHA256 == "" {
@@ -2010,7 +2010,7 @@ func TestSignaturesKeepAttacksBlocked(t *testing.T) {
 					continue
 				}
 				found = true
-				if finding.Severity != tc.severity || finding.RuleVersion != "7" || finding.Evidence.SpanSHA256 == "" {
+				if finding.Severity != tc.severity || finding.RuleVersion != "8" || finding.Evidence.SpanSHA256 == "" {
 					t.Fatalf("wrong assessment or lost evidence: %+v", finding)
 				}
 			}
