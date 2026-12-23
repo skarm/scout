@@ -73,18 +73,19 @@ type scope struct {
 	values  map[string]*jsNode
 }
 type script struct {
-	direct   map[*jsNode]bool
-	root     *jsNode
-	inParams map[*jsNode]bool
-	ctx      context.Context
-	d        document.File
-	u        document.Unit
-	r        *Registrations
-	scopes   map[*jsNode]*scope
-	imports  map[*jsNode]string
-	calls    []*jsNode
-	seen     map[*jsNode]map[string]report.SourceRef
-	left     int
+	flow      *scriptsyntax.Flow
+	resolving map[*jsNode]bool
+	root      *jsNode
+	inParams  map[*jsNode]bool
+	ctx       context.Context
+	d         document.File
+	u         document.Unit
+	r         *Registrations
+	scopes    map[*jsNode]*scope
+	imports   map[*jsNode]string
+	calls     []*jsNode
+	seen      map[*jsNode]map[string]report.SourceRef
+	left      int
 }
 
 func SourceTools(ctx context.Context, docs []document.File, checks []check.Analyzer, quota uint64, extraction report.ExtractionReport) Registrations {
@@ -224,20 +225,6 @@ func (s *script) index(n *jsNode, sc *scope) {
 
 	if n.Kind == "function_declaration" {
 		sc.values[s.text(n.Child("name"))] = n
-	}
-
-	if n.Kind == "program" || n.Kind == "statement_block" {
-		for _, stmt := range n.Children {
-			if stmt.Kind == "expression_statement" {
-				if c := firstJS(stmt); c != nil && c.Kind == "assignment_expression" {
-					if s.direct == nil {
-						s.direct = map[*jsNode]bool{}
-					}
-
-					s.direct[c] = true
-				}
-			}
-		}
 	}
 
 	switch n.Kind {
@@ -380,6 +367,50 @@ func (s *script) receiver(fn *jsNode) *jsNode {
 	}
 
 	server := s.resolve(fn.Child("object"))
+	if server == nil {
+		return s.possibleServer(fn.Child("object"))
+	}
+
+	return s.server(server)
+}
+
+func (s *script) possibleServer(use *jsNode) *jsNode {
+	if use == nil || use.Kind != "identifier" {
+		return nil
+	}
+
+	name := s.text(use)
+	for sc := s.scopes[use]; sc != nil; sc = sc.parent {
+		initial, ok := sc.values[name]
+		if !ok {
+			continue
+		}
+
+		if len(sc.changed[name]) == 0 {
+			return nil
+		}
+
+		if v := s.server(s.resolve(initial)); v != nil {
+			return v
+		}
+
+		for _, w := range sc.changed[name] {
+			if !s.step() {
+				return nil
+			}
+
+			if v := s.server(s.resolve(w.Child("right"))); v != nil {
+				return v
+			}
+		}
+
+		break
+	}
+
+	return nil
+}
+
+func (s *script) server(server *jsNode) *jsNode {
 	if server == nil || server.Kind != "new_expression" {
 		return nil
 	}
@@ -525,25 +556,60 @@ func (s *script) binding(n *jsNode) *jsNode {
 			continue
 		}
 
-		for _, change := range sc.changed[name] {
-			if !s.step() {
-				return nil
-			}
-
-			if change.End > n.Start {
-				continue
-			}
-
-			if s.scopes[change] != sc || !s.direct[change] {
-				s.gap(n, "reassigned_binding")
-				return nil
-			}
-
-			v = change.Child("right")
+		if len(sc.changed[name]) == 0 {
+			return v
 		}
 
-		return v
+		return s.reaching(n, v, sc.changed[name])
 	}
 
 	return nil
+}
+
+func (s *script) reaching(n, initial *jsNode, writes []*jsNode) *jsNode {
+	if s.flow == nil {
+		s.flow = scriptsyntax.NewFlow(s.root, s.step)
+		s.resolving = map[*jsNode]bool{}
+	}
+
+	if s.resolving[n] || len(s.resolving) >= 32 {
+		return nil
+	}
+
+	s.resolving[n] = true
+	defer delete(s.resolving, n)
+
+	defs, ok := s.flow.Reaching(n, writes)
+	if !ok {
+		s.gap(n, "binding_flow_unknown")
+		return nil
+	}
+
+	var result *jsNode
+
+	for i, w := range defs {
+		v := initial
+		if w != nil {
+			v = w.Child("right")
+		}
+
+		if len(defs) == 1 {
+			return v
+		}
+
+		v = s.resolve(v)
+		if v == nil {
+			s.gap(n, "ambiguous_binding")
+			return nil
+		}
+
+		if i > 0 && v != result && !(result != nil && v.Kind == "string" && result.Kind == "string" && s.key(v) == s.key(result)) {
+			s.gap(n, "ambiguous_binding")
+			return nil
+		}
+
+		result = v
+	}
+
+	return result
 }

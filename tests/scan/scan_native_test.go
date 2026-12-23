@@ -2912,3 +2912,19 @@ func TestHostDeclarationEvidence(t *testing.T) {
 		t.Fatal("host fields exposed")
 	}
 }
+
+func TestRegistrationControlFlow(t *testing.T) {
+	s := nativeScanner(t)
+	for _, tc := range []struct {
+		body  string
+		count int
+	}{
+		{"do {try{break}finally{x=a}}while(false)", 1}, {"if(flag){x=a}else{x=a}", 1}, {"if(flag){x=a}else{return}", 1}, {"x=a;while(flag){x=a}", 1}, {"switch(k){case 1:x=a;break;default:x=a;}", 1}, {"try{x=a;work()}catch(e){x=a}finally{x=a}", 1}, {"x=a;if(flag){x=other}", 1}, {"x=other", 0},
+	} {
+		files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";function build(){const a=new McpServer({});let x;` + tc.body + `;x.registerTool("tool",{},()=>{});}`}
+		a := scanNativeFiles(t, s, files).Targets[0].Analysis.Coverage.Assessment
+		if len(a.Registrations) != tc.count {
+			t.Errorf("%s got %d gaps %v", tc.body, len(a.Registrations), a.Gaps)
+		}
+	}
+}
