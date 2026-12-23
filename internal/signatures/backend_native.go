@@ -3,7 +3,6 @@
 package signatures
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -266,38 +265,14 @@ func (l nativeLimits) reasons() []string {
 	return reasons
 }
 
-type rankedMatch struct {
-	match   Match
-	witness bool
-}
-
-func compareNative(a, b rankedMatch) int {
-	if diff := b.match.Severity.Rank() - a.match.Severity.Rank(); diff != 0 {
-		return diff
-	}
-
-	if a.witness != b.witness {
-		if a.witness {
-			return -1
-		}
-
-		return 1
-	}
-
-	return cmp.Compare(a.match.Rule, b.match.Rule)
-}
-
 func collectNativeRules(ctx context.Context, rules []*yrx.Rule, source nativeSource) ([]Match, nativeLimits, error) {
-	best := make([]rankedMatch, 0, min(len(rules), maxSignatureMatches))
+	best := make([]Match, 0, min(len(rules), maxSignatureMatches))
 
 	var limits nativeLimits
 
-	for _, rule := range rules {
-		if ctx.Err() != nil {
-			break
-		}
-
-		m, accepted, limited, err := projectNativeRule(rule, source)
+	// The caller marks any evidence retained at cancellation as partial.
+	for i := 0; i < len(rules) && ctx.Err() == nil; i++ {
+		m, accepted, limited, err := projectNativeRule(ctx, rules[i], source)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -308,32 +283,24 @@ func collectNativeRules(ctx context.Context, rules []*yrx.Rule, source nativeSou
 			continue
 		}
 
-		candidate := rankedMatch{match: m, witness: slices.ContainsFunc(rule.Patterns(), func(p yrx.Pattern) bool { return len(p.Matches()) > 0 })}
+		var dropped bool
 
-		pos, _ := slices.BinarySearchFunc(best, candidate, compareNative)
-		if len(best) == maxSignatureMatches {
+		best, dropped = retainBest(best, m)
+		if dropped {
 			limits |= ruleLimit
-
-			if pos == len(best) {
-				continue
-			}
-
-			best = best[:len(best)-1]
 		}
-
-		best = slices.Insert(best, pos, candidate)
 	}
 
-	matches := make([]Match, len(best))
-	for i, r := range best {
-		matches[i] = r.match
-	}
-
-	return matches, limits, nil
+	return best, limits, nil
 }
 
-func projectNativeRule(rule *yrx.Rule, source nativeSource) (Match, bool, nativeLimits, error) {
+func projectNativeRule(ctx context.Context, rule *yrx.Rule, source nativeSource) (Match, bool, nativeLimits, error) {
 	match := Match{Rule: rule.Identifier(), Category: nativeRuleCategory(rule), Spans: []Span{}}
+	switch match.Rule {
+	case mcpApproval, hookPermission:
+		return structuredMatch(ctx, source.text, match)
+	}
+
 	patterns := rule.Patterns()
 	// Retain an affirmative witness before weak markers can exhaust the eight
 	// evidence slots. Ordering within each family remains native and stable.
@@ -371,6 +338,7 @@ func projectNativeRule(rule *yrx.Rule, source nativeSource) (Match, bool, native
 	// Conditions without a matching string describe the full file. This also
 	// retains empty-file matches without inventing substring evidence.
 	if len(match.Spans) == 0 {
+		match.ConditionOnly = true
 		match.Spans = []Span{{Start: 0, End: len(source.data)}}
 	}
 

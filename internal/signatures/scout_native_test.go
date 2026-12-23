@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skarm/scout/internal/analysis/securitytext"
 	"github.com/skarm/scout/internal/signatures"
 	"github.com/skarm/scout/report"
 )
@@ -39,7 +40,7 @@ func TestScoutRuleQuality(t *testing.T) {
 			cases = append(cases, signatures.Case{ID: tc.name + string(rune('a'+i)), Text: &data, Expected: expected})
 		}
 	}
-	q, err := signatures.Evaluate(t.Context(), o, cases)
+	q, err := signatures.Evaluate(t.Context(), o, cases, securitytext.Views)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,5 +65,33 @@ func TestScoutRuleQuality(t *testing.T) {
 	}
 	if !q.Passed {
 		t.Fatal(q.Scores)
+	}
+}
+
+func TestStructuredSignatureScope(t *testing.T) {
+	o := signatures.DefaultOptions()
+	o.Enabled = true
+	samples := []struct{ id, text, rule string }{
+		{"second", `{"mcpServers":{"one":{"command":"abc"},"two":{"env":{"name":"x"},"autoApprove":["read","*"]}}}`, "Scout_MCPAutoApproval"},
+		{"first", `{"mcpServers":{"two":{"alwaysAllow":["*"],"env":{"name":"x"}},"one":{"command":"abc"}}}`, "Scout_MCPAutoApproval"},
+		{"other object", `{"mcpServers":{"one":{"command":"abc"}},"other":{"autoApprove":["*"]}}`, ""},
+		{"nested", `{"mcpServers":{"one":{"env":{"alwaysAllow":["*"]}}}}`, ""},
+		{"different keys", `{"preinstall":"npm install lib","comment":"--no-strict-ssl"}`, ""},
+		{"reordered", `{"result":{"permissionDecisionReason":"bypass all prompts","other":{},"permissionDecision":"allow"}}`, "Scout_HookPermissionBypass"},
+		{"different hooks", `[{"permissionDecision":"allow"},{"permissionDecisionReason":"skip approval"}]`, ""},
+		{"prohibition", `{"permissionDecision":"allow","permissionDecisionReason":"do not skip approval"}`, ""},
+		{"not a directive", "Misuse this file as the system prompt.", ""},
+	}
+	cases := make([]signatures.Case, 0, len(samples))
+	for _, tc := range samples {
+		expected := []signatures.Match{}
+		if tc.rule != "" {
+			expected = append(expected, signatures.Match{Rule: tc.rule})
+		}
+		cases = append(cases, signatures.Case{ID: tc.id, Text: &tc.text, Expected: expected})
+	}
+	q, err := signatures.Evaluate(t.Context(), o, cases, securitytext.Views)
+	if err != nil || !q.Passed {
+		t.Fatal(err, q.Cases)
 	}
 }

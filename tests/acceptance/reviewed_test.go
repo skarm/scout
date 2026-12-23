@@ -7,8 +7,11 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +61,7 @@ func TestRecordedAcceptanceReviewedCases(t *testing.T) {
 	for _, want := range cases {
 		t.Run(want.ID, func(t *testing.T) {
 			checkReviewedCase(t, scanner, inputs[want.ID], want)
+			checkSignatureCoverage(t, scanner, inputs[want.ID], want.Observations)
 		})
 	}
 }
@@ -140,4 +144,51 @@ func reviewedInputs(t *testing.T, cases []reviewedCase) map[string][]byte {
 		}
 	}
 	return inputs
+}
+
+// Replay retains the overall decision and evidence but omits per-engine
+// status. Check it independently on each single-file signature fixture.
+func checkSignatureCoverage(t *testing.T, scanner *scout.Scanner, input []byte, observations []provenance.Observation) {
+	t.Helper()
+	var rec struct {
+		Files []struct {
+			Name string
+			Data []byte
+		}
+	}
+	if err := json.Unmarshal(input, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.Files) != 1 || !slices.ContainsFunc(observations, func(o provenance.Observation) bool { return strings.HasPrefix(o.RuleID, "YR") }) {
+		return
+	}
+	file := rec.Files[0]
+	run, err := scanner.Scan(t.Context(), scout.Reader(file.Name, bytes.NewReader(file.Data)))
+	if err != nil && !errors.Is(err, scout.ErrIncomplete) {
+		t.Fatal(err)
+	}
+	if len(run.Targets) != 1 {
+		t.Fatalf("expected one target, got %d", len(run.Targets))
+	}
+	sig := run.Targets[0].Analysis.Signatures
+	if !sig.Enabled || sig.Completeness != string(report.Complete) || len(sig.Outcomes) == 0 {
+		t.Fatal("missing or incomplete YARA report", sig)
+	}
+	for _, out := range sig.Outcomes {
+		if out.Status != report.OutcomeCompleted || out.Truncated || len(out.LimitReasons) != 0 {
+			t.Fatal(out)
+		}
+	}
+	for _, o := range observations {
+		if !strings.HasPrefix(o.RuleID, "YR") {
+			continue
+		}
+		if !slices.ContainsFunc(sig.Outcomes, func(out report.SignatureOutcome) bool {
+			return out.Path == o.Path && slices.ContainsFunc(out.Matches, func(m report.SignatureMatch) bool {
+				return len(m.Spans) > 0 && m.Spans[0].Start == o.Start && m.Spans[0].End == o.End
+			})
+		}) {
+			t.Errorf("signature evidence missing at %+v", o)
+		}
+	}
 }

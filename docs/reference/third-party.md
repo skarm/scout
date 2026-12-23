@@ -11,7 +11,7 @@ Pinned modules and checksums are listed in [go.mod](../../go.mod) and [go.sum](.
 
 ## Native dependencies
 
-Full builds use Tree-sitter and YARA-X C API 1.22.0.
+Full builds use Tree-sitter and YARA-X C API 1.25.0.
 See [build preparation](../development/native-build.md).
 `internal/syntax/treeparse/tree_sitter_api.h` is copied unchanged from go-tree-sitter
 v0.25.0 and covered by `licenses/go-tree-sitter-MIT.txt`.

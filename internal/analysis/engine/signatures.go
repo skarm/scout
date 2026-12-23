@@ -2,13 +2,14 @@ package engine
 
 import (
 	"context"
+	"slices"
 
 	"github.com/skarm/scout/internal/analysis/check"
 	"github.com/skarm/scout/internal/analysis/document"
 	"github.com/skarm/scout/internal/capture/artifact"
-	"github.com/skarm/scout/knowledge"
-
 	"github.com/skarm/scout/internal/signatures"
+	"github.com/skarm/scout/internal/syntax/source"
+	"github.com/skarm/scout/knowledge"
 	"github.com/skarm/scout/report"
 )
 
@@ -87,7 +88,16 @@ func applySignatures(ctx context.Context, r *report.Analysis, docs []document.Fi
 	}
 
 	if err == nil {
-		inspectSignatureViews(ctx, &r.Signatures, docs, o, runtime)
+		signatures.InspectViews(ctx, &r.Signatures, inputs, o, runtime, func(i int) ([]source.View, bool) {
+			normalized := docs[i].SecurityViews()
+
+			views := make([]source.View, len(normalized))
+			for j, v := range normalized {
+				views[j] = v.View
+			}
+
+			return views, slices.ContainsFunc(docs[i].Diagnostics(), func(d report.Diagnostic) bool { return d.Code == "security_reconstruction_limit" })
+		})
 	}
 
 	rules := SignatureRules()
@@ -182,7 +192,7 @@ func collectSignatureMatches(step signatures.Outcome, byPath map[string]document
 		// A complete YARA-X condition is supported by all reported string spans, not
 		// by pretending that one substring independently establishes that condition.
 		match, valid := signatureMatch(doc, step, m)
-		match.Severity = m.Severity
+		match.Severity = signatures.EffectiveSeverity(m)
 
 		if !valid {
 			complete = false

@@ -11,7 +11,10 @@ import (
 	"github.com/skarm/scout/report"
 )
 
-type signatureKey struct{ path, sha, rule string }
+type signatureKey struct {
+	path, sha, rule string
+	start, end      int
+}
 
 // Correlation annotates retained findings only. Separate observations remain
 // independently addressable by baselines, comparisons and gate rules.
@@ -50,17 +53,7 @@ func correlateSignatures(r *report.Analysis, docs []document.File) {
 				continue
 			}
 
-			for _, m := range step.Matches {
-				id := keys[signatureKey{step.Path, step.SHA256, m.Rule}]
-				if id == "" || m.View != "" {
-					continue
-				}
-
-				role := overlapRole(m, src, sink, ref.Path, content[ref.Path])
-				if role != "" {
-					f.SignatureLinks = append(f.SignatureLinks, report.SignatureLink{FindingID: id, Role: role})
-				}
-			}
+			linkEndpoint(f, keys, step, src, sink, content[ref.Path])
 
 			if !cross {
 				break
@@ -164,7 +157,7 @@ func signatureKeys(r *report.Analysis) map[signatureKey]string {
 
 	for _, f := range r.Findings {
 		if f.Category == categorySignatureMatch && len(f.SignatureNames) == 1 {
-			keys[signatureKey{f.Location.Path, f.Evidence.FileSHA256, f.SignatureNames[0]}] = f.ID
+			keys[signatureKey{f.Location.Path, f.Evidence.FileSHA256, f.SignatureNames[0], f.Location.ByteStart, f.Location.ByteEnd}] = f.ID
 		}
 	}
 
@@ -187,4 +180,22 @@ func matchesDestination(m report.SignatureMatch, start, end, hostStart, hostEnd 
 	}
 
 	return false
+}
+
+func linkEndpoint(f *report.Finding, keys map[signatureKey]string, step report.SignatureOutcome, src, sink report.SourceRef, text string) {
+	for _, m := range step.Matches {
+		if m.View != "" || len(m.Spans) == 0 {
+			continue
+		}
+
+		id := keys[signatureKey{step.Path, step.SHA256, m.Rule, m.Spans[0].Start, m.Spans[0].End}]
+		if id == "" {
+			continue
+		}
+
+		role := overlapRole(m, src, sink, step.Path, text)
+		if role != "" {
+			f.SignatureLinks = append(f.SignatureLinks, report.SignatureLink{FindingID: id, Role: role})
+		}
+	}
 }

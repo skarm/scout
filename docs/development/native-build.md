@@ -14,7 +14,7 @@ make build
 make releasecheck
 ```
 
-Make downloads the pinned YARA-X C API 1.22.0 package, verifies SHA-256 and stores it
+Make downloads the pinned YARA-X C API 1.25.0 package, verifies SHA-256 and stores it
 in the user cache. Tree-sitter and Go bindings come from pinned Go modules.
 `releasecheck` checks linkage, module metadata and fixed native self-tests for the built binary.
 
@@ -76,7 +76,7 @@ go run -mod=readonly ./internal/dev/builddeps -- \
   go test -mod=readonly -tags=static_link ./...
 ```
 
-Use `PKG_CONFIG_PATH` to select a trusted YARA-X C API 1.22.0 installation containing
+Use `PKG_CONFIG_PATH` to select a trusted YARA-X C API 1.25.0 installation containing
 `libyara_x_capi.a`, `yara_x.h` and its pkg-config file. This is required on platforms
 without a pinned prepared package, or when bypassing both Make and the wrapper.
 See [upstream C API instructions](https://virustotal.github.io/yara-x/docs/api/c/c-/)
@@ -140,8 +140,8 @@ all-platform build blocks packaging. The native jobs retain diagnostic evidence.
 The publish job uses the built-in `GITHUB_TOKEN` with `contents: write`;
 no personal access token is required, subject to repository/organization policies.
 
-The Windows job builds YARA-X 1.22.0 from pinned upstream commit
-`e27597f2c05e13fe1c2bb459781aef8899afc485`, with Rust 1.95.0, its `Cargo.lock`
+The Windows job builds YARA-X 1.25.0 from pinned upstream commit
+`ae2d36586f36726d268d634437ec23c701d941f2`, with Rust 1.95.0, its `Cargo.lock`
 and the UCRT64 GNU Windows toolchain used by CGO. The release verifier rejects external
 YARA-X and compiler-runtime DLLs and runs native selftests in a private environment.
 Use the PowerShell scripts in `.github/scripts/` to build on Windows.

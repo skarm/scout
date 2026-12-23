@@ -12,7 +12,7 @@
 
 ## Нативные зависимости
 
-Полная сборка использует Tree-sitter и YARA-X C API 1.22.0.
+Полная сборка использует Tree-sitter и YARA-X C API 1.25.0.
 См. [подготовку сборки](../development/native-build.ru.md).
 `internal/syntax/treeparse/tree_sitter_api.h` скопирован без изменений из
 go-tree-sitter v0.25.0; лицензия — `licenses/go-tree-sitter-MIT.txt`.

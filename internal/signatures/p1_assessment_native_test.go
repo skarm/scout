@@ -52,7 +52,7 @@ func TestAlternativeWitnessesComeFromCompletePatternGroup(t *testing.T) {
 				t.Fatalf("native match not returned: %v", err)
 			}
 
-			match, accepted, truncated, err := projectNativeRule(result.MatchingRules()[0], nativeSource{data: data, text: tc.text})
+			match, accepted, truncated, err := projectNativeRule(t.Context(), result.MatchingRules()[0], nativeSource{data: data, text: tc.text})
 			if err != nil || !accepted || match.Severity != report.Medium || (truncated != 0) != tc.truncated {
 				t.Fatalf("projection changed verdict: %+v, accepted=%v, truncated=%v, err=%v", match, accepted, truncated, err)
 			}

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/report"
 )
 
@@ -67,13 +68,11 @@ func caseInputs(cases []Case, o Options) ([]Input, error) {
 
 		ids[c.ID] = true
 
-		rules := map[string]bool{}
-		for _, m := range c.Expected {
-			if m.Rule == "" || rules[m.Rule] || len(m.Spans) > maxSignatureMatchSpans {
-				return nil, errors.New("invalid expected signature")
+		for j, m := range c.Expected {
+			if m.Rule == "" || len(m.Spans) > maxSignatureMatchSpans || containsMatch(c.Expected[:j], m) {
+				return nil, errors.New("invalid or duplicate expected signature")
 			}
 
-			rules[m.Rule] = true
 			for _, s := range m.Spans {
 				if !validSignatureSpan(s, len(*c.Text)) {
 					return nil, errors.New("invalid expected range")
@@ -88,9 +87,9 @@ func caseInputs(cases []Case, o Options) ([]Input, error) {
 }
 
 // Evaluate compiles exactly the selected production rules. A nil suite requests validation only.
-func Evaluate(ctx context.Context, o Options, cases []Case) (Quality, error) {
+func Evaluate(ctx context.Context, o Options, cases []Case, normalize func(context.Context, string) ([]source.View, bool)) (Quality, error) {
 	var q Quality
-	if ctx == nil || !o.Enabled {
+	if ctx == nil || !o.Enabled || normalize == nil {
 		return q, errors.New("invalid YARA evaluation")
 	}
 
@@ -109,16 +108,16 @@ func Evaluate(ctx context.Context, o Options, cases []Case) (Quality, error) {
 		}
 	}
 
-	source := selectedRules(o)
+	rules := selectedRules(o)
 
-	engine, err := compileInventory(ctx, source, &q.Inventory)
+	engine, err := compileInventory(ctx, rules, &q.Inventory)
 	if err != nil {
 		return q, err
 	}
 	defer engine.close()
 
 	q.Engine = Backend()
-	q.SHA256 = hash([]byte(source))
+	q.SHA256 = hash([]byte(rules))
 	q.Pack = cloneRulepack(o.Rulepack)
 
 	q.Passed = true
@@ -130,6 +129,8 @@ func Evaluate(ctx context.Context, o Options, cases []Case) (Quality, error) {
 	if err != nil {
 		return q, err
 	}
+
+	InspectViews(ctx, &result, inputs, o, nil, func(i int) ([]source.View, bool) { return normalize(ctx, inputs[i].Data) })
 
 	q.Scores = &Metrics{}
 	for i, out := range result.Outcomes {
@@ -143,6 +144,10 @@ func Evaluate(ctx context.Context, o Options, cases []Case) (Quality, error) {
 
 func (q *Quality) record(c Case, out Outcome) {
 	r := CaseResult{ID: c.ID, Status: out.Status, Actual: out.Matches, Truncated: out.Truncated, LimitReasons: out.LimitReasons}
+	for i, m := range r.Actual {
+		r.Actual[i].Severity = EffectiveSeverity(m)
+	}
+
 	if out.Truncated || out.Status != report.OutcomeCompleted {
 		q.Incomplete++
 		q.Passed = false
@@ -151,42 +156,43 @@ func (q *Quality) record(c Case, out Outcome) {
 		return
 	}
 
-	seen := map[string]bool{}
-	for _, m := range out.Matches {
-		if seen[m.Rule] {
+	want := groupMatches(c.Expected)
+
+	got := groupMatches(r.Actual)
+	for i, m := range r.Actual {
+		if containsMatch(r.Actual[:i], m) {
 			q.Duplicates++
 			q.Passed = false
-
-			continue
 		}
-
-		seen[m.Rule] = true
-
-		i := slices.IndexFunc(c.Expected, func(e Match) bool { return e.Rule == m.Rule })
-		if i < 0 {
-			q.Scores.FP++
-
-			r.Unexpected = append(r.Unexpected, m.Rule)
+	}
+	// Scores count case/rule pairs. The evidence contract additionally
+	// requires a distinct actual observation for every expected occurrence.
+	for rule, expected := range want {
+		actual := got[rule]
+		if len(actual) == 0 {
+			r.Missing = append(r.Missing, rule)
+			q.Scores.FN++
 
 			continue
 		}
 
 		q.Scores.TP++
 
-		e := c.Expected[i]
-		if e.Category != "" && e.Category != m.Category || e.Severity != "" && e.Severity != m.Severity || e.Spans != nil && !slices.EqualFunc(e.Spans, m.Spans, func(want, got Span) bool {
-			return want.Start == got.Start && want.End == got.End && (want.Role == "" || want.Role == got.Role)
-		}) {
-			r.Mismatch = append(r.Mismatch, m.Rule)
+		if !sameEvidence(expected, actual) {
+			r.Mismatch = append(r.Mismatch, rule)
 		}
 	}
 
-	for _, e := range c.Expected {
-		if !seen[e.Rule] {
-			r.Missing = append(r.Missing, e.Rule)
-			q.Scores.FN++
+	for rule := range got {
+		if len(want[rule]) == 0 {
+			r.Unexpected = append(r.Unexpected, rule)
+			q.Scores.FP++
 		}
 	}
+
+	slices.Sort(r.Missing)
+	slices.Sort(r.Unexpected)
+	slices.Sort(r.Mismatch)
 
 	if len(r.Missing)+len(r.Unexpected)+len(r.Mismatch) > 0 {
 		q.Passed = false
@@ -240,4 +246,62 @@ func CompareQuality(a, b Quality) Comparison {
 	}
 
 	return diff
+}
+
+func expectedMatch(e, m Match) bool {
+	if e.Rule != m.Rule || e.View != "" && e.View != m.View || e.Category != "" && e.Category != m.Category || e.Severity != "" && e.Severity != m.Severity || e.ConditionOnly && !m.ConditionOnly {
+		return false
+	}
+
+	return e.Spans == nil || slices.EqualFunc(e.Spans, m.Spans, func(want, got Span) bool {
+		return want.Start == got.Start && want.End == got.End && (want.Role == "" || want.Role == got.Role)
+	})
+}
+
+func containsMatch(matches []Match, m Match) bool {
+	return slices.ContainsFunc(matches, func(other Match) bool { return reflect.DeepEqual(other, m) })
+}
+
+func groupMatches(matches []Match) map[string][]Match {
+	groups := make(map[string][]Match)
+	for _, m := range matches {
+		groups[m.Rule] = append(groups[m.Rule], m)
+	}
+
+	return groups
+}
+
+// Augmenting paths let specific and wildcard expectations coexist without
+// depending on order. Both sides are bounded by maxSignatureMatches.
+func sameEvidence(want, got []Match) bool {
+	if len(want) != len(got) {
+		return false
+	}
+
+	owner := make([]int, len(got))
+
+	var assign func(int, []bool) bool
+
+	assign = func(i int, seen []bool) bool {
+		for j, m := range got {
+			if seen[j] || !expectedMatch(want[i], m) {
+				continue
+			}
+
+			seen[j] = true
+			if owner[j] == 0 || assign(owner[j]-1, seen) {
+				owner[j] = i + 1
+				return true
+			}
+		}
+
+		return false
+	}
+	for i := range want {
+		if !assign(i, make([]bool, len(got))) {
+			return false
+		}
+	}
+
+	return true
 }

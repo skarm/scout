@@ -2754,4 +2754,18 @@ func TestCrossFileSignatureLink(t *testing.T) {
 	if len(flows[0].SignatureLinks) != 1 || flows[0].SignatureLinks[0].Role != report.TraceSink {
 		t.Fatal(flows)
 	}
+
+	link := flows[0].SignatureLinks[0]
+	if link.FindingID == "" || !slices.ContainsFunc(run.Targets[0].Analysis.Findings, func(f report.Finding) bool {
+		return f.ID == link.FindingID && f.Location.Path == "run.js" && f.RuleID == "YR1" && slices.Equal(f.SignatureNames, []string{"agent_skill_credential_exfiltration_webhook"})
+	}) {
+		t.Fatal("missing or unrelated signature link", link)
+	}
+	files["run.js"] = strings.Replace(files["run.js"], "const other=process.env.API_TOKEN; ", "", 1)
+	control := scanNativeFiles(t, nativeScanner(t), files)
+	for _, flow := range requireBundleFinding(t, control, files, "XF001", true, report.High) {
+		if len(flow.SignatureLinks) > 0 {
+			t.Fatal("flow alone should not create a signature link", flow)
+		}
+	}
 }

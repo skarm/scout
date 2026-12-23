@@ -1,6 +1,7 @@
 package signatures
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/skarm/scout/internal/syntax/source"
@@ -44,7 +45,7 @@ func mapEvidence(view source.View, spans []Span) ([]Span, bool) {
 			return nil, false
 		}
 
-		orig := Span{Start: loc.Start, End: loc.End}
+		orig := Span{Role: s.Role, Start: loc.Start, End: loc.End}
 		if !slices.Contains(mapped, orig) {
 			mapped = append(mapped, orig)
 		}
@@ -53,29 +54,73 @@ func mapEvidence(view source.View, spans []Span) ([]Span, bool) {
 	return mapped, len(mapped) > 0
 }
 
-func retainMapped(dst *Outcome, m Match) {
-	for i, raw := range dst.Matches {
-		if raw.Rule == m.Rule {
-			if m.Severity.Rank() > raw.Severity.Rank() {
-				dst.Matches[i] = m
-			}
-
-			return
-		}
+// EffectiveSeverity applies the same category defaults as the finding catalog.
+// Explicit tiers have already been checked against Scout-owned rule policy.
+func EffectiveSeverity(m Match) report.Severity {
+	if m.Severity != "" {
+		return m.Severity
 	}
 
-	if len(dst.Matches) < maxSignatureMatches {
-		dst.Matches = append(dst.Matches, m)
+	if m.Category == "unknown" {
+		return report.Medium
+	}
+
+	return report.High
+}
+
+func compareMatches(a, b Match) int {
+	if diff := EffectiveSeverity(b).Rank() - EffectiveSeverity(a).Rank(); diff != 0 {
+		return diff
+	}
+
+	if a.ConditionOnly != b.ConditionOnly {
+		if a.ConditionOnly {
+			return 1
+		}
+
+		return -1
+	}
+
+	return cmp.Or(cmp.Compare(a.Rule, b.Rule), cmp.Compare(a.Spans[0].Start, b.Spans[0].Start), cmp.Compare(a.Spans[0].End, b.Spans[0].End), cmp.Compare(a.View, b.View))
+}
+
+func retainBest(best []Match, m Match) ([]Match, bool) {
+	pos, _ := slices.BinarySearchFunc(best, m, compareMatches)
+
+	dropped := len(best) == maxSignatureMatches
+	if dropped {
+		if pos == len(best) {
+			return best, true
+		}
+
+		best = best[:len(best)-1]
+	}
+
+	return slices.Insert(best, pos, m), dropped
+}
+
+func retainMapped(dst *Outcome, m Match) {
+	// Findings use the primary source location for identity. Keep separate
+	// occurrences and coalesce repeated projections of the same evidence.
+	for i, raw := range dst.Matches {
+		if raw.Rule != m.Rule || raw.Spans[0] != m.Spans[0] {
+			continue
+		}
+
+		if EffectiveSeverity(m).Rank() > EffectiveSeverity(raw).Rank() {
+			dst.Matches = slices.Delete(dst.Matches, i, i+1)
+			break
+		}
+
 		return
 	}
 
-	dst.Truncated = true
-	MarkIncomplete(dst, "yara_rule_limit")
+	var dropped bool
 
-	weakest := slices.MinFunc(dst.Matches, func(a, b Match) int { return a.Severity.Rank() - b.Severity.Rank() })
-	if m.Severity.Rank() > weakest.Severity.Rank() {
-		i := slices.IndexFunc(dst.Matches, func(a Match) bool { return a.Rule == weakest.Rule })
-		dst.Matches[i] = m
+	dst.Matches, dropped = retainBest(dst.Matches, m)
+	if dropped {
+		dst.Truncated = true
+		MarkIncomplete(dst, "yara_rule_limit")
 	}
 }
 

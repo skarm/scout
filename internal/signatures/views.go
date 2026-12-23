@@ -1,4 +1,4 @@
-package engine
+package signatures
 
 import (
 	"context"
@@ -9,9 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/skarm/scout/internal/analysis/document"
-	"github.com/skarm/scout/internal/capture/artifact"
-	"github.com/skarm/scout/internal/signatures"
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/report"
 )
@@ -24,7 +21,7 @@ type signatureView struct {
 
 type viewPlan struct {
 	files, bytes, perFile int
-	inputs                []signatures.Input
+	inputs                []Input
 	views                 []signatureView
 }
 
@@ -41,18 +38,20 @@ func (p *viewPlan) add(index int, view source.View, kind string) bool {
 	p.files--
 	p.bytes -= len(text)
 	p.views = append(p.views, signatureView{index: index, view: view, kind: kind})
-	p.inputs = append(p.inputs, signatures.Input{Data: text, SHA256: artifact.Hash([]byte(text))})
+	p.inputs = append(p.inputs, Input{Data: text, SHA256: hash([]byte(text))})
 
 	return true
 }
 
-func inspectSignatureViews(ctx context.Context, r *signatures.Report, docs []document.File, o signatures.Options, rt *signatures.Runtime) {
+// InspectViews reserves originals first. Both production scans and labelled
+// evaluations use the same mapping, budgets and built-in-only projection path.
+func InspectViews(ctx context.Context, r *Report, inputs []Input, o Options, rt *Runtime, normalized func(int) ([]source.View, bool)) {
 	plan := viewPlan{files: o.MaxFiles, bytes: o.MaxTotalBytes, perFile: o.MaxFileBytes}
 
 	// Reserve every original first, including failed native attempts.
 	for i := range r.Outcomes {
 		plan.files--
-		plan.bytes -= len(docs[i].Artifact().Content())
+		plan.bytes -= len(inputs[i].Data)
 	}
 
 	for i := range r.Outcomes {
@@ -61,16 +60,15 @@ func inspectSignatureViews(ctx context.Context, r *signatures.Report, docs []doc
 			continue
 		}
 
-		for _, diag := range docs[i].Diagnostics() {
-			if diag.Code == "security_reconstruction_limit" {
-				signatures.MarkIncomplete(step, diag.Code)
+		views, limited := normalized(i)
+		if limited {
+			MarkIncomplete(step, "security_reconstruction_limit")
 
-				r.Completeness = string(report.Partial)
-			}
+			r.Completeness = string(report.Partial)
 		}
 
-		if !plan.collect(ctx, i, docs[i]) {
-			signatures.MarkIncomplete(step, "yara_view_limit")
+		if !plan.collect(ctx, i, inputs[i].Data, views) {
+			MarkIncomplete(step, "yara_view_limit")
 
 			r.Completeness = string(report.Partial)
 		}
@@ -80,21 +78,21 @@ func inspectSignatureViews(ctx context.Context, r *signatures.Report, docs []doc
 		return
 	}
 	// Operator conditions may depend on exact file bytes, offsets or external modules.
-	var projected signatures.Report
+	var projected Report
 	if rt != nil && len(o.ExtraRules) == 0 {
 		projected, _ = rt.Check(ctx, plan.inputs)
 	} else {
 		o.ExtraRules = nil
 		o.Rulepack = nil
-		projected, _ = signatures.Check(ctx, plan.inputs, o)
+		projected, _ = Check(ctx, plan.inputs, o)
 	}
 
 	for i, v := range plan.views {
 		dst := &r.Outcomes[v.index]
 		if i >= len(projected.Outcomes) {
-			signatures.MarkIncomplete(dst, "yara_view_failed")
+			MarkIncomplete(dst, "yara_view_failed")
 		} else {
-			signatures.MergeView(dst, projected.Outcomes[i], v.view, v.kind)
+			MergeView(dst, projected.Outcomes[i], v.view, v.kind)
 		}
 
 		if dst.Status != report.OutcomeCompleted || dst.Truncated {
@@ -113,18 +111,17 @@ var (
 
 const maxViewCandidates = 256
 
-func (p *viewPlan) collect(ctx context.Context, i int, d document.File) bool {
+func (p *viewPlan) collect(ctx context.Context, i int, text string, views []source.View) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 
-	for _, v := range d.SecurityViews() {
-		if !p.add(i, v.View, "normalized") {
+	for _, v := range views {
+		if !p.add(i, v, "normalized") {
 			return false
 		}
 	}
 
-	text := d.Artifact().Content()
 	if !utf8.ValidString(text) {
 		return true
 	}
@@ -160,16 +157,31 @@ func (p *viewPlan) collect(ctx context.Context, i int, d document.File) bool {
 }
 
 func (p *viewPlan) collectEncoded(ctx context.Context, i int, text string) bool {
-	for n, at := range encodedText.FindAllStringIndex(text, maxViewCandidates+1) {
-		if n == maxViewCandidates || ctx.Err() != nil {
+	decodedCount := 0
+
+	for offset := 0; offset < len(text); {
+		if ctx.Err() != nil {
 			return false
 		}
 
+		at := encodedText.FindStringIndex(text[offset:])
+		if at == nil {
+			break
+		}
+
+		at[0] += offset
+		at[1] += offset
+		offset = at[1]
 		token := text[at[0]:at[1]]
 
 		decoded, kind := decodeToken(token)
 		if decoded == "" {
 			continue
+		}
+
+		decodedCount++
+		if decodedCount > maxViewCandidates {
+			return false
 		}
 
 		v, err := source.NewView(text, []source.Span{{Start: at[0], End: at[1]}})

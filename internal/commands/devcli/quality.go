@@ -8,6 +8,7 @@ import (
 	"flag"
 	"io"
 
+	"github.com/skarm/scout/internal/analysis/securitytext"
 	"github.com/skarm/scout/internal/signatures"
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/rulepack"
@@ -72,7 +73,7 @@ func runQuality(ctx context.Context, paths []string, pin string, cases []signatu
 			o.Rulepack = &pack.Identity
 		}
 
-		q, err := signatures.Evaluate(ctx, o, cases)
+		q, err := signatures.Evaluate(ctx, o, cases, securitytext.Views)
 		if err != nil {
 			return failure(diag, err)
 		}
