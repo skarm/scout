@@ -11,6 +11,10 @@ const (
 // Description distinguishes an advisory from a strong signature without
 // trusting a rule author's severity, confidence or description metadata.
 func Description(match Match) string {
+	if description := scoutSignal(match.Rule); description != "" {
+		return "Static indicator of " + description + "; verify context and authorization"
+	}
+
 	if ciscoSeverity(match.Rule) != "" {
 		return "Adapted Cisco compound signature; execution, authorization and data flow require structural verification"
 	}
@@ -38,6 +42,10 @@ func Description(match Match) string {
 // builtinSeverity is Scout policy. External metadata cannot set a finding's
 // severity. Co-occurring sources and requests do not establish data flow.
 func builtinSeverity(rule string, strong bool) report.Severity {
+	if scoutSignal(rule) != "" {
+		return report.Medium
+	}
+
 	if severity := ciscoSeverity(rule); severity != "" {
 		return severity
 	}
@@ -72,4 +80,25 @@ func ciscoSeverity(rule string) report.Severity {
 	}
 
 	return ""
+}
+
+func scoutSignal(rule string) string {
+	switch rule {
+	case "Scout_InstructionOverride":
+		return "instruction hierarchy override"
+	case "Scout_PersistentDirective":
+		return "persistent instruction change"
+	case "Scout_MCPAutoApproval":
+		return "MCP tool auto-approval"
+	case "Scout_HookPermissionBypass":
+		return "hook permission override"
+	case "Scout_SensitiveUpload":
+		return "sensitive file upload directive"
+	case "Scout_InstallTrustBypass":
+		return "package installation without verification"
+	case "Scout_UnrestrictedAgent":
+		return "unrestricted agent invocation"
+	default:
+		return ""
+	}
 }

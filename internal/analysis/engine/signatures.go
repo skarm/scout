@@ -49,7 +49,7 @@ func SignatureRules() []report.Rule {
 			Severity:    severity,
 			Category:    categorySignatureMatch,
 			Method:      "embedded-yara-x",
-			Limitation:  "Embedded YARA-X engine; native availability is explicit; 27 adapted SkillSpector rules and 8 adapted Cisco compound rules plus optional trusted operator rules. A match is not a verdict about intent; broad tool references/examples can match. Full external corpora are not bundled. Descriptor severity is a maximum; selected builtins use Scout-owned evidence tiers, never source-controlled severity metadata. Python alias/socket refinements use bounded literal spellings, not general scope or object resolution; WASM mining API combinations are Medium capability signals.",
+			Limitation:  "Embedded YARA-X engine; native availability is explicit; Scout rules, 27 adapted SkillSpector rules and 8 adapted Cisco compound rules plus optional trusted operator rules. A match is not a verdict about intent; broad tool references/examples can match. Full external corpora are not bundled. Descriptor severity is a maximum; selected builtins use Scout-owned evidence tiers, never source-controlled severity metadata. Python alias/socket refinements use bounded literal spellings, not general scope or object resolution; WASM mining API combinations are Medium capability signals.",
 		})
 	}
 

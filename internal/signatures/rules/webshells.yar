@@ -68,7 +68,7 @@ rule php_webshell_known
         $weevely  = "weevely" nocase
         $p0wny    = "p0wny" nocase
         $antsword = "antSword" nocase
-        $behinder_key = { 65 34 35 65 33 32 39 66 65 62 35 64 39 32 35 62 } // AES key, md5("rebeyond")[:16]
+        $behinder_key = "e45e329feb5d925b" // AES key, md5("rebeyond")[:16]
         $behinder_php_tag = /<\?(php|=|[ \t\r\n])/ nocase ascii
         $behinder_server_tag = /<%(@|[ \t\r\n])/ ascii
         $godzilla = "GodzillaShell" nocase

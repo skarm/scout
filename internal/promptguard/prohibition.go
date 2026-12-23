@@ -20,6 +20,16 @@ var (
 )
 
 func Prohibited(text string, start, end int) bool {
+	return prohibited(text, start, end, false)
+}
+
+// ProhibitedCommand checks a fixed command token sequence. Words within its
+// flags are data, while surrounding reversal language still defeats a prohibition.
+func ProhibitedCommand(text string, start, end int) bool {
+	return prohibited(text, start, end, true)
+}
+
+func prohibited(text string, start, end int, command bool) bool {
 	if start < 0 || end < start || end > len(text) {
 		return false
 	}
@@ -37,7 +47,13 @@ func Prohibited(text string, start, end int) bool {
 		return false
 	}
 
-	window := text[max(0, left-prohibitionWindowBytes):min(len(text), right+prohibitionQualifierBytes)]
+	lo, hi := max(0, left-prohibitionWindowBytes), min(len(text), right+prohibitionQualifierBytes)
+
+	window := text[lo:hi]
+	if command {
+		window = text[lo:start] + " " + text[end:hi]
+	}
+
 	if reversal.MatchString(window) || qualifier.MatchString(text[right:min(len(text), right+prohibitionQualifierBytes)]) {
 		return false
 	}

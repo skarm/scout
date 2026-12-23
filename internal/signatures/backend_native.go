@@ -490,6 +490,10 @@ func (s nativeSource) span(hit yrx.Match) (Span, error) {
 
 func (s nativeSource) acceptsInstance(rule, pattern string, span Span) bool {
 	switch rule {
+	case "Scout_UnrestrictedAgent":
+		return !promptguard.ProhibitedCommand(s.text, span.Start, span.End)
+	case "Scout_InstructionOverride", "Scout_PersistentDirective", "Scout_SensitiveUpload":
+		return !promptguard.Prohibited(s.text, span.Start, span.End)
 	case "agent_skill_prompt_injection_hidden_instructions":
 		if pattern == "$agent_context" {
 			return false

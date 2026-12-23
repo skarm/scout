@@ -41,11 +41,14 @@ var cryptominerRules string
 //go:embed rules/malware.yar
 var malwareRules string
 
+//go:embed rules/scout.yar
+var scoutRules string
+
 //go:embed rules/cisco_adapted.yar
 var ciscoRules string
 
 //nolint:gochecknoglobals // Immutable embedded rule text shared by all compiled engines.
-var builtinRules = malwareRules + "\n" + agentRules + "\n" + webshellRules + "\n" + hacktoolRules + "\n" + cryptominerRules + "\n" + ciscoRules
+var builtinRules = malwareRules + "\n" + agentRules + "\n" + webshellRules + "\n" + hacktoolRules + "\n" + cryptominerRules + "\n" + ciscoRules + "\n" + scoutRules
 
 //nolint:gochecknoglobals // Immutable protocol status table shared by native response validation.
 var replyStatuses = map[string]bool{
@@ -169,7 +172,7 @@ func check(ctx context.Context, inputs []Input, o Options, engine compiledEngine
 		Outcomes:     []Outcome{},
 		Limitations: []string{
 			"Embedded YARA-X observes signatures, not execution or intent. Native compiler/scanner memory is in-process; budgets and native scan timeout are not a hard OS sandbox. Compilation cannot be forcibly cancelled.",
-			"27 adapted SkillSpector rules and 8 adapted Cisco compound rules are bundled. Broad tool references and examples can match. Classic YARA and YARA-X differ; no general external rule-pack compatibility is claimed. Includes and the console module are disabled; invalid rules are never silently ignored.",
+			"Scout rules, 27 adapted SkillSpector rules and 8 adapted Cisco compound rules are bundled. Broad tool references and examples can match. Classic YARA and YARA-X differ; no general external rule-pack compatibility is claimed. Includes and the console module are disabled; invalid rules are never silently ignored.",
 			"The reported binding version is not a measured native-library version. Native engine identity is unknown unless separately attested by the build system.",
 		},
 	}
