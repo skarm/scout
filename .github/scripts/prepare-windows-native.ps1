@@ -8,8 +8,8 @@ $evidence = Join-Path $env:RUNNER_TEMP 'native-evidence'
 $toolchain = '1.95.0-x86_64-pc-windows-gnu'
 $target = 'x86_64-pc-windows-gnu'
 
-if ((git -C $source rev-parse HEAD) -ne 'e27597f2c05e13fe1c2bb459781aef8899afc485') {
-    throw 'YARA-X source revision differs from the reviewed v1.22.0 pin'
+if ((git -C $source rev-parse HEAD) -ne 'ae2d36586f36726d268d634437ec23c701d941f2') {
+    throw 'YARA-X source revision differs from the reviewed v1.25.0 pin'
 }
 New-Item -ItemType Directory -Force $evidence, "$prefix/include", "$prefix/lib/pkgconfig" | Out-Null
 
@@ -49,7 +49,7 @@ includedir=`${prefix}/include
 
 Name: yara_x_capi
 Description: Pinned YARA-X static C API
-Version: 1.22.0
+Version: 1.25.0
 Libs: -L`"`${libdir}`" -lyara_x_capi
 Libs.private: $libraries
 Cflags: -I`"`${includedir}`"

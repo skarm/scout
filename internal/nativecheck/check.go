@@ -40,10 +40,11 @@ func validate(r Report) error { return nativecontract.Validate(r) }
 
 func Run(ctx context.Context) Report {
 	r := Report{
-		Schema:   schema,
-		Version:  scout.Version(),
-		Platform: runtime.GOOS + "/" + runtime.GOARCH,
-		Checks:   []Check{},
+		Schema:            schema,
+		YARANativeVersion: signatures.Backend().NativeVersion,
+		Version:           scout.Version(),
+		Platform:          runtime.GOOS + "/" + runtime.GOARCH,
+		Checks:            []Check{},
 		Limitations: []string{
 			"Fixed inert regression inputs only; not a malware corpus, a sandbox test, or proof of detection accuracy.",
 			"In-process native calls may overrun a cooperative timeout; releasecheck imposes a separate process deadline.",

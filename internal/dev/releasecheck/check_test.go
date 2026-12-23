@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/skarm/scout/internal/dev/releasecheck"
+	"github.com/skarm/scout/internal/nativecontract"
 )
 
 func TestLibraryAllowlistIsExact(t *testing.T) {
@@ -74,6 +75,13 @@ func TestReleaseRequiresNativeModulesAndBuildMetadata(t *testing.T) {
 		{name: "full", change: func(*debug.BuildInfo) {}, bad: false},
 		{name: "core", change: func(b *debug.BuildInfo) {
 			b.Settings = append(b.Settings, debug.BuildSetting{Key: "-tags", Value: "foo,coreonly"})
+		}, bad: true},
+		{name: "binding drift", change: func(b *debug.BuildInfo) {
+			for _, m := range b.Deps {
+				if m.Path == nativecontract.YARAModule {
+					m.Version = "v0.0.1"
+				}
+			}
 		}, bad: true},
 		{name: "nocgo", change: func(b *debug.BuildInfo) { b.Settings[0].Value = "0" }, bad: true},
 		{name: "missing", change: func(b *debug.BuildInfo) { b.Deps = b.Deps[1:] }, bad: true},
@@ -192,9 +200,13 @@ func goodBuild() *debug.BuildInfo {
 		}},
 	}
 	for _, p := range releasecheck.RequiredModules() {
+		version := "v1.0.0"
+		if p == nativecontract.YARAModule {
+			version = "v" + nativecontract.YARAVersion
+		}
 		b.Deps = append(b.Deps, &debug.Module{
 			Path:    p,
-			Version: "v1.0.0",
+			Version: version,
 			Sum:     "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 		})
 	}

@@ -38,13 +38,13 @@ const (
 
 type bottle struct{ sha256 string }
 
-// Homebrew's published YARA-X 1.22.0 bottles. These include the static C API,
+// Homebrew's published YARA-X 1.25.0 bottles. These include the static C API,
 // whereas upstream's macOS/Linux release archives contain the CLI only.
 func pinnedBottles() map[string]bottle {
 	return map[string]bottle{
-		"darwin/arm64": {sha256: "840bc2e72baa7e1a02b79f50e4cac7e1604cfa738440bc026fcab8d430641018"}, // macOS 15+
-		"linux/arm64":  {sha256: "21415882cf7f1d224af130f74c68fc3b60804203576218ef1143c50cc1477d22"},
-		"linux/amd64":  {sha256: "8c1c3d279ceaabe545f000097f6d4c840e1f3cb81181c7f41737f43f76fe0ea1"},
+		"darwin/arm64": {sha256: "9d34ba93a8a89640efcca8ca06569bfde29c1ff60198baccba19b77b451c2be3"}, // macOS 15+
+		"linux/arm64":  {sha256: "34750ab13a8be1be88c8cc4fa04493ca1abe11c968332fca904c7f1fb1331700"},
+		"linux/amd64":  {sha256: "8421b48c171e4f1a1c64a91490e4992440f8dc0475f036718ae1444a502fa285"},
 	}
 }
 

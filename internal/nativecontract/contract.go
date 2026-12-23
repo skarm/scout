@@ -6,7 +6,12 @@ import (
 	"strings"
 )
 
-const Schema = "1"
+const (
+	YARAVersion = "1.25.0"
+	YARAModule  = "github.com/VirusTotal/yara-x/go"
+
+	Schema = "1"
+)
 
 // Status values shared with the native self-test runner.
 const (
@@ -21,12 +26,13 @@ type Check struct {
 	Reason  string `json:"reason,omitempty"`
 }
 type Report struct {
-	Schema      string   `json:"schema"`
-	Version     string   `json:"version"`
-	Platform    string   `json:"platform"`
-	Passed      bool     `json:"passed"`
-	Checks      []Check  `json:"checks"`
-	Limitations []string `json:"limitations"`
+	YARANativeVersion string   `json:"yara_native_version,omitempty"`
+	Schema            string   `json:"schema"`
+	Version           string   `json:"version"`
+	Platform          string   `json:"platform"`
+	Passed            bool     `json:"passed"`
+	Checks            []Check  `json:"checks"`
+	Limitations       []string `json:"limitations"`
 }
 
 // IDs is the fixed acceptance plan. Missing engines or checks are failures, not

@@ -244,10 +244,11 @@ func TestMachOArchitectureAndSearchPathAdmission(t *testing.T) {
 
 func TestCapturedSelftestMustBeCompleteAndUnambiguous(t *testing.T) {
 	test := nativecontract.Report{
-		Schema:   nativecontract.Schema,
-		Version:  "fixture",
-		Platform: "linux/amd64",
-		Passed:   true,
+		Schema:            nativecontract.Schema,
+		YARANativeVersion: nativecontract.YARAVersion,
+		Version:           "fixture",
+		Platform:          "linux/amd64",
+		Passed:            true,
 	}
 	for _, id := range nativecontract.IDs() {
 		backend, _, _ := strings.Cut(id, "-")
@@ -272,6 +273,7 @@ func TestCapturedSelftestMustBeCompleteAndUnambiguous(t *testing.T) {
 		overflow, failed bool
 	}{
 		{name: "complete", issue: "", raw: raw, stderr: "", overflow: false, failed: false},
+		{name: "native drift", issue: "yara_native_version_mismatch", raw: bytes.Replace(raw, []byte(nativecontract.YARAVersion), []byte("unknown"), 1)},
 		{name: "overflow", issue: "selftest_output_limit", raw: raw, stderr: "", overflow: true, failed: false},
 		{name: "process", issue: "selftest_process_failed", raw: raw, stderr: "", overflow: false, failed: true},
 		{

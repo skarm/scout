@@ -79,7 +79,7 @@ type boundedBuffer struct {
 // SBOM. Sums must be present in a releasable Go binary, with no local replaces.
 func RequiredModules() []string {
 	return []string{
-		"github.com/VirusTotal/yara-x/go", "github.com/pelletier/go-toml/v2", "github.com/tree-sitter/go-tree-sitter", "github.com/tree-sitter/tree-sitter-python", "go.yaml.in/yaml/v4",
+		nativecontract.YARAModule, "github.com/pelletier/go-toml/v2", "github.com/tree-sitter/go-tree-sitter", "github.com/tree-sitter/tree-sitter-python", "go.yaml.in/yaml/v4",
 		"github.com/tree-sitter/tree-sitter-javascript", "github.com/tree-sitter/tree-sitter-typescript",
 	}
 }
@@ -244,6 +244,10 @@ func moduleProvenanceIssues(modules []*debug.Module) []string {
 			issues = append(issues, "module_replacement:"+m.Path)
 		}
 
+		if m.Path == nativecontract.YARAModule && m.Version != "v"+nativecontract.YARAVersion {
+			issues = append(issues, "yara_binding_version_mismatch")
+		}
+
 		if moduleHasDigest(m) {
 			found[m.Path] = true
 		}
@@ -351,6 +355,10 @@ func acceptSelftest(r Report, out, stderr *boundedBuffer, runErr error) Report {
 	}
 
 	r.Selftest = &test
+	if test.YARANativeVersion != nativecontract.YARAVersion {
+		r.Issues = append(r.Issues, "yara_native_version_mismatch")
+	}
+
 	if !test.Passed || nativecontract.Validate(test) != nil || test.Platform != r.OS+"/"+r.Arch {
 		r.Issues = append(r.Issues, "selftest_not_complete")
 	}

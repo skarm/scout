@@ -104,7 +104,7 @@ func testBottle(t *testing.T, scenario string) (string, string) {
 		{name: "lib/libyara_x_capi.a", data: "static library"},
 		{
 			name: "lib/pkgconfig/yara_x_capi.pc",
-			data: "prefix=@@HOMEBREW_CELLAR@@/yara-x/1.22.0\nVersion: 1.22.0\nLibs.private: -liconv\n",
+			data: "prefix=@@HOMEBREW_CELLAR@@/yara-x/1.25.0\nVersion: 1.25.0\nLibs.private: -liconv\n",
 		},
 		{name: "bin/yr", data: "do not extract executable"},
 	}

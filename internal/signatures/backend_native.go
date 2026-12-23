@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/skarm/scout/internal/buildinfo"
+	"github.com/skarm/scout/internal/nativecontract"
 	"github.com/skarm/scout/internal/promptguard"
 	"github.com/skarm/scout/report"
 
@@ -47,8 +48,8 @@ type nativeSpanCollector struct {
 func Backend() Capability {
 	return Capability{
 		Name:           "yara-x",
-		BindingVersion: buildinfo.ModuleVersion("github.com/VirusTotal/yara-x/go"),
-		NativeVersion:  "unknown",
+		BindingVersion: buildinfo.ModuleVersion(nativecontract.YARAModule),
+		NativeVersion:  nativeVersion,
 		Available:      true,
 	}
 }

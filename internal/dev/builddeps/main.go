@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/skarm/scout/internal/nativecontract"
 )
 
 const (
@@ -19,7 +21,7 @@ const (
 	envNativeCache   = "SCOUT_NATIVE_CACHE"
 )
 
-const version = "1.22.0"
+const version = nativecontract.YARAVersion
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -91,6 +93,7 @@ func run(ctx context.Context, args []string) error {
 		flags += " " + extra
 	}
 
+	env = withEnv(env, "CGO_CPPFLAGS", strings.TrimSpace(os.Getenv("CGO_CPPFLAGS")+" -DSCOUT_YARA_CAPI="+version))
 	env = withEnv(env, envCGOLDFlags, flags)
 	env = withEnv(env, "CGO_ENABLED", "1")
 	//nolint:gosec // G204: forwards the developer-selected build command, never scanned input.

@@ -194,11 +194,11 @@ jobs:
               throw ($details -join [Environment]::NewLine)
             }
           }
-      - name: Checkout pinned YARA-X v1.22.0 sources
+      - name: Checkout pinned YARA-X v1.25.0 sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: VirusTotal/yara-x
-          ref: e27597f2c05e13fe1c2bb459781aef8899afc485
+          ref: ae2d36586f36726d268d634437ec23c701d941f2
           path: .work/yara-x
           persist-credentials: false
       - name: Select exact Go toolchain
