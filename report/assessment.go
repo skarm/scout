@@ -7,15 +7,15 @@ import (
 
 // ProcessInvocation describes possible command shapes without recording argument values.
 type ProcessInvocation struct {
-	PositionsTruncated bool     `json:"positions_truncated,omitempty"`
-	ArgumentCount      int      `json:"argument_count,omitempty"`
-	UnknownPositions   []int    `json:"unknown_positions,omitempty"`
-	OpenTail           bool     `json:"open_tail,omitempty"`
-	Runtime            []string `json:"runtime_inputs,omitempty"`
 	Program            string   `json:"program,omitempty"`
 	Action             string   `json:"action,omitempty"`
+	UnknownPositions   []int    `json:"unknown_positions,omitempty"`
+	Runtime            []string `json:"runtime_inputs,omitempty"`
 	Effects            []string `json:"effects,omitempty"`
 	Options            []string `json:"options,omitempty"`
+	ArgumentCount      int      `json:"argument_count,omitempty"`
+	PositionsTruncated bool     `json:"positions_truncated,omitempty"`
+	OpenTail           bool     `json:"open_tail,omitempty"`
 	Dynamic            bool     `json:"dynamic,omitempty"`
 }
 

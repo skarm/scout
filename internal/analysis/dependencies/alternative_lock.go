@@ -27,8 +27,8 @@ func yarnIndex(text string) yarnVersions {
 
 		if !strings.HasPrefix(line, " ") {
 			selectors = nil
-			if strings.HasSuffix(line, ":") {
-				selectors = strings.Split(strings.TrimSuffix(line, ":"), ", ")
+			if before, ok := strings.CutSuffix(line, ":"); ok {
+				selectors = strings.Split(before, ", ")
 			}
 
 			continue
@@ -63,7 +63,7 @@ func alternateLock(d *report.Dependency, spec string, sources map[string]documen
 	dir := path.Dir(d.Source.Path)
 	rel := "."
 
-	for depth := 0; depth < maxNPMLockDepth; depth++ {
+	for range maxNPMLockDepth {
 		yarn, pnpm := path.Join(dir, "yarn.lock"), path.Join(dir, "pnpm-lock.yaml")
 		y, yok := sources[yarn]
 

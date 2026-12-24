@@ -16,7 +16,7 @@ func pyAssignment(n *frontend.Node) (string, *frontend.Node) {
 func qualified(n *frontend.Node) string {
 	var parts string
 
-	for depth := 0; depth < 6; depth++ {
+	for range 6 {
 		if n.Kind() == frontend.Name {
 			return n.String(frontend.ID) + parts
 		}

@@ -25,7 +25,7 @@ func npmRange(spec, version string) (bool, bool) {
 
 	matched := false
 
-	for _, part := range strings.Split(spec, "||") {
+	for part := range strings.SplitSeq(spec, "||") {
 		terms := strings.Fields(part)
 		if len(terms) == 3 && terms[1] == "-" {
 			terms = []string{">=" + terms[0], "<=" + terms[2]}

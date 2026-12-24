@@ -37,7 +37,7 @@ func (f *frame) lifecycle(n *jsNode, op *report.FileAccess, values []string) {
 		return
 	}
 
-	for _, id := range strings.Split(values[0], ",") {
+	for id := range strings.SplitSeq(values[0], ",") {
 		if _, ok := x.opened[id]; !ok {
 			continue
 		}

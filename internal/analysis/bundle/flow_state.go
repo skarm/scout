@@ -27,7 +27,7 @@ func (b *bundleAnalysis) recordEndpoint(ref report.SourceRef, resolved bool) {
 
 	key := endpointContext{sink: ref}
 
-	for i := len(b.callers) - 1; i >= 0; i-- {
+	for _, v := range slices.Backward(b.callers) {
 		if !b.step() {
 			return
 		}
@@ -36,7 +36,7 @@ func (b *bundleAnalysis) recordEndpoint(ref report.SourceRef, resolved bool) {
 			b.pendingEndpoints[key] = true
 		}
 
-		edge := callPath{b.callers[i], key.path}
+		edge := callPath{v, key.path}
 		if b.paths[edge] == 0 {
 			b.paths[edge] = len(b.paths) + 1
 		}

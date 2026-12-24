@@ -166,7 +166,7 @@ func expand(out []string, raw string) ([]string, bool) {
 			return nil, false
 		}
 
-		for _, option := range strings.Split(group, ",") {
+		for option := range strings.SplitSeq(group, ",") {
 			if option == "" || len(patterns) >= 128 {
 				return nil, false
 			}

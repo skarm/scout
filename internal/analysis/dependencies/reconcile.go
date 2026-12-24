@@ -172,7 +172,7 @@ func linkDeclaration(d *report.Dependency, spec string, locks map[string]*lockIn
 	dir := path.Dir(d.Source.Path)
 	rel := ""
 
-	for depth := 0; depth < maxNPMLockDepth; depth++ {
+	for range maxNPMLockDepth {
 		for _, file := range []string{"npm-shrinkwrap.json", "package-lock.json"} {
 			idx := locks[path.Join(dir, file)]
 			if idx == nil {
@@ -229,8 +229,8 @@ func compatible(spec string, entry *report.Dependency, name string, d *report.De
 		return false
 	}
 
-	if strings.HasPrefix(spec, "npm:") {
-		s := strings.TrimPrefix(spec, "npm:")
+	if after, ok := strings.CutPrefix(spec, "npm:"); ok {
+		s := after
 
 		at := strings.LastIndexByte(s, '@')
 		if at <= 0 {

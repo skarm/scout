@@ -19,7 +19,7 @@ func (x *fsTrace) combine(values ...string) string {
 	var out []string
 
 	for _, value := range values {
-		for _, part := range strings.Split(value, ",") {
+		for part := range strings.SplitSeq(value, ",") {
 			if part == "" || slices.Contains(out, part) {
 				continue
 			}
@@ -46,7 +46,7 @@ func (x *fsTrace) sources(value string) ([]string, string, *report.SourceRef) {
 
 	count := 0
 
-	for _, id := range strings.Split(value, ",") {
+	for id := range strings.SplitSeq(value, ",") {
 		if id == "" || id == "*" {
 			continue
 		}

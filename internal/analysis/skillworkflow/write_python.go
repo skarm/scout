@@ -2,6 +2,7 @@ package skillworkflow
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/skarm/scout/internal/analysis/document"
@@ -201,8 +202,8 @@ func enabledValue(root *jsonconfig.Node, binding string, test *frontend.Node) *j
 		return nil
 	}
 
-	for i := len(keys) - 1; i >= 0; i-- {
-		root = root.Get(keys[i])
+	for _, key := range slices.Backward(keys) {
+		root = root.Get(key)
 	}
 
 	if root == nil {

@@ -87,22 +87,22 @@ type visit struct {
 	args string
 }
 type fsTrace struct {
-	cwdReads    int
-	cwd         string
 	closed      map[string][]report.SourceRef
-	directories []report.SourceRef
-	traceCost   int
 	returns     map[visit]string
 	recursive   map[visit]bool
-	changed     bool
 	opened      map[string]report.SourceRef
 	memo        map[visit]callSummary
 	graph       *fsGraph
 	tool        *report.Registration
 	visited     map[visit]bool
-	left        int
 	site        *jsNode
 	frame       *frame
+	cwd         string
+	directories []report.SourceRef
+	cwdReads    int
+	traceCost   int
+	left        int
+	changed     bool
 	limited     bool
 }
 
@@ -135,8 +135,8 @@ func (g *fsGraph) target(s *script, module, name string) (*script, *jsNode) {
 		}
 	}
 
-	if strings.HasSuffix(a.Name, ".js") {
-		a.Name = strings.TrimSuffix(a.Name, ".js") + ".ts"
+	if before, ok0 := strings.CutSuffix(a.Name, ".js"); ok0 {
+		a.Name = before + ".ts"
 		if t := g.modules[a]; t != nil {
 			if target != nil {
 				return nil, nil

@@ -174,8 +174,8 @@ func skillCodeClosers(visible []byte) map[int]int {
 	nextByWidth := map[int]int{}
 	closers := make(map[int]int, len(runs))
 
-	for i := len(runs) - 1; i >= 0; i-- {
-		start, end := runs[i][0], runs[i][1]
+	for _, run := range slices.Backward(runs) {
+		start, end := run[0], run[1]
 		width := end - start
 
 		if next, ok := nextByWidth[width]; ok {

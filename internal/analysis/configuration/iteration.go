@@ -17,7 +17,7 @@ func (x *fsTrace) solve(h handlerLink) {
 	x.returns = map[visit]string{}
 	x.recursive = map[visit]bool{}
 
-	for round := 0; round < 16; round++ {
+	for range 16 {
 		x.cwd = ""
 		x.closed = nil
 		x.directories = nil
@@ -72,7 +72,7 @@ func (f *frame) iterate(n *jsNode) string {
 		f.assign(n.Child("left"), right)
 	}
 
-	for round := 0; round < 16; round++ {
+	for range 16 {
 		before := maps.Clone(f.vars)
 
 		var oldFields map[string]string

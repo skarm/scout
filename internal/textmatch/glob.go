@@ -2,6 +2,7 @@ package textmatch
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -10,7 +11,7 @@ func SimpleGlob(p string) bool {
 		return false
 	}
 
-	for _, part := range strings.Split(p, "/") {
+	for part := range strings.SplitSeq(p, "/") {
 		if part == "" || part == ".." || part == "." || strings.Contains(part, "**") && part != "**" {
 			return false
 		}
@@ -28,7 +29,7 @@ func MatchGlob(pattern, name string) bool {
 	prev := make([]bool, len(parts)+1)
 	prev[0] = true
 
-	for _, p := range strings.Split(pattern, "/") {
+	for p := range strings.SplitSeq(pattern, "/") {
 		if p == "**" {
 			for j := range parts {
 				prev[j+1] = prev[j+1] || prev[j]
@@ -37,8 +38,8 @@ func MatchGlob(pattern, name string) bool {
 			continue
 		}
 
-		for j := len(parts) - 1; j >= 0; j-- {
-			ok, _ := path.Match(p, parts[j])
+		for j, part := range slices.Backward(parts) {
+			ok, _ := path.Match(p, part)
 			prev[j+1] = prev[j] && ok
 		}
 

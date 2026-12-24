@@ -4,7 +4,6 @@ package policy
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -55,23 +54,6 @@ const (
 	SelectedScope ScopePolicy = "selected"
 )
 
-const gateDigestVersion = "gate-v1"
-
-// gateOptionsV1 preserves the JSON field order used by existing approvals.
-// Reordering fields changes the gate-v1 digest. Append new fields only.
-type gateOptionsV1 struct {
-	ID                     string             `json:"id"`
-	FailAt                 report.Severity    `json:"fail_at"`
-	Approvals              *baseline.Document `json:"approvals,omitempty"`
-	ApprovedSnapshotSHA256 string             `json:"approved_snapshot_sha256,omitempty"`
-	AllowGlobs             bool               `json:"allow_globs"`
-	ReviewBelowThreshold   bool               `json:"review_below_threshold"`
-	Scope                  ScopePolicy        `json:"scope"`
-	RepositoryPack         string             `json:"repository_pack,omitempty"`
-	BlockRepositoryMatches bool               `json:"block_repository_matches,omitempty"`
-	ActivationChangesOnly  bool               `json:"activation_changes_only,omitempty"`
-}
-
 // Gate is immutable after construction and safe for concurrent evaluations.
 type Gate struct {
 	repositoryDigest string
@@ -100,31 +82,14 @@ func New(options Options) (*Gate, error) {
 		options.Approvals = &approvals
 	}
 
-	encoded, err := json.Marshal(struct {
-		Version string        `json:"version"`
-		Options gateOptionsV1 `json:"options"`
-	}{
-		Version: gateDigestVersion,
-		Options: gateOptionsV1{
-			ID:                     options.ID,
-			FailAt:                 options.FailAt,
-			Approvals:              options.Approvals,
-			ApprovedSnapshotSHA256: options.ApprovedSnapshotSHA256,
-			AllowGlobs:             options.AllowGlobs,
-			ReviewBelowThreshold:   options.ReviewBelowThreshold,
-			Scope:                  options.Scope,
-			RepositoryPack:         options.RepositoryPack,
-			BlockRepositoryMatches: options.BlockRepositoryMatches,
-			ActivationChangesOnly:  options.ActivationChangesOnly,
-		},
-	})
+	gate := &Gate{options: options}
+
+	gate.digest, err = gateDigestV1(&gate.options)
 	if err != nil {
-		return nil, errors.New("policy cannot be encoded")
+		return nil, err
 	}
 
-	digest := sha256.Sum256(encoded)
-
-	return &Gate{options: options, digest: report.SHA256DigestPrefix + hex.EncodeToString(digest[:])}, nil
+	return gate, nil
 }
 
 // Code is the machine contract shared by CLI output formats. Invalid documents
