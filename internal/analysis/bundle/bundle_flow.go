@@ -24,39 +24,45 @@ const (
 )
 
 type bundleValue struct {
-	record            *pyRecord
-	py                *pyOrigin
-	promise           *promiseValue
-	branch            *bundleNode // Set only on the conditional scope marker.
-	fields            map[string]bundleValue
-	closure           map[string]bundleValue
-	methods           *classMembers
-	request           *requestState
-	initializer       *bundleFunction
-	secret, remote    *report.SourceRef
-	function          *bundleFunction
-	module            *bundleProgram
-	resolver          *bundleResolver
-	resolverReceiver  *bundleNode
-	origin            string
-	name, text        string
-	refs              []report.SourceRef
-	listID            *int
-	listVersion       int
-	argvPrefix        []bundleValue
-	items             []bundleValue
-	thrown            bool
-	pending           bool
-	projected         bool
-	parameter         bool
-	optional          bool
-	instance          bool
-	known             bool
-	remoteKind        uint8 // 1=response object; 2=body bytes/text; 3=body reader method
-	unbound           bool
-	uncertainFunction bool
-	containsFunctions bool
-	returned          bool // Control flow within a function; cleared at call boundaries.
+	literalSource        *report.SourceRef
+	record               *pyRecord
+	py                   *pyOrigin
+	promise              *promiseValue
+	branch               *bundleNode // Set only on the conditional scope marker.
+	fields               map[string]bundleValue
+	closure              map[string]bundleValue
+	methods              *classMembers
+	request              *requestState
+	initializer          *bundleFunction
+	secret, remote       *report.SourceRef
+	function             *bundleFunction
+	module               *bundleProgram
+	resolver             *bundleResolver
+	resolverReceiver     *bundleNode
+	origin               string
+	literalPrefix        string
+	joinSeparator        *string
+	name, text           string
+	refs                 []report.SourceRef
+	listID               *listIdentity
+	listVersion          int
+	variants             *argvVariants
+	argvPrefix           []bundleValue
+	items                []bundleValue
+	regex                regexFact
+	containsRegexBinding bool
+	thrown               bool
+	pending              bool
+	projected            bool
+	parameter            bool
+	optional             bool
+	instance             bool
+	known                bool
+	remoteKind           uint8 // 1=response object; 2=body bytes/text; 3=body reader method
+	unbound              bool
+	uncertainFunction    bool
+	containsFunctions    bool
+	returned             bool // Control flow within a function; cleared at call boundaries.
 }
 
 func (v bundleValue) hasCallableIdentity() bool {
@@ -75,7 +81,10 @@ func (b *bundleAnalysis) inspectProgram(p *bundleProgram) {
 			return
 		}
 
+		prev := b.standalone
+		b.standalone = true
 		b.callClosure(p.functions[key], nil, nil, 0)
+		b.standalone = prev
 
 		if b.globalWriteStop {
 			// A hypothetical standalone invocation must not abort independent
@@ -261,6 +270,10 @@ func (b *bundleAnalysis) importValue(p *bundleProgram, imp bundleImport) bundleV
 	}
 
 	v := bundleValue{name: strings.TrimPrefix(imp.module, "node:")}
+	if p.language == language.Python && !b.regexChanged {
+		v.regex = b.resolveRegexImport(p, imp)
+	}
+
 	if imp.symbol != "" {
 		v.name += "." + imp.symbol
 	}
@@ -301,8 +314,23 @@ func (b *bundleAnalysis) exportValue(p *bundleProgram, name string) bundleValue 
 }
 
 func mergeBundleValue(a, c bundleValue) bundleValue {
+	a.containsRegexBinding = a.exposesRegex() || c.exposesRegex()
+
+	a.regex = regexFact{}
 	if a.py == nil && c.py != nil {
 		a.py = c.py
+	}
+
+	if a.literalSource != c.literalSource {
+		a.literalSource = nil
+	}
+
+	if a.literalPrefix != c.literalPrefix {
+		a.literalPrefix = ""
+	}
+
+	if a.joinSeparator != c.joinSeparator {
+		a.joinSeparator = nil
 	}
 
 	a.known = a.known && c.known && a.text == c.text
@@ -365,6 +393,13 @@ func (b *bundleAnalysis) evalBlock(p *bundleProgram, nodes []*bundleNode, env ma
 		if v.returned || v.thrown {
 			return v
 		}
+
+		if n.kind == nodeBranch && n.name != "" && p.language == language.Python {
+			if value := env[n.name]; value.regex.kind == regexOptional {
+				value.regex.kind = regexDigits
+				env[n.name] = value
+			}
+		}
 	}
 
 	return bundleValue{}
@@ -391,7 +426,11 @@ func (b *bundleAnalysis) eval(p *bundleProgram, n *bundleNode, env map[string]bu
 	switch n.kind {
 	case nodeTemplate:
 		v := b.evalAggregate(p, n, env, depth)
+
 		v.origin = n.text
+		if p.language == language.Python {
+			v.literalPrefix = n.literalPrefix
+		}
 
 		return v
 	case nodePair:
@@ -409,7 +448,12 @@ func (b *bundleAnalysis) eval(p *bundleProgram, n *bundleNode, env map[string]bu
 			b.gap = errors.New("iteration over callable values")
 		}
 
-		return bundleValue{secret: seq.secret, remote: seq.remote, remoteKind: seq.remoteKind, refs: seq.refs}
+		value := bundleValue{secret: seq.secret, remote: seq.remote, remoteKind: seq.remoteKind, refs: seq.refs}
+		if p.language == language.Python && len(n.children) == 1 {
+			value.regex = regexIteration(n.children[0])
+		}
+
+		return value
 	case nodeName:
 		return b.name(p, n.name, env).currentList()
 	case nodeLiteral:
@@ -606,8 +650,7 @@ func (b *bundleAnalysis) evalAggregate(p *bundleProgram, n *bundleNode, env map[
 	if n.kind == nodeArray {
 		v.items = make([]bundleValue, 0, len(n.children))
 		if p.language == language.Python && n.mutableList {
-			v.listID = new(int)
-			v.listVersion = 0
+			v.freshList()
 		}
 	}
 
@@ -633,7 +676,7 @@ func (b *bundleAnalysis) evalAggregate(p *bundleProgram, n *bundleNode, env map[
 		}
 
 		v = mergeBundleValue(v, x)
-		if n.kind == nodeArray && v.items != nil {
+		if n.kind == nodeArray && (v.items != nil || v.variants != nil) {
 			b.appendElement(&v, child, x)
 		}
 	}
@@ -643,6 +686,15 @@ func (b *bundleAnalysis) evalAggregate(p *bundleProgram, n *bundleNode, env map[
 
 func (b *bundleAnalysis) literalValue(p *bundleProgram, n *bundleNode) bundleValue {
 	v := bundleValue{text: n.text, known: n.known}
+	if n.noneLiteral {
+		v.regex.kind = regexNone
+	}
+
+	if n.known && p.language == language.Python && b.python != nil {
+		ref := b.refNode(p, n)
+		v.literalSource = &ref
+	}
+
 	if n.credential {
 		ref := b.refNode(p, n)
 		v.secret = &ref
@@ -736,7 +788,7 @@ func (b *bundleAnalysis) assignValue(p *bundleProgram, n *bundleNode, env map[st
 
 	if n.kind == nodeMutate {
 		if p.language == language.Python {
-			v.invalidateCompound(previous)
+			v = b.compoundPythonValue(n, env, previous, v)
 		}
 
 		v = mergeBundleValue(v, previous)
@@ -768,6 +820,19 @@ func (b *bundleAnalysis) assignValue(p *bundleProgram, n *bundleNode, env map[st
 }
 
 func (b *bundleAnalysis) conditionalAssignment(previous, v bundleValue, exists bool) bundleValue {
+	v.regex = v.regex.join(previous.regex)
+	if v.literalSource != previous.literalSource {
+		v.literalSource = nil
+	}
+
+	if v.literalPrefix != previous.literalPrefix {
+		v.literalPrefix = ""
+	}
+
+	if v.joinSeparator != previous.joinSeparator {
+		v.joinSeparator = nil
+	}
+
 	if exists && (!previous.known || !v.known || previous.text != v.text) {
 		v.text, v.known = "", false
 	}
@@ -802,7 +867,7 @@ func (v bundleValue) sensitiveSymbol() bool {
 }
 
 func (b *bundleAnalysis) evalScope(p *bundleProgram, n *bundleNode, env map[string]bundleValue, depth int) bundleValue {
-	local := map[string]bundleValue{}
+	local := make(map[string]bundleValue, len(env))
 	if !copyBundleEntries(b, local, env) {
 		return bundleValue{}
 	}
@@ -851,13 +916,15 @@ func (b *bundleAnalysis) evalScope(p *bundleProgram, n *bundleNode, env map[stri
 }
 
 func (b *bundleAnalysis) evalBranch(p *bundleProgram, n *bundleNode, env map[string]bundleValue, depth int) bundleValue {
-	local := map[string]bundleValue{}
+	local := make(map[string]bundleValue, len(env))
 	if !copyBundleEntries(b, local, env) {
 		return bundleValue{}
 	}
 	// This source-inaccessible key marks writes in conditional blocks.
 	// Function alternatives cannot be represented by one function pointer.
 	local["*conditional*"] = bundleValue{branch: n}
+
+	var lists pythonListBranch
 
 	requests := &requestBranch{parent: b.requests}
 
@@ -874,8 +941,13 @@ func (b *bundleAnalysis) evalBranch(p *bundleProgram, n *bundleNode, env map[str
 	var v bundleValue
 
 	for i, c := range n.children {
+		if i == listBranchStart(n) {
+			lists = b.captureLists(p, local)
+		}
+
 		if n.alternatives && i == 2 {
 			requests.alternative(b)
+			lists.alternative(b, local, env)
 		}
 
 		if n.kind == nodeGuard {
@@ -916,20 +988,7 @@ func (b *bundleAnalysis) evalBranch(p *bundleProgram, n *bundleNode, env map[str
 		return bundleValue{}
 	}
 
-	for name, value := range local {
-		switch name {
-		case "*conditional-return*":
-			env[name] = value
-		case "*conditional*":
-		default:
-			if env[name].unbound && !value.unbound {
-				// Only the assigned path can reach a subsequent successful read.
-				env[name] = value
-			} else {
-				env[name] = joinBranchValue(env[name], value)
-			}
-		}
-	}
+	b.mergeBranchLists(lists, local, env)
 
 	return v
 }
@@ -951,6 +1010,10 @@ func (b *bundleAnalysis) callClosure(fn *bundleFunction, args []bundleValue, clo
 
 	if _, active := b.active[fn]; active {
 		if result, ok := b.recursiveResult(fn, args); ok {
+			if fn.decorated {
+				return b.decoratedResult(result, args)
+			}
+
 			return result
 		}
 	} else {
@@ -991,6 +1054,10 @@ func (b *bundleAnalysis) callClosure(fn *bundleFunction, args []bundleValue, clo
 	v := b.evalBlock(fn.program, fn.body, env, depth+1)
 	if earlier, ok := env["*conditional-return*"]; ok {
 		v = b.joinReturn(earlier, v)
+	}
+
+	if fn.decorated {
+		v = b.decoratedResult(v, args)
 	}
 
 	v.returned = false
@@ -1090,15 +1157,12 @@ func (b *bundleAnalysis) evalCall(p *bundleProgram, n *bundleNode, env map[strin
 			return bundleValue{}
 		}
 
-		args, valid := b.functionArguments(callee.function, n.argumentNames, args)
+		args, valid := b.bindCallArguments(callee.function, n, args)
 		if !valid {
 			return bundleValue{}
 		}
 
-		b.callers = append(b.callers, n)
-		v := b.callClosure(callee.function, args, callee.closure, depth+1)
-
-		b.callers = b.callers[:len(b.callers)-1]
+		v := b.invokeLocal(p, n, callee, args, ref, depth)
 		if b.err != nil {
 			return bundleValue{}
 		}
@@ -1121,9 +1185,11 @@ func (b *bundleAnalysis) evalCall(p *bundleProgram, n *bundleNode, env map[strin
 	}
 
 	result := b.externalCall(p, n, callee, args, ref)
+	b.regexResult(p, n, callee, args, &result)
+
 	if p.language == language.Python && b.python != nil {
 		b.updateList(n, env, args)
-		b.python.call(callee, args, n, ref, &result)
+		b.python.call(callee, args, n, ref, &result, b.standalone, b.pythonCaller)
 	}
 
 	if n.raised {
@@ -1349,7 +1415,19 @@ func (b *bundleAnalysis) evalMember(p *bundleProgram, n *bundleNode, env map[str
 		property = key.text
 	}
 
+	if p.language == language.Python && n.kind == nodeMember && property == "join" && v.known && !v.optional {
+		separator := v.text
+		return bundleValue{joinSeparator: &separator, secret: v.secret, remote: v.remote, remoteKind: v.remoteKind, refs: v.refs}
+	}
+
+	v.joinSeparator = nil
+	v.literalPrefix = ""
+
 	value := b.memberValue(p, n, v, property)
+	if p.language == language.Python && n.kind == nodeMember {
+		value.regex = v.regex.member(property)
+	}
+
 	if value.py == nil && v.py != nil && p.language == language.Python {
 		value.py = v.py.member(property)
 	}
@@ -1542,6 +1620,10 @@ func (b *bundleAnalysis) bindParameters(fn *bundleFunction, args []bundleValue, 
 }
 
 func (b *bundleAnalysis) externalCall(p *bundleProgram, n *bundleNode, callee bundleValue, args []bundleValue, ref report.SourceRef) bundleValue {
+	if callee.joinSeparator != nil {
+		return b.pythonJoin(callee, n.argumentNames, args)
+	}
+
 	if callee.record != nil {
 		return callee.record.instance(args, n.argumentNames)
 	}
@@ -1758,26 +1840,80 @@ func (b *bundleAnalysis) pythonRequest(names []string, args []bundleValue) bundl
 }
 
 func (b *bundleAnalysis) appendElement(v *bundleValue, child *bundleNode, x bundleValue) {
+	if v.listID != nil && (v.variants != nil || x.variants != nil) {
+		extra := x
+		if child == nil || !child.spread {
+			extra = bundleValue{items: []bundleValue{x}}
+		}
+
+		v.variants = b.extendVariants(*v, extra)
+	}
+
+	if v.items == nil {
+		return
+	}
+
 	if child == nil || !child.spread {
 		v.items = append(v.items, x)
 	} else if x.items != nil && b.spend(len(x.items)) {
 		v.items = append(v.items, x.items...)
-	} else {
+	} else if b.spend(len(x.argvPrefix)) {
+		v.items = append(v.items, x.argvPrefix...)
 		v.argvPrefix, v.items = v.items, nil
 	}
 }
 
 func (b *bundleAnalysis) concatList(v *bundleValue, a, c bundleValue) {
-	if a.items != nil {
-		v.listID = nil
-		if c.items != nil && b.spend(len(a.items)+len(c.items)) {
-			v.items = slices.Concat(a.items, c.items)
-			if a.listID != nil && c.listID != nil {
-				v.listVersion = 0
-				v.listID = new(int)
-			}
-		} else {
-			v.argvPrefix, v.items = a.items, nil
-		}
+	if a.listID != nil {
+		v.freshList()
+		v.variants = b.extendVariants(a, c)
 	}
+
+	if a.items == nil {
+		return
+	}
+
+	if !b.spend(len(a.items) + len(c.items) + len(c.argvPrefix)) {
+		return
+	}
+
+	if c.items != nil {
+		v.items = append(slices.Clone(a.items), c.items...)
+	} else {
+		v.argvPrefix, v.items = slices.Concat(a.items, c.argvPrefix), nil
+	}
+}
+
+func (b *bundleAnalysis) invokeLocal(p *bundleProgram, n *bundleNode, callee bundleValue, args []bundleValue, ref report.SourceRef, depth int) bundleValue {
+	prevCaller := b.pythonCaller
+	if p.language == language.Python && b.python != nil {
+		b.pythonCaller = &ref
+	}
+
+	b.callers = append(b.callers, n)
+	v := b.callClosure(callee.function, args, callee.closure, depth+1)
+
+	b.callers = b.callers[:len(b.callers)-1]
+
+	b.pythonCaller = prevCaller
+
+	return v
+}
+
+// A decorator may replace both the function and its return value. Retain
+// possible data origins from the body and arguments, but never project a
+// literal, match, or container from the undecorated result.
+func (b *bundleAnalysis) decoratedResult(v bundleValue, args []bundleValue) bundleValue {
+	v.invalidateList()
+
+	for _, arg := range args {
+		arg.invalidateList()
+		v = mergeBundleValue(v, arg)
+	}
+
+	if v.exposesRegex() {
+		b.regexChanged = true
+	}
+
+	return bundleValue{containsRegexBinding: v.exposesRegex(), secret: v.secret, remote: v.remote, remoteKind: v.remoteKind, refs: v.refs, py: v.py, pending: v.pending, uncertainFunction: v.hasCallableIdentity()}
 }

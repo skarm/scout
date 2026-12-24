@@ -46,8 +46,12 @@ func (x *fsTrace) sources(value string) ([]string, string, *report.SourceRef) {
 
 	count := 0
 
+	if strings.Contains(value, "#") {
+		value = x.combine(unprojected(value))
+	}
+
 	for id := range strings.SplitSeq(value, ",") {
-		if id == "" || id == "*" {
+		if id == "" || id == "*" || strings.HasPrefix(id, "?@") {
 			continue
 		}
 
@@ -73,7 +77,11 @@ func (x *fsTrace) sources(value string) ([]string, string, *report.SourceRef) {
 
 	return ids, "", handle
 }
-func (x *fsTrace) handle(v string) bool { return strings.Contains(v, "@") }
+
+func (x *fsTrace) handle(v string) bool {
+	return strings.HasPrefix(v, "@") || strings.Contains(v, ",@") || strings.Contains(v, "?@")
+}
+
 func isHandleOperation(m string) bool {
 	switch m {
 	case "readv", "writev", "close", "utimes", "chown", "sync", "datasync", "createReadStream", "createWriteStream", "read", "write", "readFile", "writeFile", "stat", "truncate", "chmod", "appendFile":
@@ -118,9 +126,16 @@ func accessMode(m string) string {
 }
 
 func (f *frame) branch(n *jsNode) string {
+	f.observeParse(n)
 	f.condition(n)
 	test := n.Child("condition")
 	f.eval(test)
+
+	if take, known := f.strictCondition(test); known {
+		f.knownBranch(n, test, take)
+		return ""
+	}
+
 	before := maps.Clone(f.vars)
 	guards := f.guards
 
@@ -199,7 +214,86 @@ func (f *frame) openCallback(n *jsNode, args []*jsNode, values []string) string 
 	}
 
 	fd := f.access(n, "open", values)
-	f.follow(n, f.s, cb, []string{"", fd})
+	f.callbackCall(n, f.s, cb, []string{"", fd})
 
 	return ""
+}
+
+// Only use exact string literals passed at this call. Never specialize a
+// synthetic callback, a spread position, or a binding with any writes.
+func (f *frame) literalArgument(n *jsNode) (string, bool) {
+	if n == nil || n.Kind != "string" || n.Invalid || n.End-n.Start > 256 {
+		return "", false
+	}
+
+	raw := f.s.text(n)
+	if len(raw) < 2 || strings.Contains(raw, "\\") {
+		return "", false
+	}
+
+	return raw[1 : len(raw)-1], true
+}
+
+func (f *frame) strictOperand(n *jsNode) (string, bool) {
+	if n == nil || n.Kind != "identifier" {
+		return f.literalArgument(n)
+	}
+
+	sc := f.s.owner(n)
+	if sc == nil || sc.boundary != f.function || f.caller == nil || len(sc.changed[f.s.text(n)]) > 0 {
+		return "", false
+	}
+
+	param := sc.values[f.s.text(n)]
+	if param == nil || param.Kind != "required_parameter" || param.Child("pattern") == nil || param.Child("pattern").Kind != "identifier" {
+		return "", false
+	}
+
+	for i, raw := range jsArgs(f.function.Child("parameters")) {
+		if i >= f.explicitCount {
+			break
+		}
+
+		if raw == param {
+			return f.caller.literalArgument(f.direct[i])
+		}
+	}
+
+	return "", false
+}
+
+func (f *frame) strictCondition(n *jsNode) (bool, bool) {
+	if n != nil && n.Kind == "parenthesized_expression" {
+		n = firstJS(n)
+	}
+
+	if f.s.indirectBindings || n == nil || n.Kind != "binary_expression" || n.Invalid {
+		return false, false
+	}
+
+	op := f.s.text(n.Child("operator"))
+	if op != "===" && op != "!==" {
+		return false, false
+	}
+
+	a, ok := f.strictOperand(n.Child("left"))
+	b, other := f.strictOperand(n.Child("right"))
+
+	return (a == b) == (op == "==="), ok && other
+}
+
+func (f *frame) knownBranch(n, test *jsNode, take bool) {
+	conditions, negated := f.conditions, f.negated
+	if len(conditions) < 12 {
+		f.conditions = append(f.conditions, f.s.ref(test))
+		f.negated = append(f.negated, !take)
+	}
+
+	branch := n.Child("consequence")
+	if !take {
+		branch = n.Child("alternative")
+	}
+
+	f.eval(branch)
+	f.conditions, f.negated = conditions, negated
 }

@@ -6,17 +6,24 @@ import (
 )
 
 // ProcessInvocation describes possible command shapes without recording argument values.
+// Standalone marks a path rooted in a hypothetical invocation with unknown inputs.
+// Caller locates the immediate wrapper call, if present.
 type ProcessInvocation struct {
-	Program            string   `json:"program,omitempty"`
-	Action             string   `json:"action,omitempty"`
-	UnknownPositions   []int    `json:"unknown_positions,omitempty"`
-	Runtime            []string `json:"runtime_inputs,omitempty"`
-	Effects            []string `json:"effects,omitempty"`
-	Options            []string `json:"options,omitempty"`
-	ArgumentCount      int      `json:"argument_count,omitempty"`
-	PositionsTruncated bool     `json:"positions_truncated,omitempty"`
-	OpenTail           bool     `json:"open_tail,omitempty"`
-	Dynamic            bool     `json:"dynamic,omitempty"`
+	InputLiteral       *SourceRef `json:"input_literal,omitempty"`
+	Caller             *SourceRef `json:"caller,omitempty"`
+	Standalone         bool       `json:"standalone,omitempty"`
+	PossibleOptions    []int      `json:"possible_option_positions,omitempty"`
+	DynamicOperands    bool       `json:"dynamic_operands,omitempty"`
+	Program            string     `json:"program,omitempty"`
+	Action             string     `json:"action,omitempty"`
+	UnknownPositions   []int      `json:"unknown_positions,omitempty"`
+	Runtime            []string   `json:"runtime_inputs,omitempty"`
+	Effects            []string   `json:"effects,omitempty"`
+	Options            []string   `json:"options,omitempty"`
+	ArgumentCount      int        `json:"argument_count,omitempty"`
+	PositionsTruncated bool       `json:"positions_truncated,omitempty"`
+	OpenTail           bool       `json:"open_tail,omitempty"`
+	Dynamic            bool       `json:"dynamic,omitempty"`
 }
 
 // ArchivePreflight records structural evidence only. Filesystem semantics,
@@ -56,6 +63,7 @@ type PythonOperation struct {
 // Assessment separates successful execution from resolved analysis obligations.
 // Absent dimensions have no observations, never an implied completeness claim.
 type Assessment struct {
+	Imports          []ImportEvidence  `json:"import_evidence,omitempty"`
 	Obligations      *Obligations      `json:"obligations,omitempty"`
 	BuildTargets     []BuildTarget     `json:"build_targets,omitempty"`
 	PackageEvidence  []PackageEvidence `json:"package_evidence,omitempty"`

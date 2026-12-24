@@ -65,6 +65,8 @@ func init() {
 		pyKindAugmentedAssignment: {
 			kind: AugAssign,
 			fields: []pythonProjectedField{{
+				kind: Op, form: pythonText, source: pyFieldOperator,
+			}, {
 				kind:   Target,
 				form:   pythonChild,
 				source: pyFieldLeft,

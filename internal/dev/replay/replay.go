@@ -558,6 +558,20 @@ func acceptAnalysis(answer *result, target report.TargetResult) {
 		}
 	}
 
+	for _, outcome := range analysis.Signatures.Outcomes {
+		if outcome.Status == report.OutcomeCompleted && !outcome.Truncated {
+			continue
+		}
+
+		for _, reason := range append([]string{outcome.Status}, outcome.LimitReasons...) {
+			code := "yara_outcome_" + reason
+			if !seen[code] {
+				answer.Diagnostics = append(answer.Diagnostics, code)
+				seen[code] = true
+			}
+		}
+	}
+
 	sort.Strings(answer.Diagnostics)
 
 	if target.State == report.RunFailed {

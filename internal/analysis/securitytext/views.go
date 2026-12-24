@@ -9,6 +9,7 @@ package securitytext
 import (
 	"context"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strings"
 	"unicode"
@@ -296,14 +297,14 @@ func markupClosing(text string, start int, marker string) (int, bool) {
 
 func reconstruct(ctx context.Context, text string) []source.Replacement {
 	changes := make([]source.Replacement, 0)
-	letters := ReconstructionLetters(text)
+	letters, flags := letterProjection(text, true)
 
 	for _, p := range reconstruction {
 		if ctx.Err() != nil {
 			return changes
 		}
 
-		if !strings.Contains(letters, p.word) {
+		if !needsReconstruction(letters, flags, p.word) {
 			continue
 		}
 
@@ -337,17 +338,105 @@ func reconstruct(ctx context.Context, text string) []source.Replacement {
 // to one of these letters. Removing other runes can only admit extra RE2
 // candidates. RE2 still checks boundaries and gap lengths on the original.
 func ReconstructionLetters(text string) string {
+	letters, _ := letterProjection(text, false)
+	return letters
+}
+
+const (
+	separated byte = 1 << iota
+	followedByMark
+	blockedStart
+	blockedEnd
+)
+
+func letterProjection(text string, index bool) (string, []byte) {
 	var letters strings.Builder
 	letters.Grow(len(text))
 
-	for _, r := range text {
+	var flags []byte
+	if index {
+		flags = make([]byte, 0, len(text))
+	}
+
+	end := 0
+
+	for i, r := range text {
 		c := textmatch.FoldPatternRune(r)
-		if c >= 'a' && c <= 'z' {
-			letters.WriteByte(byte(c))
+		if c < 'a' || c > 'z' {
+			continue
+		}
+
+		letters.WriteByte(byte(c))
+
+		if !index {
+			continue
+		}
+
+		var flag byte
+		if i != end {
+			flag |= separated
+		}
+
+		end = i + 1
+		if r >= utf8.RuneSelf {
+			_, size := utf8.DecodeRuneInString(text[i:])
+			end = i + size
+		} else {
+			if i > 0 && syntax.IsWordChar(rune(text[i-1])) {
+				flag |= blockedStart
+			}
+
+			if end < len(text) && syntax.IsWordChar(rune(text[end])) {
+				flag |= blockedEnd
+			}
+		}
+
+		if end < len(text) && text[end] >= utf8.RuneSelf {
+			next, _ := utf8.DecodeRuneInString(text[end:])
+			if unicode.Is(unicode.M, next) {
+				flag |= followedByMark
+			}
+		}
+
+		flags = append(flags, flag)
+	}
+
+	return letters.String(), flags
+}
+
+// RE2 word boundaries use ASCII. Only reject a boundary known to be
+// inside an ASCII word. Unchanged matches still count toward MaxChanges,
+// so fall back to RE2 when even the upper bound could exceed the quota.
+func needsReconstruction(letters string, flags []byte, word string) bool {
+	count := 0
+
+	for pos := 0; pos < len(letters); {
+		i := strings.Index(letters[pos:], word)
+		if i < 0 {
+			break
+		}
+
+		i += pos
+		pos = i + 1
+
+		last := i + len(word) - 1
+		if flags[i]&blockedStart != 0 || flags[last]&blockedEnd != 0 {
+			continue
+		}
+
+		count++
+		if count > MaxChanges || flags[last]&followedByMark != 0 {
+			return true
+		}
+
+		for _, flag := range flags[i+1 : last+1] {
+			if flag&separated != 0 {
+				return true
+			}
 		}
 	}
 
-	return letters.String()
+	return false
 }
 
 func reconstructedWord(matched string) string {

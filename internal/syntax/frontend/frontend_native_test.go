@@ -237,7 +237,7 @@ func TestNativePythonProjectionContract(t *testing.T) {
 			name:     "access-assign",
 			source:   "import os.path as path\nfrom ..tools import run as execute\nfrom __future__ import annotations\nx = y = value.attr[0]\nx += 1\ny: str = 'text'\nz = (item := x)\n",
 			category: "",
-			digest:   "5609a2ea844ef64a3b16d0f966e1868115eba0d02d98776d6292deb7660a9d3f",
+			digest:   "afcdec88287d06d128632034a8b0596d56e874ee68c46d052d35b8b9fcb30466",
 		},
 		{
 			name:     "operators",
@@ -520,5 +520,20 @@ func TestNativeYAMLScalarSpans(t *testing.T) {
 	last := fields[2].Value
 	if got := text[last.Start:last.End]; got != `"path"` {
 		t.Errorf("final token %q", got)
+	}
+}
+
+func TestPythonAugmentedOperators(t *testing.T) {
+	options := frontend.DefaultOptions()
+	options.Python = true
+	for _, op := range []string{"+=", "*=", "//=", "**=", "|="} {
+		tree, err := frontend.Parse(t.Context(), options, "python", "values "+op+" rhs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		statement := tree.AST.List(frontend.Body)[0]
+		if statement.Kind() != frontend.AugAssign || statement.String(frontend.Op) != op || statement.Child(frontend.Target).String(frontend.ID) != "values" || statement.Child(frontend.FieldValue).String(frontend.ID) != "rhs" {
+			t.Fatalf("operator %q projected as %q", op, statement.String(frontend.Op))
+		}
 	}
 }

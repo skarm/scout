@@ -89,7 +89,7 @@ var nodeSchemas = [...]nodeSchema{
 		name:   "AnnAssign",
 		fields: []fieldSpec{childField(FieldValue), childField(Target), childField(Annotation)},
 	},
-	AugAssign: {name: "AugAssign", fields: []fieldSpec{childField(FieldValue), childField(Target)}},
+	AugAssign: {name: "AugAssign", fields: []fieldSpec{childField(FieldValue), childField(Target), textField(Op)}},
 	NamedExpr: {name: "NamedExpr", fields: []fieldSpec{childField(FieldValue), childField(Target)}},
 	Expr:      {name: "Expr", fields: []fieldSpec{childField(FieldValue)}},
 	Constant: {

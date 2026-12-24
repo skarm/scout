@@ -3265,8 +3265,24 @@ subprocess.run(["git"]+["status"])
 	}
 }
 
+func TestExactAugmentedCommand(t *testing.T) {
+	files := map[string]string{"app.py": `import subprocess
+cmd=['git','status']
+cmd+=['git','status']
+subprocess.run(cmd)
+`}
+	ops := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Python
+	if len(ops) != 1 || len(ops[0].Invocations) != 1 {
+		t.Fatal(ops)
+	}
+	v := ops[0].Invocations[0]
+	if v.Dynamic || v.OpenTail || v.ArgumentCount != 4 || v.Program != "git" || v.Action != "status" || !slices.Equal(v.Effects, []string{"repository_read"}) {
+		t.Fatal(v)
+	}
+}
+
 func TestMutatedCommandNotAssumedExact(t *testing.T) {
-	for _, mutation := range []string{"cmd[0]=other", "cmd+=['git','status']", "cmd.extend(external)\ncmd.reverse()", "def change(a):\n    a.reverse()\nchange(cmd)", "if condition:\n    cmd.append('extra')"} {
+	for _, mutation := range []string{"cmd[0]=other", "cmd+=external", "cmd.extend(external)\ncmd.reverse()", "def change(a):\n    a.reverse()\nchange(cmd)", "if condition:\n    cmd.append('extra')"} {
 		files := map[string]string{"app.py": "import subprocess\ncmd=['git','status']\n" + mutation + "\nsubprocess.run(cmd)\n"}
 		ops := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Python
 		if len(ops) == 0 || !ops[len(ops)-1].Invocations[0].Dynamic {
@@ -3397,5 +3413,810 @@ func TestScannerSnapshotReferenceTime(t *testing.T) {
 	a := scanNativeFiles(t, scanner, files).Targets[0].Analysis.Coverage.Assessment
 	if !slices.ContainsFunc(a.Gaps, func(g report.AnalysisGap) bool { return g.Reason == "snapshot_expired" && g.Review }) {
 		t.Fatal(a.Gaps)
+	}
+}
+
+func TestCommandContextsAndOptionBoundaries(t *testing.T) {
+	src := `import subprocess
+def request(args):
+    subprocess.run(["gh", *args])
+request(["api", f"/repos/{account}"])
+request(["api", endpoint])
+`
+	a := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.py": src}).Targets[0].Analysis.Coverage.Assessment
+	var wrapper, operand, option bool
+	for _, op := range a.Python {
+		for _, v := range op.Invocations {
+			if v.Standalone && v.Caller == nil && v.OpenTail {
+				wrapper = true
+			}
+			if v.Caller != nil && v.Action == "api" {
+				site := src[v.Caller.ByteStart:v.Caller.ByteEnd]
+				if strings.Contains(site, "/repos/") {
+					operand = v.DynamicOperands && len(v.PossibleOptions) == 0
+				}
+				if strings.Contains(site, "endpoint") {
+					option = !v.DynamicOperands && slices.Equal(v.PossibleOptions, []int{2})
+				}
+			}
+		}
+	}
+	if !wrapper || !operand || !option || !a.NeedsReview() {
+		t.Fatal(a.Python, a.Gaps)
+	}
+}
+
+func TestConditionalCommandKeepsInputAndOperandEvidence(t *testing.T) {
+	src := `import subprocess
+def launch(cmd, payload):
+    subprocess.run(cmd, input=payload)
+values=["gh","api","graphql","-F",f"owner={name}"]
+if more:
+    values += ["-F",f"page={cursor}"]
+launch(values,"sensitive contents")
+`
+	a := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.py": src}).Targets[0].Analysis.Coverage.Assessment
+	var counts []int
+	for _, op := range a.Python {
+		for _, v := range op.Invocations {
+			if v.Standalone || v.Action != "api graphql" {
+				continue
+			}
+			counts = append(counts, v.ArgumentCount)
+			positions := []int{4}
+			if v.ArgumentCount == 7 {
+				positions = append(positions, 6)
+			}
+			if v.InputLiteral == nil || src[v.InputLiteral.ByteStart:v.InputLiteral.ByteEnd] != `"sensitive contents"` || len(v.PossibleOptions) != 0 || v.OpenTail || !v.DynamicOperands || !slices.Equal(v.UnknownPositions, positions) {
+				t.Fatal(v)
+			}
+		}
+	}
+	slices.Sort(counts)
+	if !slices.Equal(counts, []int{5, 7}) || !a.NeedsReview() {
+		t.Fatal(a.Python, a.Gaps)
+	}
+}
+
+func TestCapturedArrayAlternatives(t *testing.T) {
+	s := nativeScanner(t)
+	for _, other := range []string{"[]", "[,]", "external"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";const server=new McpServer({});let dirs=[...initial];function change(fresh){if(fresh){dirs=[...next]}else{dirs=` + other + `}}server.registerTool("t",{},()=>dirs.join(" "))`
+		a := scanNativeFiles(t, s, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+		if len(a.Captures) != 1 || len(a.Captures[0].States) != 3 {
+			t.Fatal(a.Captures)
+		}
+		revocation := a.Captures[0].States[2]
+		if !slices.Equal(revocation.Else, []bool{true}) || revocation.EmptyArray != (other == "[]") {
+			t.Fatal(revocation)
+		}
+		if slices.ContainsFunc(a.Gaps, func(g report.AnalysisGap) bool { return g.Reason == "ambiguous_binding" }) != (other == "external") {
+			t.Fatal(a.Gaps)
+		}
+	}
+}
+
+func TestCapturedWriteBeforeDeclaration(t *testing.T) {
+	s := nativeScanner(t)
+	for _, write := range []string{"items=external", "items+=text", "items&&=other"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";const server=new McpServer({});function before(){` + write + `}let items=[];function later(){items=[1]}server.registerTool("t",{},()=>items.join(" "))`
+		a := scanNativeFiles(t, s, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+		if !a.NeedsReview() || len(a.Captures) == 0 || len(a.Captures[0].Writes) != 2 {
+			t.Fatal(write, a.Captures, a.Gaps)
+		}
+	}
+}
+
+func TestPathStringBranches(t *testing.T) {
+	s := nativeScanner(t)
+	for _, alt := range []string{"'prefix'+value", "external()"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import path from "node:path";import fs from "node:fs/promises";const server=new McpServer({});server.registerTool("t",{},({file})=>{let value=path.normalize(file);if(platform){value=` + alt + `}return fs.readFile(value.replace(/x/g,'y'))})`
+		a := scanNativeFiles(t, s, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+		r := a.Registrations[0]
+		if len(r.FileAccess) != 1 || len(r.FileAccess[0].Sources) != 1 || (len(r.Causes) > 0) != (alt == "external()") {
+			t.Fatal(alt, r.Causes, r.FileAccess, a.Gaps)
+		}
+	}
+}
+
+func TestPathModuleReturnUncertain(t *testing.T) {
+	s := nativeScanner(t)
+	for _, body := range []string{"const p=path.format({base:external})", "path.posix=other;const p=path.posix.normalize(file)", "path.sep=other;const p=path.sep"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import path from "node:path";const server=new McpServer({});server.registerTool("t",{},({file})=>{` + body + `;return p.replace("x",file)})`
+		a := scanNativeFiles(t, s, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+		if len(a.Registrations[0].Causes) == 0 {
+			t.Fatal(body, a.Gaps)
+		}
+	}
+}
+
+func TestFileRoutesSurviveRepeatedLoopEffects(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});function load(x){return fs.readFile(x)}server.registerTool("t",{},({file,other})=>{let v=file;while(flag){load(file);v=other}return load(file)})`
+	a := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+	sites := map[int]bool{}
+	for _, op := range a.Registrations[0].FileAccess {
+		if op.Operation == "readFile" && len(op.Via) > 0 {
+			sites[op.Via[0].ByteStart] = true
+		}
+	}
+	if len(sites) != 2 {
+		t.Fatal(sites, a.Gaps)
+	}
+}
+
+func TestStringLoopInvariant(t *testing.T) {
+	s := nativeScanner(t)
+	for _, update := range []string{"buf+=part;buf=buf.slice(1)", "buf+=part;if(flag)continue;buf=buf.replace(/a/g,()=>part)", "buf+=part;for(const buf of values){}", "buf=unknown", "[buf]=[part]", "({buf}=other)", "({buf=part}=other)", "buf*=2"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";const server=new McpServer({});server.registerTool("t",{},({part})=>{let buf="";while(flag){` + update + `}return fs.readFile(buf.slice(0))})`
+		a := scanNativeFiles(t, s, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+		proven := strings.HasPrefix(update, "buf+=")
+		if len(a.Registrations[0].FileAccess) != 1 || proven && (len(a.Registrations[0].FileAccess[0].Sources) == 0 || len(a.Registrations[0].Causes) > 0) || !proven && !slices.ContainsFunc(a.Gaps, func(g report.AnalysisGap) bool { return g.Reason == "ambiguous_binding" }) || update == "[buf]=[part]" && len(a.Registrations[0].FileAccess[0].Sources) == 0 {
+			t.Fatal(update, a.Registrations[0].Causes, a.Gaps)
+		}
+	}
+}
+
+func TestFileCallTypesAndUncertainArguments(t *testing.T) {
+	s := nativeScanner(t)
+	for _, arg := range []string{"path.resolve(value)", "opaque(value)"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import path from "node:path";import fs from "node:fs/promises";function clean(text:string){return text.trim()}const server=new McpServer({});server.registerTool("t",{},({value})=>fs.readFile(clean(` + arg + `).slice(1)))`
+		a := scanNativeFiles(t, s, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+		r := a.Registrations[0]
+		if len(r.FileAccess) != 1 || len(r.FileAccess[0].Sources) != 1 || (len(r.Causes) == 0) != (arg == "path.resolve(value)") {
+			t.Fatal(arg, r.Causes, r.FileAccess)
+		}
+		if arg == "opaque(value)" && !slices.ContainsFunc(r.Causes, func(c report.TraceCause) bool { return slices.Contains(c.FileArguments, 0) }) {
+			t.Fatal(r.Causes)
+		}
+	}
+}
+
+func TestFileBatchReadAlternatives(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ const server=new McpServer({});server.registerTool("batch",{},async ({paths})=>{
+ const results=await Promise.all(paths.map(flag ? async (v)=>fs.readFile(v) : async (v,i,items)=>fs.stat(items[i])));
+ return results.join(",")})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	seen := map[string]bool{}
+	for _, op := range r.FileAccess {
+		seen[op.Operation] = len(op.Sources) > 0
+	}
+	if !seen["readFile"] || !seen["stat"] || len(r.Causes) != 1 || r.Causes[0].Reason != "unverified_receiver" {
+		t.Fatal(r.FileAccess, r.Causes)
+	}
+}
+
+func TestFileBatchImportedMethod(t *testing.T) {
+	files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";import * as helpers from "./helpers";const server=new McpServer({});server.registerTool("tool",{},({file})=>helpers.find(file))`, "helpers.ts": `import fs from "node:fs/promises";export function find(p){return fs.readFile(p)}`}
+	r := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 1 || r.FileAccess[0].Operation != "readFile" || len(r.FileAccess[0].Sources) == 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestFileGuardedEditFromReadPromise(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";import {fetchText} from "./source";
+ async function decode(p){return (await fetchText(p)).toString("utf8")}
+ const server=new McpServer({});server.registerTool("edit",{},async ({path,dry})=>{
+ const text=await decode(path);if(dry){return text.startsWith(path)}else{await fs.appendFile(path,text)}})`
+	other := `import fs from "node:fs";function read(file){return new Promise((ok,fail)=>fs.readFile(file,(e,data)=>e?fail(e):ok(data)))}
+ export async function fetchText(p){try{return await read(p)}finally{await cleanup()}}`
+	scanner := nativeScanner(t)
+	for _, changed := range []bool{false, true} {
+		if changed {
+			other = strings.Replace(other, "await cleanup()", "return external", 1)
+		}
+		r := scanNativeFiles(t, scanner, map[string]string{"app.ts": src, "source.ts": other}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if len(r.FileAccess) != 2 || !slices.Equal(r.FileAccess[1].Negated, []bool{true}) || len(r.FileAccess[1].Conditions) != 1 {
+			t.Fatal(r.FileAccess)
+		}
+		if (len(r.Causes) > 0) != changed {
+			t.Fatal(changed, r.Causes)
+		}
+	}
+}
+
+func TestFileGuardedBatchDefault(t *testing.T) {
+	s := nativeScanner(t)
+	for arg, want := range map[string]string{"": "readFile", ",undefined": "readFile", ",p=>fs.stat(p)": "stat"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";function batch(paths,cb=p=>fs.readFile(p)){if(flag)return paths.map(cb)} const server=new McpServer({});server.registerTool("tool",{},({paths})=>batch(paths` + arg + `))`
+		r := scanNativeFiles(t, s, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if len(r.FileAccess) != 1 || r.FileAccess[0].Operation != want || len(r.FileAccess[0].Conditions) != 1 || len(r.FileAccess[0].Sources) == 0 {
+			t.Fatal(arg, r)
+		}
+	}
+}
+
+func TestFileDirectoryTraversalTypes(t *testing.T) {
+	s := nativeScanner(t)
+	for _, loop := range []bool{false, true} {
+		body := `(await fs.readdir(path,{withFileTypes:true})).map((item)=>{if(item.isDirectory())return fs.stat(path+item.name.trim())})`
+		if loop {
+			body = `for(const item of await fs.readdir(path,{withFileTypes:true})){if(item.isDirectory())await fs.stat(path+item.name.trim())}`
+		}
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises"; const server=new McpServer({});server.registerTool("tool",{},async ({path})=>{` + body + `})`
+		r := scanNativeFiles(t, s, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if len(r.FileAccess) != 2 || len(r.Causes) != 0 || len(r.FileAccess[1].Conditions) != 1 || len(r.FileAccess[1].Sources) == 0 {
+			t.Fatal(loop, r.FileAccess, r.Causes)
+		}
+	}
+}
+
+func TestFileDirectoryTraversalAfterEscape(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises"; const server=new McpServer({});server.registerTool("tool",{},async ({path})=>{const pending=fs.readdir(path,{withFileTypes:true});(await pending)[0]=custom;for(const item of await pending)await fs.stat(item.name.trim()+path)})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 2 || len(r.Causes) == 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestFileCopyRecoveryAndURLInputs(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import {fileURLToPath} from "node:url";import fs from "node:fs/promises";
+ async function discard(temp){await fs.unlink(temp)}
+ const server=new McpServer({});server.registerTool("tool",{},async ({from,to})=>{
+ const source=fileURLToPath(from).trim()
+ try{await fs.rename(source,to)}catch{try{await fs.copyFile(source,to)}finally{await discard(to)}}})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 3 || len(r.Causes) != 0 {
+		t.Fatal(r)
+	}
+	a, b, c := r.FileAccess[0], r.FileAccess[1], r.FileAccess[2]
+	if len(a.Recovery) != 0 || len(b.Recovery) != 1 || len(b.Cleanup) != 0 || len(c.Cleanup) != 1 || !slices.Equal(b.Recovery, c.Recovery) || !slices.Equal(a.Sources, b.Sources) || !slices.Equal(b.Destinations, c.Sources) || len(b.Destinations) != 1 || len(b.Sources) != 1 || b.Sources[0] == b.Destinations[0] {
+		t.Fatal(r.FileAccess)
+	}
+}
+
+func TestFileDescriptorShorthandReturn(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs";function acquire(p){const fd=fs.openSync(p,"r");return {fd}} const server=new McpServer({});server.registerTool("tool",{},({path})=>{const {fd}=acquire(path);try{return fs.readFileSync(fd)}finally{fs.closeSync(fd)}})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 3 || r.FileAccess[1].Descriptor == nil || *r.FileAccess[1].Descriptor != r.FileAccess[0].Location || len(r.FileAccess[2].Cleanup) != 1 {
+		t.Fatal(r)
+	}
+}
+
+func TestFileDescriptorSiblingIsPath(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs";function acquire(p,q){const fd=fs.openSync(p,"r");return {fd,q}} const server=new McpServer({});server.registerTool("tool",{},({path,other})=>{const {fd,q:filename}=acquire(path,other);fs.readFileSync(filename);fs.closeSync(fd)})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 3 || r.FileAccess[1].Descriptor != nil || !slices.Contains(r.FileAccess[1].Requirements, "path_resolution") || len(r.FileAccess[1].Sources) != 1 || r.FileAccess[1].Sources[0] == r.FileAccess[0].Sources[0] || r.FileAccess[2].Descriptor == nil {
+		t.Fatal(r)
+	}
+}
+
+func TestFileGuardedRootsRefresh(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";let gen=0;let paths=[];const server=new McpServer({});server.server.setNotificationHandler("notifications/roots/list_changed",async ()=>{const version=++gen;const dirs=await load();if(version!==gen){log();return}if(dirs.length){paths=[...dirs]}else{paths=[];process.exit(1)}})`
+	a := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+	if len(a.Endpoints) != 1 {
+		t.Fatal(a)
+	}
+	effects := a.Endpoints[0].Effects
+	if len(effects) != 4 || effects[0].Operation != "++" || effects[1].Operation != "replace_array" || effects[2].Operation != "clear_array" || effects[3].Operation != "exit" || !slices.Equal(effects[1].Negated, []bool{true, false}) || !slices.Equal(effects[3].Negated, []bool{true, true}) {
+		t.Fatal(effects)
+	}
+}
+
+func TestFileFactoryArrayFallback(t *testing.T) {
+	files := map[string]string{"app.ts": `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs";export function build(paths){const server=new McpServer({});server.registerTool("tool",{},({file})=>paths.map(p=>fs.readFileSync(file)));return server}`, "main.ts": `import {build} from "./app";build([])`}
+	r := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 1 || r.FileAccess[0].Operation != "readFile" {
+		t.Fatal(r)
+	}
+}
+
+func TestFileGuardedCloseRetry(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, guard := range []string{"h", "other"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises"; const server=new McpServer({});server.registerTool("tool",{},async ({path,other})=>{let h;try{h=await fs.open(path,"wx")}catch{}if(` + guard + `){try{await h.writeFile("data");await h.close()}catch{await h.close();await fs.unlink(path)}}})`
+		a := scanNativeFiles(t, scanner, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+		ops := a.Registrations[0].FileAccess
+		if len(ops) != 5 || len(ops[3].PriorClose) != 1 || ops[3].PriorClose[0] != ops[2].Location || len(ops[3].Recovery) != 1 || !slices.Contains(ops[3].Requirements, "prior_close_outcome") {
+			t.Fatal(ops)
+		}
+		if slices.ContainsFunc(a.Gaps, func(g report.AnalysisGap) bool { return g.Reason == "ambiguous_binding" }) != (guard != "h") {
+			t.Fatal(guard, a.Gaps)
+		}
+	}
+}
+
+func TestFileCloseMultipleHandles(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises"; const server=new McpServer({});server.registerTool("tool",{},async ({path,other})=>{const a=await fs.open(path,"r");const b=await fs.open(other,"r");if(flag)await a.close();const h=choice?a:b;await h.readFile()})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 4 || r.FileAccess[3].Descriptor != nil || len(r.FileAccess[3].PriorClose) != 1 || !slices.Contains(r.FileAccess[3].Requirements, "prior_close_outcome") {
+		t.Fatal(r)
+	}
+}
+
+func TestFileStoredRecordProjection(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import {promises as storage} from "fs"; const server=new McpServer({});const limits={};limits[key]=n;
+ function project(records,max){if(max===undefined)return records;return records.map(row=>row.notes.slice(0,max))}
+ server.registerTool("tool",{},async ({path,cap})=>{const data=await storage.readFile(path,"utf8");const rows=data.split("\n").filter(x=>x);return project(rows,cap)})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 1 || !slices.ContainsFunc(r.CollectionCalls, func(c report.CollectionCall) bool {
+		return c.Operation == "slice" && len(c.Parameters) == 1 && slices.Equal(c.Negated, []bool{true})
+	}) {
+		t.Fatal(r)
+	}
+	for _, c := range r.Causes {
+		if strings.HasPrefix(src[c.Location.ByteStart:c.Location.ByteEnd], "data.split") {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestFileProjectionReceiverOrigin(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server"; const server=new McpServer({});server.registerTool("tool",{},input=>input.items.filter(Boolean).slice(0,3))`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.CollectionCalls) != 2 || r.CollectionCalls[1].Operation != "slice" || len(r.CollectionCalls[0].Parameters) != 1 || !slices.Equal(r.CollectionCalls[0].Parameters, r.CollectionCalls[1].Parameters) {
+		t.Fatal(r)
+	}
+}
+
+func TestFileCachedCollectionBranchContexts(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";function clip(items,n){if(!n)return items;return items.slice(0,n)}const server=new McpServer({});server.registerTool("tool",{},({path,count})=>{if(flag){clip(path,count)}else{clip(path,count)}})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.CollectionCalls) != 1 || len(r.CollectionCalls[0].OtherContexts) != 1 || !slices.Equal(r.CollectionCalls[0].Negated, []bool{false, true}) || !slices.Equal(r.CollectionCalls[0].OtherContexts[0].Negated, []bool{true, true}) {
+		t.Fatal(r)
+	}
+}
+
+func TestFileBranchHistoryOrigins(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs";class Journal{byId={};write(k,p){if(!this.byId[k])this.byId[k]=[];this.byId[k].push(p);fs.statSync(this.byId[k][0]);delete this.byId[k]}}const obj=new Journal();const server=new McpServer({});server.registerTool("tool",{},({name,path})=>obj.write(name,path))`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.Effects) != 3 || len(r.FileAccess) != 1 || len(r.FileAccess[0].Sources) != 1 {
+		t.Fatal(r)
+	}
+	for _, e := range r.Effects {
+		if e.Index == nil || e.Allocation == nil || src[e.Index.ByteStart:e.Index.ByteEnd] != "k" {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestFileMixedHistoryDescriptors(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs";class Store{items=[];run(p,q){this.items.push(fs.openSync(p,"r"));this.items.push(q);fs.readFileSync(this.items[1])}}const store=new Store();const server=new McpServer({});server.registerTool("tool",{},({path,other})=>store.run(path,other))`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 2 || r.FileAccess[1].Descriptor != nil || !slices.Contains(r.FileAccess[1].Requirements, "path_resolution") || len(r.Causes) == 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestFileOpaqueImportProvenance(t *testing.T) {
+	files := map[string]string{"package.json": `{"dependencies":{"@demo/rules":"^1.0.0"}}`, "app.ts": `import {McpServer} from "@modelcontextprotocol/server";import {apply as run} from "@demo/rules/sub";try{}catch(run){run("local")}function local(run){run("ignored")}const server=new McpServer({});server.registerTool("tool",{},({path})=>run(path))`}
+	a := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment
+	if !slices.ContainsFunc(a.Imports, func(e report.ImportEvidence) bool {
+		return e.Contract == "unverified" && e.Resolution == "unresolved_version" && len(e.DeclarationIDs) == 1 && len(e.Uses) == 1 && files["app.ts"][e.Uses[0].ByteStart:e.Uses[0].ByteEnd] == "run"
+	}) {
+		t.Fatal(a.Imports)
+	}
+}
+
+func TestFileOperandRolesAndUnknownEffects(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs";import {adapt} from "adapter";const server=new McpServer({});server.registerTool("tool",{},({path,to})=>{const dest=adapt(to);fs.renameSync(path,dest);fs.writeFileSync(path,adapt("data"))})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.Causes) != 2 || len(r.Causes[0].Links) != 1 || r.Causes[0].Links[0] != (report.OperandLink{Access: 0, Role: "destination", Relation: "definition"}) || len(r.Causes[1].Links) != 0 || !slices.Contains(r.Causes[1].Unknowns, "implementation") {
+		t.Fatal(r)
+	}
+}
+
+func TestFileCallInsidePathAndSpreadPayload(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs";import {adapt} from "adapter";function helper(p){return adapt(p)}const server=new McpServer({});server.registerTool("tool",{},({path,data})=>{fs.statSync(helper(path));fs.writeFileSync(path,...adapt(data))})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.Causes) != 2 || len(r.Causes[0].Links) != 1 || r.Causes[0].Links[0] != (report.OperandLink{Access: 0, Role: "source", Relation: "call_in_expression"}) || len(r.Causes[1].Links) != 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestFileForwardedDestinationDefinition(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import {adapt} from "adapter";import {move} from "./move";const server=new McpServer({});server.registerTool("tool",{},({path,to})=>move(path,adapt(to)))`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src, "move.ts": `import fs from "node:fs";export function move(p,q){fs.renameSync(p,q)}`}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.Causes) != 1 || len(r.Causes[0].Links) != 1 || r.Causes[0].Links[0] != (report.OperandLink{Access: 0, Role: "destination", Relation: "argument"}) {
+		t.Fatal(r)
+	}
+}
+
+func TestFileLiteralSpreadPathRoles(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import {adapt} from "adapter";import fs from "node:fs";function move(p,q){fs.renameSync(p,q)}const server=new McpServer({});server.registerTool("tool",{},({path,to})=>{move(...[path],adapt(to));fs.renameSync(...[path],adapt(to));fs.renameSync(...unknown,adapt(to))})`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.Causes) != 3 || len(r.Causes[2].Links) != 0 {
+		t.Fatal(r)
+	}
+	for i, c := range r.Causes[:2] {
+		if len(c.Links) != 1 || c.Links[0].Role != "destination" || c.Links[0].Access != i {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestFileTraceAcrossEquivalentSources(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, name := range []string{"origin", "renamedInput", "δ"} {
+		for _, after := range []bool{false, true} {
+			imports := `import {McpServer} from "@modelcontextprotocol/server";import {opaque} from "adapter";import fs from "node:fs";`
+			helper := `function transfer(from,to){try{fs.renameSync(from,to)}catch{fs.copyFileSync(from,to)}}`
+			register := `const server=new McpServer({});server.registerTool("tool",{},({path: ` + name + `,dest})=>{const output=opaque(dest);transfer(` + name + `,output)})`
+			src := imports + helper + register
+			if after {
+				src = imports + register + helper
+			}
+			a := scanNativeFiles(t, scanner, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+			r := a.Registrations[0]
+			if len(r.FileAccess) != 2 || len(r.Causes) != 1 || len(r.Causes[0].Links) != 2 || len(r.FileAccess[1].Recovery) != 1 {
+				t.Fatal(name, after, r)
+			}
+			for i, op := range r.FileAccess {
+				if len(op.Sources) != 1 || len(op.Destinations) != 1 || op.Sources[0] == op.Destinations[0] || r.Causes[0].Links[i].Access != i || r.Causes[0].Links[i].Role != "destination" {
+					t.Fatal(r)
+				}
+			}
+		}
+	}
+}
+
+func TestReceiverDispatchKeepsAllKnownBranches(t *testing.T) {
+	s := nativeScanner(t)
+	for _, other := range []string{"new Writer()", "unknown()"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ class Writer { readFile(name){return fs.unlink(name)} }
+ const server=new McpServer({});server.registerTool("example",{},({path})=>{
+ let service=fs;if(flag){service=` + other + `}return service.readFile(path)})`
+		a := scanNativeFiles(t, s, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+		tool := a.Registrations[0]
+		ops := make([]string, 0, len(tool.FileAccess))
+		for _, op := range tool.FileAccess {
+			if len(op.Sources) != 1 {
+				t.Fatal(op)
+			}
+			ops = append(ops, op.Operation)
+		}
+		if !slices.Contains(ops, "readFile") || slices.Contains(ops, "unlink") != (other == "new Writer()") || (len(tool.Causes) > 0) != (other == "unknown()") {
+			t.Fatal(other, ops, tool.Causes, a.Gaps)
+		}
+	}
+}
+
+func TestLocalFactoryTracksCollectionWithoutTrustingExportedParameter(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";
+ export function attach(server:McpServer, targets:Set<string>) {
+ server.registerTool("watch",{},({path})=>targets.add(path))
+ }
+ const server=new McpServer({});const store=new Set<string>();attach(server,store)`
+	a := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+	tool := a.Registrations[0]
+	if len(tool.Effects) != 1 || len(tool.Causes) == 0 {
+		t.Fatal(tool.Effects, tool.Causes)
+	}
+	e := tool.Effects[0]
+	if e.Operation != "add" || e.Allocation == nil || src[e.Allocation.ByteStart:e.Allocation.ByteEnd] != "new Set<string>()" || len(e.Parameters) != 1 {
+		t.Fatal(e)
+	}
+}
+
+func TestMemberFunctionAlternativesRetainExternalOrigins(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import format from "renderer";import fs from "node:fs/promises";
+ const server=new McpServer({});server.registerTool("choose",{},({path})=>{
+ let fn=fs.readFile;if(a){fn=format.bold}else if(b){fn=format.italic}return fn(path)})`
+	a := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment
+	tool := a.Registrations[0]
+	if len(tool.FileAccess) != 1 || tool.FileAccess[0].Operation != "readFile" {
+		t.Fatal(tool.FileAccess)
+	}
+	var origins []string
+	for _, c := range tool.Causes {
+		if c.Reason == "external_implementation" {
+			origins = append(origins, src[c.Location.ByteStart:c.Location.ByteEnd])
+		}
+	}
+	slices.Sort(origins)
+	if !slices.Equal(origins, []string{"format.bold", "format.italic"}) {
+		t.Fatal(tool.Causes)
+	}
+}
+
+func TestFiniteCommandAlternativesRespectUnknownLengths(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct {
+		body   string
+		counts []int
+	}{
+		{"if cond:\n    alias.append('a')\nif flag:\n    cmd.extend(['b','c'])\ncmd+=['last']", []int{3, 4, 5, 6}},
+		{"if cond:\n    cmd+=['a']\nalias.extend(missing)", nil},
+		{"if cond:\n    cmd+=['a']\nalias.reverse()", nil},
+		{"if cond:\n    alias.append('x')\ncmd.extend(alias)", []int{4, 6}},
+		{"if cond:\n    alias.append('x')\ncmd=[*cmd,*alias]", []int{4, 6}},
+		{"extra=[]\nif cond:\n    cmd.append('a')\n    extra.append('b')\ncmd.extend(extra)", []int{2, 4}},
+		{"if cond:\n    alias.append('x')\ncmd=cmd+['end']", []int{3, 4}},
+		{"if cond:\n    alias.append('x')\ncmd=[*cmd,'end']", []int{3, 4}},
+		{"if cond:\n    alias.append('x')\nfor item in items:\n    print(item)", []int{2, 3}},
+		{"while cond:\n    cmd+=['a']", nil},
+		{"if cond:\n    cmd+=['a']\nif other:\n    alias.clear()", []int{0, 2, 3}},
+	} {
+		src := "import subprocess\ncmd=['git','status']\nalias=cmd\n" + tc.body + "\nsubprocess.run(cmd)\n"
+		a := scanNativeFiles(t, scanner, map[string]string{"app.py": src}).Targets[0].Analysis.Coverage.Assessment
+		var counts []int
+		open := false
+		for _, o := range a.Python {
+			for _, v := range o.Invocations {
+				if !v.Standalone {
+					open = open || v.OpenTail
+					if !v.OpenTail {
+						counts = append(counts, v.ArgumentCount)
+					}
+				}
+			}
+		}
+		slices.Sort(counts)
+		if !slices.Equal(counts, tc.counts) || open != (tc.counts == nil) {
+			t.Error(tc.body, counts, open, a.Python)
+		}
+	}
+}
+
+func TestRecordArrayProjectionRequiresUnchangedAllocation(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct {
+		alter, other string
+		unverified   bool
+	}{
+		{"", "[]", false},
+		{"", "external", true},
+		{"data.words=other;", "[]", true},
+		{"escape(data);", "[]", true},
+		{"function replace(){data.words=other} replace();", "[]", true},
+		{"data.words.map=other;", "[]", true},
+	} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ class Store{async load(){try{const data={words:[]};data.words.push("ok");return {data}}catch(e){if(flag)return {data:{words:` + tc.other + `}};throw e}}
+ async run(path){const {data}=await this.load();` + tc.alter + `return data.words.map(item=>fs.readFile(path+item))}}
+ const store=new Store();const server=new McpServer({});server.registerTool("list",{},({path})=>store.run(path))`
+		r := scanNativeFiles(t, scanner, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if len(r.FileAccess) != 1 || len(r.FileAccess[0].Sources) == 0 || slices.ContainsFunc(r.Causes, func(c report.TraceCause) bool { return c.Reason == "unverified_receiver" }) != tc.unverified {
+			t.Error(tc, r.FileAccess, r.Causes)
+		}
+	}
+}
+
+func TestPrimitiveReturnsAcrossBranches(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, body := range []string{"if(flag)return path.resolve(x);return path.join(x,'b')", "if(flag)return x;return unknown()", "if(flag)return 'ok'", "if(flag)return 'ok';return 0"} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";import path from "node:path";
+ function choose(x){` + body + `}
+ const server=new McpServer({});server.registerTool("read",{},({path})=>fs.readFile(choose(path).trim()))`
+		r := scanNativeFiles(t, scanner, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if len(r.FileAccess) != 1 || (len(r.Causes) == 0) != strings.Contains(body, "resolve") {
+			t.Error(body, r.Causes)
+		}
+	}
+}
+
+func TestRecordProjectionRejectsCompetingDefinitions(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct{ method, pattern string }{
+		{"async load()", "data,data:alias"},
+		{"get load()", "data"},
+		{"*load()", "data"},
+		{"load=()=>custom;async load()", "data"},
+	} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ class Store{` + tc.method + `{return {data:{words:[]}}}
+ async run(path){const {` + tc.pattern + `}=await this.load();return data.words.map(item=>fs.readFile(path+item))}}
+ const store=new Store();const server=new McpServer({});server.registerTool("list",{},({path})=>store.run(path))`
+		r := scanNativeFiles(t, scanner, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if !slices.ContainsFunc(r.Causes, func(c report.TraceCause) bool { return c.Reason == "unverified_receiver" }) {
+			t.Error(tc, r.Causes)
+		}
+	}
+}
+
+func TestConditionalCommandEffectCertainty(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct{ extra, reason string }{
+		{"cmd.append('file')", "process_runtime_unknown"},
+		{"cmd.extend(args)", "process_effects_unknown"},
+	} {
+		src := "import subprocess\ncmd=['git','status']\nif cond:\n    " + tc.extra + "\nsubprocess.run(cmd)"
+		a := scanNativeFiles(t, scanner, map[string]string{"app.py": src}).Targets[0].Analysis.Coverage.Assessment
+		if !slices.ContainsFunc(a.Gaps, func(g report.AnalysisGap) bool { return g.Reason == tc.reason }) {
+			t.Error(tc, a.Gaps)
+		}
+	}
+}
+
+func TestGitRequiredArgumentsRespectOptionBoundaries(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct {
+		argv     string
+		possible []int
+		operands bool
+	}{
+		{"'git','-C',root,'status'", nil, true},
+		{"'git','clone','--branch',branch,url", []int{4}, false},
+		{"'git','clone',unknown,'--branch',branch", []int{2, 4}, false},
+		{"'git','clone','--','--branch',branch", nil, true},
+		{"'git','clone','--branch','--',url", []int{4}, false},
+		{"'tool','-C',root", []int{2}, false},
+	} {
+		src := "import subprocess\nsubprocess.run([" + tc.argv + "])"
+		a := scanNativeFiles(t, scanner, map[string]string{"app.py": src}).Targets[0].Analysis.Coverage.Assessment
+		v := a.Python[0].Invocations[0]
+		if !slices.Equal(v.PossibleOptions, tc.possible) || v.DynamicOperands != tc.operands || len(v.UnknownPositions) == 0 {
+			t.Error(tc, v)
+		}
+	}
+}
+
+func TestMCPStringDispatchContexts(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct {
+		assign, calls string
+		reads, writes int
+	}{
+		{"", "act('preview',path)", 1, 0},
+		{"", "act('apply',path)", 0, 1},
+		{"", "act(mode,path)", 1, 1},
+		{"", "act(...args)", 1, 1},
+		{"if(flag){var mode;mode='apply';}", "act('preview',path)", 1, 1},
+		{"if(flag){var mode='apply';}", "act('preview',path)", 1, 1},
+		{"if(flag){var {mode}=other;}", "act('preview',path)", 1, 1},
+		{"if(flag) mode=other;", "act('preview',path)", 1, 1},
+		{"", "act('preview',path);act('apply',path)", 1, 1},
+		{"", "act('preview',path);act('preview',path)", 2, 0},
+	} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ function act(mode,path){` + tc.assign + `if(mode!=="preview"){fs.unlink(path)}else{fs.readFile(path)}}
+ const server=new McpServer({});server.registerTool("act",{},({path,mode,args})=>{` + tc.calls + `})`
+		r := scanNativeFiles(t, scanner, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		var reads, writes int
+		for _, op := range r.FileAccess {
+			switch op.Operation {
+			case "readFile":
+				reads++
+			case "unlink":
+				writes++
+			}
+		}
+		if reads != tc.reads || writes != tc.writes {
+			t.Error(tc, reads, writes)
+		}
+	}
+}
+
+func TestMCPCollectionTraversalIsolation(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct {
+		first  string
+		escape bool
+	}{
+		{"entries.find(x=>x.trim());", false},
+		{"entries.find((x,i,all)=>{all[i]=other});", true},
+		{"entries.find((...args)=>change(args));", true},
+		{"const alias=entries;alias.push(other);", true},
+		{"consume(entries);", true},
+		{"entries.map(x=>{entries[0]=other});", true},
+	} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ const server=new McpServer({});server.registerTool("names",{},async({path})=>{const entries=await fs.readdir(path);` + tc.first + `return entries.filter(x=>x.trim())})`
+		r := scanNativeFiles(t, scanner, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		last := strings.LastIndex(src, "entries.filter")
+		uncertain := slices.ContainsFunc(r.Causes, func(c report.TraceCause) bool {
+			return c.Location.ByteStart == last && (c.Reason == "collection_escape" || c.Reason == "unverified_receiver")
+		})
+		if len(r.FileAccess) != 1 || uncertain != tc.escape {
+			t.Error(tc, r.Causes)
+		}
+	}
+}
+
+func TestMCPRecursiveCallPreservesDistinctEdges(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ function walk(path){fs.readFile(path);if(flag)walk(path)}
+ const server=new McpServer({});server.registerTool("walk",{},({path})=>walk(path))`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 2 || len(r.FileAccess[0].Via) != 1 || len(r.FileAccess[1].Via) != 2 {
+		t.Fatal(r.FileAccess)
+	}
+}
+
+func TestMCPRecordTransferRequiresAnIsolatedArgument(t *testing.T) {
+	for _, tc := range []struct {
+		before, inside string
+		uncertain      bool
+	}{
+		{"", "", false},
+		{"item.rows.filter(x=>x);", "", false},
+		{"item.rows=item.rows.filter(x=>x);", "", false},
+		{"item.rows=other.rows.map(x=>x);", "", true},
+		{"item.rows=item.rows.find(x=>x);", "", true},
+		{"item.rows=item.rows.map((v,i,rows)=>escape(rows));", "", true},
+		{"const alias=item.rows=item.rows.map(x=>x);", "", true},
+		{"item.rows=other;", "", true},
+		{"escape(item);", "", true},
+		{"", "item.rows=other;", true},
+		{"", "arguments[0].rows=other;", true},
+		{"eval('item.rows=other');", "", true},
+		{"", "item.rows.map((v,i,rows)=>escape(rows));", true},
+	} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ class Batch{async load(){return {rows:[]}}
+ async run(path){const item=await this.load();` + tc.before + `return this.consume(item,path)}
+ consume(item,path){` + tc.inside + `return item.rows.map(x=>fs.readFile(path+x))}}
+ const batch=new Batch();const server=new McpServer({});server.registerTool("batch",{},({path})=>batch.run(path))`
+		r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if len(r.FileAccess) != 1 || slices.ContainsFunc(r.Causes, func(c report.TraceCause) bool {
+			return c.Reason == "unverified_receiver" && c.Location.ByteStart == strings.LastIndex(src, "item.rows.map")
+		}) != tc.uncertain {
+			t.Error(tc, r.Causes)
+		}
+	}
+}
+
+func TestMCPLocalIterationBeforeReturn(t *testing.T) {
+	for _, tc := range []struct {
+		escape    string
+		uncertain bool
+	}{
+		{"", false},
+		{"save(values);", true},
+		{"const alias=values;", true},
+		{"function later(){return values}", true},
+	} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs";
+ const server=new McpServer({});server.registerTool("list",{},({path})=>{
+ let values; try{values=fs.readdirSync(path)}catch(e){throw e}
+ ` + tc.escape + `for(const value of values){fs.readFileSync(value.trim())}
+ return values
+ })`
+		r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if len(r.FileAccess) < 2 || slices.ContainsFunc(r.Causes, func(c report.TraceCause) bool { return c.Reason == "collection_escape" }) != tc.uncertain {
+			t.Error(tc, r.Causes)
+		}
+	}
+}
+
+func TestMCPTypeOnlyReceiverKeepsRuntimePositions(t *testing.T) {
+	src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ function apply(this:void, mode:string, path:string){if(mode==="write"){fs.writeFile(path,"x")}else{fs.readFile(path)}}
+ const server=new McpServer({});server.registerTool("act",{},({path})=>apply("write",path))`
+	r := scanNativeFiles(t, nativeScanner(t), map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+	if len(r.FileAccess) != 1 || r.FileAccess[0].Operation != "writeFile" || len(r.FileAccess[0].Sources) != 1 {
+		t.Fatal(r.FileAccess)
+	}
+}
+
+func TestMCPClosureUsesOnlyStableParameterTypes(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct {
+		before, argument string
+		opaque           bool
+	}{
+		{"", "path.resolve(name)", false},
+		{"", "name", true},
+		{"if(flag){value=changed}", "path.resolve(name)", true},
+	} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";import path from "node:path";
+ function load(value){` + tc.before + `return [1].map(()=>fs.readFile(value.trim()))}
+ const server=new McpServer({});server.registerTool("load",{},({name})=>load(` + tc.argument + `))`
+		r := scanNativeFiles(t, scanner, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if len(r.FileAccess) != 1 || len(r.FileAccess[0].Sources) != 1 || slices.ContainsFunc(r.Causes, func(c report.TraceCause) bool { return c.Reason == "unverified_receiver" }) != tc.opaque {
+			t.Error(tc, r.FileAccess, r.Causes)
+		}
+	}
+}
+
+func TestMCPSharedRecordProjection(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct{ load, body, receiver string }{
+		{"return shared", "const first=await this.load();first.rows=other;const second=await this.load();", "second.rows"},
+		{"return {rows:[]}", "const batch={nested:{length:[path]}};batch.nested.length=other;", "batch.nested.length"},
+		{"return {rows:[]}", "const batch={nested:{length:[path]}};publish(batch.nested.length);", "batch.nested.length"},
+	} {
+		src := `import {McpServer} from "@modelcontextprotocol/server";import fs from "node:fs/promises";
+ const shared={rows:[]};class Batch{async load(){` + tc.load + `}
+ async run(path){` + tc.body + `return ` + tc.receiver + `.map(x=>fs.readFile(path+x))}}
+ const batch=new Batch();const server=new McpServer({});server.registerTool("batch",{},({path})=>batch.run(path))`
+		r := scanNativeFiles(t, scanner, map[string]string{"app.ts": src}).Targets[0].Analysis.Coverage.Assessment.Registrations[0]
+		if len(r.FileAccess) != 1 || !slices.ContainsFunc(r.Causes, func(c report.TraceCause) bool {
+			return c.Reason == "unverified_receiver" && c.Location.ByteStart == strings.LastIndex(src, tc.receiver+".map")
+		}) {
+			t.Error(tc, r.Causes)
+		}
 	}
 }

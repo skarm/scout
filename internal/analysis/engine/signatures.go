@@ -61,14 +61,12 @@ func SignatureRules() []report.Rule {
 	return out
 }
 
-func applySignatures(ctx context.Context, r *report.Analysis, docs []document.File, o signatures.Options, runtime *signatures.Runtime, collector *findingCollector, fileIndex map[string]int) {
+func scanSignatures(ctx context.Context, docs []document.File, o signatures.Options, runtime *signatures.Runtime) signatures.Report {
 	inputs := make([]signatures.Input, 0, len(docs))
-	byPath := map[string]document.File{}
 
 	for _, d := range docs {
 		m := d.Artifact().Metadata()
 		inputs = append(inputs, signatures.Input{Path: m.Path, SHA256: m.SHA256, Data: d.Artifact().Content()})
-		byPath[m.Path] = d
 	}
 
 	var (
@@ -81,14 +79,8 @@ func applySignatures(ctx context.Context, r *report.Analysis, docs []document.Fi
 		out, err = runtime.Check(ctx, inputs)
 	}
 
-	r.Signatures = out
-
-	if !o.Enabled {
-		return
-	}
-
-	if err == nil {
-		signatures.InspectViews(ctx, &r.Signatures, inputs, o, runtime, func(i int) ([]source.View, bool) {
+	if o.Enabled && err == nil {
+		signatures.InspectViews(ctx, &out, inputs, o, runtime, func(i int) ([]source.View, bool) {
 			normalized := docs[i].SecurityViews()
 
 			views := make([]source.View, len(normalized))
@@ -100,10 +92,23 @@ func applySignatures(ctx context.Context, r *report.Analysis, docs []document.Fi
 		})
 	}
 
+	if err != nil && o.Enabled {
+		out.Completeness = string(report.Partial)
+		out.Enabled = true
+	}
+
+	return out
+}
+
+func applySignatures(r *report.Analysis, byPath map[string]document.File, collector *findingCollector, fileIndex map[string]int) {
+	if !r.Signatures.Enabled {
+		return
+	}
+
 	rules := SignatureRules()
 	r.Rules = append(r.Rules, rules...)
 
-	partial := err != nil || r.Signatures.Completeness != string(report.Complete)
+	partial := r.Signatures.Completeness != string(report.Complete)
 	filesDone, findings := 0, 0
 
 	for i := range r.Signatures.Outcomes {
@@ -142,7 +147,7 @@ func applySignatures(ctx context.Context, r *report.Analysis, docs []document.Fi
 		AnalyzerID: "yara-x",
 		Version:    "2",
 		Status:     status,
-		FilesTotal: len(inputs),
+		FilesTotal: len(byPath),
 		FilesDone:  filesDone,
 		Findings:   findings,
 		Detail:     "Plan and per-object outcomes are in signatures; target contents were not executed.",

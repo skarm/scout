@@ -40,7 +40,7 @@ func obligationKind(g AnalysisGap) string {
 		return "runtime"
 	case "archive_members_unknown", "unresolved_version", "lock_missing", "catalog_unresolved", "catalog_page_missing":
 		return "external_evidence"
-	case "process_effects_unknown", "unresolved_path_flow", "ambiguous_binding", "unresolved_call_effect", "binding_flow_unknown", "dynamic_endpoint", "dynamic_entrypoint", "unresolved_export_target":
+	case "process_effects_unknown", "unresolved_path_flow", "unresolved_file_effect", "ambiguous_binding", "unresolved_call_effect", "binding_flow_unknown", "dynamic_endpoint", "dynamic_entrypoint", "unresolved_export_target":
 		return "static"
 	}
 

@@ -49,8 +49,10 @@ func (b *bundleAnalysis) recordEndpoint(ref report.SourceRef, resolved bool) {
 
 func joinBranchValue(a, c bundleValue) bundleValue {
 	v := mergeBundleValue(a, c)
+
+	v.regex = a.regex.join(c.regex)
 	if a.listID != c.listID || a.listVersion != c.listVersion {
-		v.items, v.argvPrefix, v.listID = nil, nil, nil
+		v.items, v.argvPrefix, v.listID, v.variants = nil, nil, nil, nil
 	}
 
 	if a.origin != c.origin {
@@ -228,7 +230,7 @@ func (r *requestState) sent() bundleValue {
 // further data origins. Every pass consumes the ordinary analysis quota.
 func (b *bundleAnalysis) evalLoop(p *bundleProgram, n *bundleNode, env map[string]bundleValue, depth int) bundleValue {
 	for b.err == nil {
-		before := map[string]bundleValue{}
+		before := make(map[string]bundleValue, len(env))
 		if !copyBundleEntries(b, before, env) {
 			break
 		}

@@ -9,11 +9,16 @@ import (
 
 func runtimeFacts(op report.FileAccess) []string {
 	facts := []string{"os_permissions", "filesystem_state"}
+
+	if len(op.PriorClose) > 0 {
+		facts = append(facts, "prior_close_outcome")
+	}
+
 	if op.Descriptor != nil {
 		return append(facts, "descriptor_lifetime")
 	}
 
-	if len(op.Sources)+len(op.Destinations) > 0 {
+	if op.WholeSource || op.WholeDestination || len(op.Sources)+len(op.Destinations) > 0 {
 		facts = append(facts, "input_values")
 	}
 

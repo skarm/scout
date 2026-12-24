@@ -7,9 +7,20 @@ import (
 	"github.com/skarm/scout/report"
 )
 
-func (s *script) environment(n *jsNode, write bool) {
+func (s *script) environment(n, parent, outer *jsNode, write bool) {
 	if !s.step() {
 		return
+	}
+
+	if n.Kind == "identifier" || n.Kind == "shorthand_property_identifier" {
+		s.observeImport(n)
+		s.globalUse(n, parent, outer)
+
+		if name := s.text(n); name == "arguments" || name == "eval" {
+			s.indirectBindings = true
+		}
+
+		s.countUse(n, parent, outer)
 	}
 
 	if !write && (n.Kind == "member_expression" || n.Kind == "subscript_expression") {
@@ -25,19 +36,28 @@ func (s *script) environment(n *jsNode, write bool) {
 
 			if key == nil || len(s.r.environment) >= 256 {
 				s.gap(n, "environment_key_unknown")
-				return
+			} else {
+				s.r.environment = append(s.r.environment, report.SchemaField{NameSHA256: identifierHash(s.key(key)), Location: s.ref(n)})
 			}
-
-			s.r.environment = append(s.r.environment, report.SchemaField{NameSHA256: identifierHash(s.key(key)), Location: s.ref(n)})
 		}
 	}
 
 	for _, child := range n.Children {
-		s.environment(child, n.Kind == "assignment_expression" && child.Field == "left")
+		s.environment(child, n, parent, n.Kind == "assignment_expression" && child.Field == "left")
 	}
 }
 
 func (f *frame) effect(n, obj *jsNode, kind, scope, op string, values []string) {
+	var allocation *report.SourceRef
+	if f.instance != nil && scope == "instance" {
+		allocation = &f.instance.allocation
+	}
+
+	f.effectAt(n, obj, kind, scope, op, values, allocation)
+}
+
+func (f *frame) effectAt(n, obj *jsNode, kind, scope, op string, values []string, allocation *report.SourceRef) {
+	f.x.activity++
 	if len(f.x.tool.Effects) >= 128 {
 		f.cause(n, "effect_limit")
 		return
@@ -47,8 +67,9 @@ func (f *frame) effect(n, obj *jsNode, kind, scope, op string, values []string) 
 	ids, _, _ := f.x.sources(v)
 
 	e := report.StateEffect{Negated: slices.Clone(f.negated), Location: f.s.ref(n), Kind: kind, Scope: scope, Operation: op, Conditions: slices.Clone(f.conditions), Parameters: ids, WholeInput: slices.Contains(strings.Split(v, ","), "*")}
-	if f.instance != nil && scope == "instance" {
-		r := f.instance.allocation
+
+	if allocation != nil {
+		r := *allocation
 
 		e.Allocation = &r
 		if handler := f.x.tool.Handler; handler != nil && r.Path == handler.Path {
@@ -63,6 +84,13 @@ func (f *frame) effect(n, obj *jsNode, kind, scope, op string, values []string) 
 	if obj != nil {
 		r := f.s.ref(obj)
 		e.Receiver = &r
+
+		if scope == "instance" {
+			if idx := f.stateIndex(n); idx != nil {
+				key := f.s.ref(idx)
+				e.Index = &key
+			}
+		}
 	}
 
 	for _, old := range f.x.tool.Effects {
@@ -82,6 +110,11 @@ func (f *frame) observeEffect(n, fn, receiver *jsNode, values []string) {
 	s := f.s
 
 	method := s.text(fn.Child("property"))
+	if method == "exit" && s.builtinGlobal(receiver) == "process" && !s.overridden(receiver, method) {
+		f.effect(n, receiver, "process", "process", method, values)
+		return
+	}
+
 	if s.text(receiver) == "console" && s.owner(receiver) == nil {
 		switch method {
 		case "log", "info", "debug":
@@ -97,6 +130,7 @@ func (f *frame) observeEffect(n, fn, receiver *jsNode, values []string) {
 	case "push", "pop", "shift", "unshift", "splice", "clear", "delete", "set", "add":
 		if root := f.stateRoot(receiver, 0); root != nil {
 			f.effect(n, root, "collection", "instance", method, values)
+			f.retainElements(root, method, values)
 		}
 	}
 }
@@ -109,10 +143,10 @@ func (f *frame) stateRoot(n *jsNode, depth int) *jsNode {
 	switch n.Kind {
 	case "identifier":
 		return f.stateRoot(f.s.resolve(n), depth+1)
-	case "parenthesized_expression":
+	case "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression":
 		return f.stateRoot(firstJS(n), depth+1)
 	case "member_expression", "subscript_expression":
-		obj := n.Child("object")
+		obj := fieldExpr(n.Child("object"))
 		if obj != nil && obj.Kind == "this" && f.instance != nil {
 			return n
 		}
@@ -131,4 +165,42 @@ func (f *frame) observeDelete(n *jsNode) {
 	if root := f.stateRoot(n.Child("argument"), 0); root != nil {
 		f.effect(n, root, "collection", "instance", "delete", nil)
 	}
+}
+
+// Record the call syntax separately from proof of the receiver's contract.
+// In particular a slice bound may come from the tool even when the data
+// being projected was loaded from an external file.
+func (f *frame) observeCollection(n, fn, receiver *jsNode, values []string, v string) {
+	if receiver == nil {
+		return
+	}
+
+	op := f.s.text(fn.Child("property"))
+	switch op {
+	case "slice", "filter", "map", "some", "includes", "find", "every", "flatMap":
+	default:
+		return
+	}
+
+	if op == "slice" || op == "includes" {
+		switch f.valueType(receiver) {
+		case "string", "buffer":
+			return
+		}
+	}
+
+	value := f.x.combine(v, f.x.combine(values...))
+	if value == "" {
+		return
+	}
+
+	ids, _, _ := f.x.sources(value)
+
+	whole := slices.Contains(strings.Split(value, ","), "*")
+	if len(ids) == 0 && !whole {
+		return
+	}
+
+	ref := f.s.ref(n)
+	f.x.collection(report.CollectionCall{Location: ref, Receiver: f.s.ref(receiver), Operation: op, Parameters: ids, WholeInput: whole, Conditions: slices.Clone(f.conditions), Negated: slices.Clone(f.negated)})
 }

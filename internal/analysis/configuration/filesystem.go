@@ -19,6 +19,8 @@ type handlerLink struct {
 	index int
 }
 type fsGraph struct {
+	globals   intrinsicWrites
+	factories map[*jsNode][]factorySite
 	addresses map[string]document.Address
 	modules   map[document.Address]*script
 }
@@ -28,7 +30,7 @@ func (r *Registrations) filesystem(ctx context.Context, docs []document.File, ex
 		return
 	}
 
-	graph := fsGraph{document.CapturedAddresses(docs, ex), map[document.Address]*script{}}
+	graph := fsGraph{addresses: document.CapturedAddresses(docs, ex), modules: map[document.Address]*script{}}
 	for _, s := range r.scripts {
 		if addr, ok := graph.addresses[s.d.Artifact().Metadata().Path]; ok {
 			graph.modules[addr] = s
@@ -56,7 +58,8 @@ func (r *Registrations) filesystem(ctx context.Context, docs []document.File, ex
 
 	for _, d := range docs {
 		if s := graph.modules[graph.addresses[d.Artifact().Metadata().Path]]; s != nil {
-			s.environment(s.root, false)
+			s.graph = &graph
+			s.environment(s.root, nil, nil, false)
 		}
 	}
 
@@ -73,37 +76,45 @@ func (r *Registrations) filesystem(ctx context.Context, docs []document.File, ex
 		x.solve(h)
 
 		remaining = x.left
-		x.finish(h)
 		x.groupCauses()
+		x.finish(h)
 	}
 }
 
 type callSummary struct {
-	result string
-	causes []report.TraceCause
+	collections []report.CollectionCall
+	result      string
+	causes      []report.TraceCause
 }
 type visit struct {
+	edge *jsNode
 	fn   *jsNode
 	args string
 }
 type fsTrace struct {
-	closed      map[string][]report.SourceRef
-	returns     map[visit]string
-	recursive   map[visit]bool
-	opened      map[string]report.SourceRef
-	memo        map[visit]callSummary
-	graph       *fsGraph
-	tool        *report.Registration
-	visited     map[visit]bool
-	site        *jsNode
-	frame       *frame
-	cwd         string
-	directories []report.SourceRef
-	cwdReads    int
-	traceCost   int
-	left        int
-	changed     bool
-	limited     bool
+	operands          []fileOperands
+	collectionSeq     int
+	collectionHistory []collectionOccurrence
+	collectionCost    int
+	routes            traceRoutes
+	closed            map[string][]report.SourceRef
+	returns           map[visit]string
+	recursive         map[visit]bool
+	opened            map[string]report.SourceRef
+	memo              map[visit]callSummary
+	graph             *fsGraph
+	tool              *report.Registration
+	visited           map[visit]bool
+	site              *jsNode
+	frame             *frame
+	cwd               string
+	directories       []report.SourceRef
+	activity          int
+	cwdReads          int
+	traceCost         int
+	left              int
+	changed           bool
+	limited           bool
 }
 
 func (x *fsTrace) issue(s *script, n *jsNode, reason string) {
@@ -160,27 +171,35 @@ func (g *fsGraph) target(s *script, module, name string) (*script, *jsNode) {
 	return nil, nil
 }
 
-type callback struct {
-	frame   *frame
-	targets []*jsNode
-	unknown bool
-}
 type frame struct {
-	joining    bool
-	negated    []bool
-	conditions []report.SourceRef
-	guards     []pathGuard
-	instances  map[*jsNode]*instance
-	instance   *instance
-	x          *fsTrace
-	s          *script
-	vars       map[string]string
-	via        []report.SourceRef
-	result     string
-	callbacks  map[string]callback
+	caller            *frame
+	direct            []*jsNode
+	explicitCount     int
+	selfCall          bool
+	function          *jsNode
+	options           map[callbackBinding]callbackObject
+	recovery, cleanup []report.SourceRef
+	paramTypes        map[*jsNode]string
+	joining           bool
+	negated           []bool
+	conditions        []report.SourceRef
+	guards            []pathGuard
+	instances         map[*jsNode]*instance
+	instance          *instance
+	x                 *fsTrace
+	s                 *script
+	vars              map[string]string
+	via               []report.SourceRef
+	result            string
+	elements          map[callbackBinding]string
+	callbacks         map[callbackBinding]callback
 }
 
-func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.SourceRef, parent, caller *frame, actual []*jsNode) (result string) {
+func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.SourceRef, parent, caller *frame, actual []*jsNode) string {
+	return x.callWithContext(s, fn, args, via, parent, caller, actual, "")
+}
+
+func (x *fsTrace) callWithContext(s *script, fn *jsNode, args []string, via []report.SourceRef, parent, caller *frame, actual []*jsNode, synthetic string) (result string) {
 	if fn == nil || fn.Child("body") == nil {
 		return ""
 	}
@@ -195,13 +214,30 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 		return ""
 	}
 
-	key := visit{fn, strings.Join(args, "\x00")}
+	key := visit{fn: fn, args: strings.Join(args, "\x00")}
 
-	if caller != nil {
-		key.args += caller.callbackKey(actual)
+	var supplied []callback
+
+	if synthetic == "executor" {
+		supplied = []callback{{settlement: true}, {settlement: true}}
+		key.args += ";executor"
+	} else if caller != nil {
+		var signature string
+
+		supplied, signature = caller.callbackArguments(actual)
+		key.args += signature + ":" + synthetic
 	}
 
-	if v, ok := x.memo[key]; ok {
+	// Closure ownership distinguishes summaries, but an allocation site
+	// remains the same across recursive frames.
+	key, memoKey := caller.objectKeys(key, actual)
+	// A recursive edge can carry the same argument types and origins as
+	// the entry edge. Visit each site before closing the cycle.
+	key.edge = x.site
+
+	if v, ok := x.memo[memoKey]; ok {
+		x.replayCollections(caller, v.collections)
+
 		for _, c := range v.causes {
 			x.recordCause(c.Location, slices.Concat(via, c.Via), c.Reason)
 		}
@@ -218,10 +254,11 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 		return x.returns[key]
 	}
 
+	beforeCollections := x.collectionSeq
 	beforeCauses := len(x.tool.Causes)
 	beforeCwd := x.cwdReads
-	beforeFiles := len(x.tool.FileAccess)
-	beforeEffects := len(x.tool.Effects)
+	// A repeated effect may already be present in the deduplicated report.
+	beforeActivity := x.activity
 
 	x.visited[key] = true
 	defer delete(x.visited, key)
@@ -236,15 +273,18 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 			result = merged
 		}
 
-		if fn.Kind == "function_declaration" && !s.nested(fn) && len(x.tool.Effects) == beforeEffects && len(x.tool.FileAccess) == beforeFiles && !x.handle(result) && x.cwdReads == beforeCwd {
-			x.cache(key, result, via, beforeCauses)
+		if fn.Kind == "function_declaration" && !s.nested(fn) && x.activity == beforeActivity && !x.handle(result) && x.cwdReads == beforeCwd {
+			x.cache(memoKey, result, via, beforeCauses)
+			x.cacheCollections(memoKey, caller, beforeCollections)
 		}
 	}()
 
-	f := frame{instances: map[*jsNode]*instance{}, x: x, s: s, vars: map[string]string{}, via: via, callbacks: map[string]callback{}}
-	if parent != nil {
-		f.conditions = slices.Clone(parent.conditions)
-		f.negated = slices.Clone(parent.negated)
+	f := frame{instances: map[*jsNode]*instance{}, x: x, s: s, vars: map[string]string{}, via: via, callbacks: map[callbackBinding]callback{}}
+	if caller != nil {
+		f.recovery = caller.recovery
+		f.cleanup = caller.cleanup
+		f.conditions = slices.Clone(caller.conditions)
+		f.negated = slices.Clone(caller.negated)
 	}
 
 	if parent != nil && (fn.Kind == "method_definition" || fn.Kind == "arrow_function") {
@@ -253,12 +293,18 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 
 	if parent != nil && parent.s == s && (fn.Kind == "arrow_function" || fn.Kind == "function_expression" || fn.Kind == "function_declaration" && s.nested(fn)) {
 		f.vars = maps.Clone(parent.vars)
+
+		f.captureTypes(parent, fn)
 		defer f.propagate(parent, fn)
 
 		f.instances = maps.Clone(parent.instances)
+		f.callbacks = maps.Clone(parent.callbacks)
+		f.options = maps.Clone(parent.options)
 	}
 
-	f.parameters(fn, args, caller, actual)
+	f.selfCall = x.directMethodCall(s, caller, fn)
+	f.parameters(fn, args, caller, actual, supplied)
+	f.bindElement(fn, synthetic)
 	body := fn.Child("body")
 
 	v := f.eval(body)
@@ -271,6 +317,25 @@ func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.Source
 
 func (f *frame) bind(n *jsNode, value string) {
 	if n == nil {
+		return
+	}
+
+	if n.Kind == "object_pattern" && strings.Contains(value, "#") {
+		for _, p := range jsArgs(n) {
+			target, key := p, ""
+			switch p.Kind {
+			case "shorthand_property_identifier_pattern":
+				key = f.s.text(p)
+			case "pair_pattern":
+				target = p.Child("value")
+				key = f.s.assignedKey(p)
+			}
+
+			v := f.project(p, value, key)
+
+			patternTargets(target, func(id *jsNode) { name := f.s.text(id); f.vars[name] = f.x.combine(f.vars[name], v) })
+		}
+
 		return
 	}
 
@@ -287,12 +352,11 @@ func (f *frame) bind(n *jsNode, value string) {
 		return
 	}
 
-	if n.Kind == "object_pattern" && value != "" {
-		for _, p := range jsArgs(n) {
-			if p.Kind == "shorthand_property_identifier_pattern" {
-				f.vars[f.s.text(p)] = value
-			}
-		}
+	if n.Kind == "array_pattern" || n.Kind == "object_pattern" {
+		patternTargets(n, func(node *jsNode) {
+			key := f.s.text(node)
+			f.vars[key] = f.x.combine(f.vars[key], value)
+		})
 
 		return
 	}
@@ -316,7 +380,9 @@ func (f *frame) eval(n *jsNode) string {
 	s := f.s
 
 	switch n.Kind {
-	case "identifier":
+	case "object":
+		return f.fileRecord(n)
+	case "identifier", "shorthand_property_identifier":
 		return f.vars[s.text(n)]
 	case "arrow_function", "function_expression", "function_declaration", "method_definition":
 		return ""
@@ -327,7 +393,7 @@ func (f *frame) eval(n *jsNode) string {
 	case "try_statement", "switch_statement":
 		return f.alternate(n)
 	case "statement_block":
-		defer func() { f.guards = nil }()
+		return f.block(n)
 	case "if_statement":
 		return f.branch(n)
 	case "new_expression":
@@ -337,7 +403,7 @@ func (f *frame) eval(n *jsNode) string {
 
 		if s.builtinGlobal(n.Child("constructor")) == "Promise" {
 			if cb := firstJS(n.Child("arguments")); cb != nil {
-				return f.follow(n, s, cb, nil)
+				return f.x.callWithContext(s, cb, nil, append(f.via, s.ref(n)), f, f, nil, "executor")
 			}
 		}
 	case "call_expression":
@@ -345,23 +411,29 @@ func (f *frame) eval(n *jsNode) string {
 	case "variable_declarator":
 		f.invalidate(n.Child("name"))
 		f.bind(n.Child("name"), f.eval(n.Child("value")))
+		f.destructureCallbacks(n.Child("name"), n.Child("value"))
 
 		return ""
 	case "unary_expression":
 		f.observeDelete(n)
 	case "update_expression":
+		f.capturedWrite(n, n.Child("argument"), "")
 		f.guards = nil
 	case "augmented_assignment_expression":
 		f.guards = nil
 		lhs := n.Child("left")
 		v := f.x.combine(f.eval(lhs), f.eval(n.Child("right")))
+		f.capturedWrite(n, lhs, v)
 		f.assign(lhs, v)
 		f.guards = nil
 
 		return v
 	case "assignment_expression":
+		f.evalWriteTarget(n.Child("left"))
 		f.guards = nil
-		f.assign(n.Child("left"), f.eval(n.Child("right")))
+		v := f.eval(n.Child("right"))
+		f.capturedWrite(n, n.Child("left"), v)
+		f.assign(n.Child("left"), v)
 
 		return ""
 	}
@@ -401,7 +473,7 @@ func containsThrow(n *jsNode) bool {
 	return false
 }
 
-func (f *frame) invoke(n *jsNode) string {
+func (f *frame) invoke(n *jsNode) (out string) {
 	s := f.s
 
 	fn := n.Child("function")
@@ -416,8 +488,8 @@ func (f *frame) invoke(n *jsNode) string {
 		values[i] = f.eval(a)
 	}
 
-	if cb, ok := f.callbacks[s.text(fn)]; ok {
-		return f.forward(n, cb, values, args)
+	if cb, ok := f.callbackBinding(fn); ok {
+		return f.forward(n, cb, values, explicitArguments(n))
 	}
 
 	receiver := fn.Child("object")
@@ -437,30 +509,37 @@ func (f *frame) invoke(n *jsNode) string {
 			return result
 		}
 
+		if result, ok := f.capturedCallbacks(n, receiver, method, values); ok {
+			// Other possible receivers can still execute callbacks of their own.
+			defer func() { out = f.x.combine(out, result) }()
+		}
+
+		if choices := f.receiverChoices(receiver); len(choices.nodes) > 0 {
+			return f.invokeReceivers(n, receiver, method, args, values, choices)
+		}
+
 		if obj := f.object(receiver); obj != nil {
 			return f.method(obj, n, method, values)
 		}
 
 		v := f.eval(receiver)
+		f.observeCollection(n, fn, receiver, values, v)
 
 		if f.x.handle(v) && isHandleOperation(method) {
-			return f.access(n, method, []string{v})
+			return f.recordAccess(n, method, []string{v}, receiver)
 		}
 
 		if result, ok := f.builtinCall(n, receiver, method, v, args, values); ok {
 			return result
 		}
 
-		if preservesText(method) && v != "" && s.imports[s.resolve(receiver)] == "" {
+		if preservesText(method) && (v != "" || receiver.Kind == "call_expression" || s.sharedMutations().primitiveChanged("string", method)) && s.imports[s.resolve(receiver)] == "" {
 			f.cause(n, "unverified_receiver")
 			return f.x.combine(v, f.x.combine(values...))
 		}
 
-		if (method == "map" || method == "forEach") && len(args) > 0 {
-			if cb := s.resolve(args[0]); cb != nil {
-				f.cause(n, "unverified_receiver")
-				return f.follow(n, s, cb, []string{v})
-			}
+		if callbackSlot("array", method, 0) && s.imports[s.resolve(receiver)] == "" {
+			return f.collectionFallback(n, method, v, args, values)
 		}
 
 		if s.text(receiver.Child("property")) == "promises" {
@@ -533,6 +612,9 @@ func (f *frame) dispatch(n, target *jsNode, module, name string, values []string
 
 		if strings.HasPrefix(module, ".") {
 			f.cause(n, "module_target")
+		} else if packageSpecifier(module) != "" {
+			f.cause(n, "external_implementation")
+			return f.x.combine(values...)
 		}
 	}
 
@@ -545,10 +627,16 @@ func (f *frame) dispatch(n, target *jsNode, module, name string, values []string
 }
 
 func (f *frame) follow(n *jsNode, s *script, fn *jsNode, args []string) string {
-	return f.x.call(s, fn, args, append(f.via, f.s.ref(n)), f, f, jsArgs(n.Child("arguments")))
+	return f.x.call(s, fn, args, append(f.via, f.s.ref(n)), f, f, explicitArguments(n))
 }
 
 func (f *frame) access(n *jsNode, name string, values []string) string {
+	return f.recordAccess(n, name, values, nil)
+}
+
+func (f *frame) recordAccess(n *jsNode, name string, values []string, handle *jsNode) string {
+	f.x.activity++
+
 	name = strings.TrimSuffix(name, "Sync")
 	switch name {
 	case "chdir", "close", "fchmod", "fchown", "futimes", "utimes", "fsync", "fdatasync", "sync", "datasync", "readv", "writev", "read", "write", "readFile", "writeFile", "appendFile", "rename", "copyFile", "unlink", "rm", "rmdir", "mkdir", "readdir", "stat", "lstat", "realpath", "access", "open", "createReadStream", "createWriteStream", "truncate", "link", "symlink", "cp", "readlink", "chmod", "chown", "opendir", "ftruncate", "fstat":
@@ -564,6 +652,7 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 
 	op := report.FileAccess{Operation: name, Location: f.s.ref(n), Via: slices.Clone(f.via)}
 	if len(values) > 0 {
+		op.WholeSource = slices.Contains(strings.Split(values[0], ","), "*")
 		op.Sources, op.ParameterSHA256, op.Descriptor = f.x.sources(values[0])
 		f.checks(&op, values[0], n, 0)
 	}
@@ -571,6 +660,7 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 	switch name {
 	case "rename", "copyFile", "link", "symlink", "cp":
 		if len(values) > 1 {
+			op.WholeDestination = slices.Contains(strings.Split(values[1], ","), "*")
 			op.Destinations, op.DestinationSHA256, _ = f.x.sources(values[1])
 			f.checks(&op, values[1], n, 1)
 		}
@@ -582,9 +672,10 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 
 	op.Requirements = runtimeFacts(op)
 	if !slices.ContainsFunc(f.x.tool.FileAccess, func(v report.FileAccess) bool {
-		return slices.Equal(v.PriorClose, op.PriorClose) && slices.Equal(v.DirectoryChanges, op.DirectoryChanges) && slices.Equal(v.Validations, op.Validations) && v.Location == op.Location && v.Operation == op.Operation && slices.Equal(v.Via, op.Via) && slices.Equal(v.Sources, op.Sources) && slices.Equal(v.Destinations, op.Destinations) && slices.Equal(v.Guards, op.Guards) && (v.Descriptor == op.Descriptor || v.Descriptor != nil && op.Descriptor != nil && *v.Descriptor == *op.Descriptor)
+		return v.WholeSource == op.WholeSource && v.WholeDestination == op.WholeDestination && slices.Equal(v.Recovery, op.Recovery) && slices.Equal(v.Cleanup, op.Cleanup) && slices.Equal(v.Conditions, op.Conditions) && slices.Equal(v.Negated, op.Negated) && slices.Equal(v.PriorClose, op.PriorClose) && slices.Equal(v.DirectoryChanges, op.DirectoryChanges) && slices.Equal(v.Validations, op.Validations) && v.Location == op.Location && v.Operation == op.Operation && slices.Equal(v.Via, op.Via) && slices.Equal(v.Sources, op.Sources) && slices.Equal(v.Destinations, op.Destinations) && slices.Equal(v.Guards, op.Guards) && (v.Descriptor == op.Descriptor || v.Descriptor != nil && op.Descriptor != nil && *v.Descriptor == *op.Descriptor)
 	}) {
 		f.x.tool.FileAccess = append(f.x.tool.FileAccess, op)
+		f.recordOperands(n, handle, op.Access)
 	}
 
 	if name == "open" && len(values) > 0 {
@@ -605,39 +696,44 @@ func (f *frame) access(n *jsNode, name string, values []string) string {
 	return ""
 }
 
-func (f *frame) parameters(fn *jsNode, args []string, parent *frame, actual []*jsNode) {
+func (f *frame) parameters(fn *jsNode, args []string, parent *frame, actual []*jsNode, supplied []callback) {
 	params := jsArgs(fn.Child("parameters"))
 	if p := fn.Child("parameter"); p != nil {
 		params = []*jsNode{p}
 	}
 
+	direct := directArguments(actual)
+	f.explicitCount = len(direct)
+	f.direct, f.caller, f.function = directArguments(operandArguments(actual)), parent, fn
+
 	for i, p := range params {
 		original := p
-		if v := p.Child("pattern"); v != nil {
-			p = v
-		}
+		p, fallback := parameterDefault(original)
 
+		cb := callbackAt(i, supplied, actual, direct)
+
+		var value string
 		if i < len(args) {
-			f.bind(p, args[i])
-
-			if f.instance != nil && f.s.text(fn.Child("name")) == "constructor" && original.Child("pattern") != nil && hasModifier(original) {
-				f.instance.fields[f.s.text(p)] = args[i]
-			}
-		} else {
-			f.bind(p, "")
+			value = args[i]
+			f.bindType(parent, i, direct, p, original)
 		}
 
-		if parent != nil && i < len(actual) {
-			if cb, ok := parent.callbacks[parent.s.text(actual[i])]; ok {
-				f.callbacks[f.s.text(p)] = cb
-				continue
-			}
-
-			a := parent.s.choices(actual[i])
-			if targets := a.functions(); len(targets) > 0 {
-				f.callbacks[f.s.text(p)] = callback{parent, targets, a.unknown || len(targets) != len(a.nodes)}
+		if fallback != nil && cb.undefined {
+			value = f.defaultValue(fallback, value, cb)
+			if actual != nil && len(direct) == len(actual) && i >= len(actual) && (fallback.Kind == "array" || fallback.Kind == "string" || fallback.Kind == "number") {
+				f.bindType(f, 0, []*jsNode{fallback}, p, original)
 			}
 		}
+
+		f.bind(p, value)
+
+		if f.instance != nil && f.s.text(fn.Child("name")) == "constructor" && original.Child("pattern") != nil && hasModifier(original) {
+			f.instance.fields[f.s.text(p)] = value
+		}
+
+		f.bindCallback(fn, p, fallback, cb)
+
+		f.bindOptions(fn, p, callbackOptions(f, parent, direct, i, fallback, cb))
 	}
 }
 
@@ -651,25 +747,21 @@ func (f *frame) condition(n *jsNode) {
 }
 
 func (f *frame) callbacksFor(n *jsNode, module, method string, args []*jsNode) {
-	s := f.s
-
 	if module == "fs" || module == "fs/promises" || method == "then" || method == "catch" || method == "finally" {
 		for _, a := range args {
-			opts := s.choices(a)
-
-			targets := opts.functions()
-			if len(targets) > 0 && (opts.unknown || len(targets) != len(opts.nodes)) {
-				f.cause(n, "callback_target")
-			}
-
-			for _, cb := range targets {
-				f.follow(n, s, cb, nil)
+			cb := f.resolveCallback(a, 0)
+			if len(cb.targets) > 0 {
+				f.forward(n, cb, nil, nil)
 			}
 		}
 	}
 }
 
 func (f *frame) member(n *jsNode) string {
+	if idx := n.Child("index"); idx != nil {
+		f.eval(idx)
+	}
+
 	s := f.s
 	if f.instance != nil && s.text(n.Child("object")) == "this" {
 		return f.instance.fields[f.fieldKey(n)]
@@ -684,7 +776,7 @@ func (f *frame) member(n *jsNode) string {
 		return identifierHash(s.text(n.Child("property")))
 	}
 
-	return v
+	return f.project(n, v, s.memberName(n))
 }
 
 func (f *frame) cause(n *jsNode, reason string) { f.x.cause(f.s, n, f.via, reason) }
@@ -693,19 +785,25 @@ func (x *fsTrace) cause(s *script, n *jsNode, via []report.SourceRef, reason str
 }
 
 func (x *fsTrace) recordCause(ref report.SourceRef, via []report.SourceRef, reason string) {
-	for _, v := range x.tool.Causes {
-		if v.Reason == reason && v.Location == ref && slices.Equal(v.Via, via) {
-			return
-		}
-	}
-
-	x.traceCost += len(via) + 1
-	if x.traceCost > 128*25 {
-		x.limited = true
+	key, duplicate := x.routes.lookup(x.tool.Causes, ref, via, reason)
+	if duplicate {
+		// cache takes a suffix of newly appended causes. A suppressed repeat
+		// cannot be represented in that suffix and must not yield an empty summary.
+		x.activity++
 		return
 	}
 
-	x.tool.Causes = append(x.tool.Causes, report.TraceCause{Location: ref, Reason: reason, Via: slices.Clone(via)})
+	route, cost, ok := x.routes.intern(via, traceRefLimit-x.traceCost-1)
+	if !ok {
+		x.limited = true
+		x.activity++
+
+		return
+	}
+
+	x.routes.sites[key] = append(x.routes.sites[key], len(x.tool.Causes))
+	x.traceCost += cost + 1
+	x.tool.Causes = append(x.tool.Causes, report.TraceCause{Location: ref, Reason: reason, Via: route})
 }
 
 func (x *fsTrace) cache(key visit, result string, via []report.SourceRef, start int) {
@@ -738,7 +836,7 @@ func (x *fsTrace) finish(h handlerLink) {
 
 	if slices.ContainsFunc(x.tool.Causes, func(c report.TraceCause) bool { return c.Reason != "effect_limit" }) {
 		if len(x.tool.FileAccess) > 0 {
-			x.issue(h.s, h.fn, "unresolved_path_flow")
+			x.issue(h.s, h.fn, x.fileUncertainty())
 		} else {
 			ref := h.s.ref(h.fn)
 			h.s.r.recordGap(report.AnalysisGap{Area: "capabilities", Check: "call", Reason: "unresolved_call_effect", Path: ref.Path, Start: ref.ByteStart, End: ref.ByteEnd, Review: true})
@@ -751,35 +849,25 @@ func (x *fsTrace) finish(h handlerLink) {
 }
 
 func (f *frame) forward(n *jsNode, cb callback, values []string, args []*jsNode) string {
+	return f.forwardElement(n, cb, values, args, "")
+}
+
+func (f *frame) forwardElement(n *jsNode, cb callback, values []string, args []*jsNode, element string) string {
 	var result string
 	for _, target := range cb.targets {
-		result = f.x.combine(result, f.x.call(cb.frame.s, target, values, append(f.via, f.s.ref(n)), cb.frame, f, args))
+		result = f.x.combine(result, f.x.callWithContext(target.owner.s, target.fn, values, append(f.via, f.s.ref(n)), target.owner, f, args, element))
 	}
 
-	if cb.unknown {
+	if cb.settlement {
+		result = f.x.combine(result, f.x.combine(values...))
+	}
+
+	if cb.unknown || cb.undefined || cb.invalid {
 		f.cause(n, "callback_target")
 		result = f.x.combine(result, f.x.combine(values...))
 	}
 
 	return result
-}
-
-func (f *frame) callbackKey(actual []*jsNode) string {
-	var key strings.Builder
-
-	for i, a := range actual {
-		if cb, ok := f.callbacks[f.s.text(a)]; ok {
-			fmt.Fprintf(&key, ":%d:%p:%t:%p", i, cb.frame, cb.unknown, cb.targets)
-			continue
-		}
-
-		choices := f.s.choices(a)
-		for _, v := range choices.functions() {
-			fmt.Fprintf(&key, ":%d:%p:%t", i, v, choices.unknown)
-		}
-	}
-
-	return key.String()
 }
 
 func (s *script) callTargets(fn *jsNode) (*jsNode, alternatives) {
@@ -818,5 +906,25 @@ func (x *fsTrace) groupCauses() {
 		grouped = append(grouped, c)
 	}
 
+	for i, c := range grouped {
+		x.linkOperands(&grouped[i])
+
+		for j, access := range x.tool.FileAccess {
+			if enclosesCall(access.Location, c.Location) {
+				grouped[i].FileArguments = append(grouped[i].FileArguments, j)
+			}
+		}
+	}
+
 	x.tool.Causes = grouped
+}
+
+func (x *fsTrace) directMethodCall(s *script, caller *frame, fn *jsNode) bool {
+	if caller == nil || caller.s != s || fn.Kind != "method_definition" || x.site == nil || x.site.Kind != "call_expression" {
+		return false
+	}
+
+	callee := x.site.Child("function")
+
+	return callee != nil && callee.Kind == "member_expression" && s.text(callee.Child("object")) == "this" && s.text(callee.Child("property")) == s.text(fn.Child("name"))
 }

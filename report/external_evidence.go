@@ -76,6 +76,7 @@ func (r *Analysis) SummarizeEvidence() {
 		Semantic:   state("semantic", r.Semantic.Enabled, r.Semantic.Completeness),
 	}
 	a.Evidence = e
+	r.linkImports(a)
 	a.Obligations = a.summarizeObligations()
 
 	byPath := map[string]int{}

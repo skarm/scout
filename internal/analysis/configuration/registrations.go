@@ -14,6 +14,7 @@ import (
 type (
 	jsNode        = scriptsyntax.Node
 	Registrations struct {
+		imports     []report.ImportEvidence
 		captures    []report.CapturedBinding
 		environment []report.SchemaField
 		scripts     []*script
@@ -27,6 +28,7 @@ type (
 )
 
 func (r Registrations) Report(a *report.Assessment) {
+	a.Imports = r.imports
 	a.Captures = r.captures
 
 	a.EnvironmentReads = r.environment
@@ -89,26 +91,44 @@ type scope struct {
 	values   map[string]*jsNode
 }
 type script struct {
-	computedTargets map[*jsNode]bool
-	mutations       map[string]bool
-	types           map[*jsNode]string
-	recorded        map[*jsNode]bool
-	actuals         map[*jsNode]*jsNode
-	writes          []*jsNode
-	wrappers        []wrapper
-	flow            *scriptsyntax.Flow
-	resolving       map[*jsNode]bool
-	root            *jsNode
-	inParams        map[*jsNode]bool
-	ctx             context.Context
-	d               document.File
-	u               document.Unit
-	r               *Registrations
-	scopes          map[*jsNode]*scope
-	imports         map[*jsNode]string
-	calls           []*jsNode
-	seen            map[*jsNode]map[string]report.SourceRef
-	left            int
+	varNodes         map[*jsNode]bool
+	borrows          map[callbackBinding]bool
+	instanceFields   map[*jsNode]*fieldInventory
+	classMethods     map[*jsNode]*jsNode
+	indirectBindings bool
+	uses             map[callbackBinding]collectionUses
+	recordUses       map[*jsNode]map[callbackBinding][]recordUse
+	methodArrays     map[projectionKey]bool
+	projectedArrays  map[[2]*jsNode]bool
+	records          map[callbackBinding]recordBinding
+	refs             map[*jsNode]report.SourceRef
+	importIndex      map[*jsNode]int
+	graph            *fsGraph
+	asyncDepth       int
+	propertyWrites   map[mutationIdentity]map[string]bool
+	mutations        map[string]bool
+	types            map[*jsNode]string
+	reachingCache    map[*jsNode][]*jsNode
+	invariants       map[*jsNode]bool
+	targets          map[*jsNode]bool
+	recorded         map[*jsNode]bool
+	actuals          map[*jsNode]*jsNode
+	writes           []*jsNode
+	wrappers         []wrapper
+	flow             *scriptsyntax.Flow
+	resolving        map[*jsNode]bool
+	root             *jsNode
+	inParams         map[*jsNode]bool
+	ctx              context.Context
+	d                document.File
+	u                document.Unit
+	r                *Registrations
+	scopes           map[*jsNode]*scope
+	imports          map[*jsNode]string
+	namespaces       map[*jsNode]bool
+	calls            []*jsNode
+	seen             map[*jsNode]map[string]report.SourceRef
+	left             int
 }
 
 func SourceTools(ctx context.Context, docs []document.File, checks []check.Analyzer, quota uint64, extraction report.ExtractionReport) Registrations {
@@ -200,6 +220,25 @@ func (s *script) key(n *jsNode) string {
 }
 
 func (s *script) ref(n *jsNode) report.SourceRef {
+	if v, ok := s.refs[n]; ok {
+		return v
+	}
+
+	if s.refs == nil {
+		s.refs = map[*jsNode]report.SourceRef{}
+	}
+
+	v := s.sourceRef(n)
+	// Bound the extra storage independently of input size. A miss always
+	// computes the same projection from the immutable source view.
+	if len(s.refs) < 2048 {
+		s.refs[n] = v
+	}
+
+	return v
+}
+
+func (s *script) sourceRef(n *jsNode) report.SourceRef {
 	at, err := s.u.View.Original(source.Span{Start: n.Start, End: n.End})
 	if err != nil {
 		return report.SourceRef{}
@@ -250,29 +289,43 @@ func (s *script) index(n *jsNode, sc *scope) {
 		return
 	}
 
-	if n.Kind == "function_declaration" || n.Kind == "class_declaration" {
-		sc.values[s.text(n.Child("name"))] = n
-	}
+	s.indexDeclaration(n, sc)
 
 	switch n.Kind {
-	case "program", "statement_block", "function_declaration", "function_expression", "arrow_function", "method_definition":
+	// Parameters in erased TypeScript signatures do not bind runtime names.
+	case "program", "statement_block", "function_declaration", "function_expression", "arrow_function", "method_definition",
+		"function_type", "constructor_type", "method_signature", "call_signature", "construct_signature", "function_signature":
 		sc = &scope{parent: sc, values: map[string]*jsNode{}, changed: map[string][]*jsNode{}}
 		if n.Kind != "statement_block" {
 			sc.boundary = n
 		} else if sc.parent != nil {
 			sc.boundary = sc.parent.boundary
 		}
+	case "catch_clause":
+		sc = &scope{parent: sc, boundary: sc.boundary, values: map[string]*jsNode{}, changed: map[string][]*jsNode{}}
+
+		patternTargets(n.Child("parameter"), func(v *jsNode) { sc.values[s.text(v)] = nil })
 	case "formal_parameters":
 		for _, c := range n.Children {
 			s.inParams[c] = true
 		}
-	case "assignment_expression":
-		s.writes = append(s.writes, n)
-		s.assignment(n, sc)
-	case "shorthand_property_identifier_pattern":
-		sc.values[s.text(n)] = nil
+	case "unary_expression":
+		if s.text(n.Child("operator")) == "delete" {
+			s.writes = append(s.writes, n)
+		}
+	case "assignment_expression", "augmented_assignment_expression", "update_expression", "for_in_statement":
+		sc = s.indexWrite(n, sc)
+	case "pair_pattern", "shorthand_property_identifier_pattern":
+		s.indexObjectBinding(n, sc)
+	case "variable_declaration":
+		s.indexVarBindings(n, sc)
 	case "variable_declarator":
+		s.indexRecord(n, sc)
 		sc.values[s.text(n.Child("name"))] = n.Child("value")
+	case "assignment_pattern":
+		if lhs := n.Child("left"); s.inParams[n] && lhs != nil && lhs.Kind == "identifier" {
+			sc.values[s.text(lhs)] = n
+		}
 	case "required_parameter", "optional_parameter":
 		sc.values[s.text(n.Child("pattern"))] = n
 		if v := n.Child("value"); v != nil {
@@ -292,6 +345,44 @@ func (s *script) index(n *jsNode, sc *scope) {
 	for _, c := range n.Children {
 		s.index(c, sc)
 	}
+
+	if n == s.root {
+		for _, w := range s.writes {
+			s.assignment(w, s.scopes[w])
+		}
+	}
+}
+
+// A var declaration inside a block can reassign a parameter of the
+// enclosing function even when the block has its own lexical scope.
+func (s *script) indexVarBindings(n *jsNode, sc *scope) {
+	for sc.parent != nil && sc.parent.boundary == sc.boundary {
+		sc = sc.parent
+	}
+
+	for _, decl := range n.Children {
+		if decl.Kind != "variable_declarator" {
+			continue
+		}
+
+		if s.varNodes == nil {
+			s.varNodes = map[*jsNode]bool{}
+		}
+
+		// Both the declaration and its initializer can be queried by
+		// type inference. Neither is block-local for a var binding.
+		s.varNodes[decl] = true
+		if value := decl.Child("value"); value != nil {
+			s.varNodes[value] = true
+		}
+
+		patternTargets(decl.Child("name"), func(id *jsNode) {
+			name := s.text(id)
+			if _, ok := sc.values[name]; ok {
+				sc.changed[name] = append(sc.changed[name], decl)
+			}
+		})
+	}
 }
 
 func (s *script) importNames(n *jsNode, sc *scope, module string) {
@@ -299,7 +390,15 @@ func (s *script) importNames(n *jsNode, sc *scope, module string) {
 		for _, c := range n.Children {
 			if c.Kind == "identifier" {
 				sc.values[s.text(c)] = c
+
 				s.imports[c] = module + "#default"
+				if n.Kind == "namespace_import" {
+					if s.namespaces == nil {
+						s.namespaces = map[*jsNode]bool{}
+					}
+
+					s.namespaces[c] = true
+				}
 			}
 		}
 	}
@@ -348,6 +447,13 @@ func jsArgs(n *jsNode) []*jsNode {
 			switch c.Kind {
 			case "(", ")", ",", "comment", "{", "}", "[", "]", ";":
 				continue
+			}
+
+			// A TypeScript receiver declaration is erased at runtime.
+			if n.Kind == "formal_parameters" && len(a) == 0 && c.Kind == "required_parameter" {
+				if pattern := c.Child("pattern"); pattern != nil && pattern.Kind == "this" {
+					continue
+				}
 			}
 
 			a = append(a, c)
@@ -585,7 +691,12 @@ func identifierHash(name string) string {
 
 func (s *script) assignment(n *jsNode, sc *scope) {
 	target := n.Child("left")
+	if n.Kind == "update_expression" {
+		target = n.Child("argument")
+	}
+
 	if target == nil || target.Kind != "identifier" {
+		s.patternWrites(target, n)
 		return
 	}
 
@@ -649,7 +760,13 @@ func (s *script) reaching(n, initial *jsNode, writes []*jsNode) *jsNode {
 
 	for i, w := range defs {
 		v := initial
+
 		if w != nil {
+			if w.Kind != "assignment_expression" || w.Child("left").Kind != "identifier" {
+				s.gap(n, "ambiguous_binding")
+				return nil
+			}
+
 			v = w.Child("right")
 		}
 

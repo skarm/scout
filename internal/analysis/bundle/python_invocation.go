@@ -3,14 +3,54 @@ package bundle
 import (
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/report"
 )
 
-func (p *PythonEffects) command(op *report.PythonOperation, n *bundleNode, args []bundleValue) {
+func (p *PythonEffects) command(op *report.PythonOperation, n *bundleNode, args []bundleValue, standalone bool, caller *report.SourceRef) {
+	for i, k := range n.argumentNames {
+		if i >= len(args) || !(k == "args" || k == "" && i == 0) {
+			continue
+		}
+
+		v := args[i].currentList()
+		if v.listID != nil && v.variants != nil && v.items == nil {
+			actual := slices.Clone(args)
+
+			for _, row := range v.variants.rows {
+				v.items = row.words
+				actual[i] = v
+				p.recordCommand(op, n, actual, standalone, caller, true)
+			}
+
+			return
+		}
+	}
+
+	p.recordCommand(op, n, args, standalone, caller, false)
+}
+
+func (p *PythonEffects) recordCommand(op *report.PythonOperation, n *bundleNode, args []bundleValue, standalone bool, caller *report.SourceRef, conditional bool) {
 	cmd := commandShape(op, n, args)
+	if cmd.Action == "" || cmd.Dynamic && !cmd.DynamicOperands {
+		if p.unknownEffects == nil {
+			p.unknownEffects = map[pySite]bool{}
+		}
+
+		p.unknownEffects[pySite{op.Location, op.Kind}] = true
+	}
+	// The argument vector is selected at runtime even when each alternative is literal.
+	cmd.Dynamic = cmd.Dynamic || conditional
+	cmd.Standalone = standalone
+
+	cmd.Caller = caller
 	for _, old := range op.Invocations {
+		if !sameCommandRef(old.InputLiteral, cmd.InputLiteral) || old.Standalone != cmd.Standalone || !sameCommandRef(old.Caller, cmd.Caller) || !slices.Equal(old.PossibleOptions, cmd.PossibleOptions) || old.DynamicOperands != cmd.DynamicOperands {
+			continue
+		}
+
 		if old.ArgumentCount == cmd.ArgumentCount && old.OpenTail == cmd.OpenTail && slices.Equal(old.UnknownPositions, cmd.UnknownPositions) && old.Program == cmd.Program && old.Action == cmd.Action && old.Dynamic == cmd.Dynamic && slices.Equal(old.Options, cmd.Options) {
 			return
 		}
@@ -24,6 +64,8 @@ func (p *PythonEffects) command(op *report.PythonOperation, n *bundleNode, args 
 	op.Invocations = append(op.Invocations, cmd)
 }
 
+func sameCommandRef(a, b *report.SourceRef) bool { return a == b || a != nil && b != nil && *a == *b }
+
 func commandShape(op *report.PythonOperation, n *bundleNode, args []bundleValue) report.ProcessInvocation {
 	var (
 		cmd  report.ProcessInvocation
@@ -34,55 +76,20 @@ func commandShape(op *report.PythonOperation, n *bundleNode, args []bundleValue)
 		cmd.Options = append(cmd.Options, "shell")
 	}
 
-	for i, k := range n.argumentNames {
-		if i >= len(args) || i+1 >= len(n.children) {
-			cmd.Dynamic = true
-			break
-		}
-
-		v := args[i]
-
-		switch k {
-		case "", "args":
-			if i == 0 || k == "args" {
-				argv = v.items
-				if argv == nil {
-					argv = v.argvPrefix
-					cmd.OpenTail = true
-					cmd.Dynamic = true
-				}
-			} else {
-				cmd.Dynamic = true
-			}
-		case "shell", "capture_output", "text":
-			node := n.children[i+1]
-			if node == nil || !node.boolLiteral {
-				cmd.Dynamic = true
-				cmd.Options = append(cmd.Options, k+"_unknown")
-			} else if node.trueLiteral {
-				cmd.Options = append(cmd.Options, k)
-			}
-		case "cwd", "env", "input", "executable", "stdin", "stderr", "stdout":
-			if v.name == "subprocess.PIPE" {
-				k += "_pipe"
-			}
-
-			cmd.Options = append(cmd.Options, k)
-		case "*":
-			cmd.Dynamic = true
-		}
-	}
+	argv = commandArguments(&cmd, n, args)
 
 	if len(argv) == 0 {
 		cmd.Dynamic = true
 	}
 
-	commandOptions(&cmd, argv)
+	unknownLaunch := cmd.Dynamic
 
 	if !slices.Contains(n.argumentNames, "*") && !slices.Contains(cmd.Options, "shell_unknown") && len(argv) > 0 && argv[0].known && !slices.Contains(cmd.Options, "shell") && !slices.Contains(cmd.Options, "executable") {
 		classifyCommand(&cmd, argv)
 	}
 
+	commandOptions(&cmd, argv)
+	cmd.DynamicOperands = !unknownLaunch && cmd.Action != "" && len(cmd.UnknownPositions) > 0 && !cmd.PositionsTruncated && len(cmd.PossibleOptions) == 0
 	commandRuntime(&cmd)
 
 	return cmd
@@ -293,16 +300,25 @@ func usesNode(n *frontend.Node, match func(*frontend.Node) bool) bool {
 
 func commandOptions(cmd *report.ProcessInvocation, argv []bundleValue) {
 	cmd.ArgumentCount = len(argv)
+
+	operands := gitOptionValues(cmd, argv)
 	for i, v := range argv {
 		if !v.known {
 			if len(cmd.UnknownPositions) < 64 {
 				cmd.UnknownPositions = append(cmd.UnknownPositions, i)
+				if !operands[i] && v.regex.kind != regexDigits && (v.literalPrefix == "" || strings.HasPrefix(v.literalPrefix, "-")) {
+					cmd.PossibleOptions = append(cmd.PossibleOptions, i)
+				}
 			} else {
 				cmd.PositionsTruncated = true
 			}
 
 			cmd.Dynamic = true
 
+			continue
+		}
+
+		if operands[i] {
 			continue
 		}
 
@@ -346,11 +362,9 @@ func (p *PythonEffects) fileOrigin(site pySite, fn bundleValue, args []bundleVal
 	}
 }
 
-func processGap(op report.PythonOperation) string {
-	for _, v := range op.Invocations {
-		if v.Dynamic || v.Action == "" {
-			return "process_effects_unknown"
-		}
+func (p *PythonEffects) processGap(op report.PythonOperation) string {
+	if p.unknownEffects[pySite{op.Location, op.Kind}] {
+		return "process_effects_unknown"
 	}
 
 	return "process_runtime_unknown"
@@ -378,7 +392,8 @@ func (b *bundleAnalysis) updateList(n *bundleNode, env map[string]bundleValue, a
 		}
 	case "extend":
 		if len(args) == 1 {
-			extra = args[0].items
+			b.extendList(env, v, args[0].currentList())
+			return
 		}
 	case "clear":
 		openTail = false
@@ -391,16 +406,22 @@ func (b *bundleAnalysis) updateList(n *bundleNode, env map[string]bundleValue, a
 		return
 	}
 
-	*v.listID++
+	if fn.name == "append" && extra != nil {
+		v.variants = b.extendVariants(v, bundleValue{items: extra})
+	} else {
+		v.variants = nil
+	}
 
-	v.listVersion = *v.listID
+	v.invalidateList()
+
+	v.listVersion = v.listID.version()
 	if openTail {
 		if fn.name != "append" && fn.name != "extend" {
 			v.argvPrefix = nil
 		}
 	} else if extra == nil {
 		v.argvPrefix, v.items = v.items, nil
-	} else if b.spend(len(v.items) + len(extra)) {
+	} else if len(extra) > 0 && b.spend(len(v.items)+len(extra)) {
 		v.items = slices.Concat(v.items, extra)
 	}
 
@@ -408,6 +429,10 @@ func (b *bundleAnalysis) updateList(n *bundleNode, env map[string]bundleValue, a
 		v = mergeBundleValue(v, arg)
 	}
 
+	b.publishList(env, v)
+}
+
+func (b *bundleAnalysis) publishList(env map[string]bundleValue, v bundleValue) {
 	if !b.spend(len(env)) {
 		return
 	}
@@ -431,8 +456,8 @@ func commandRuntime(cmd *report.ProcessInvocation) {
 }
 
 func (v bundleValue) currentList() bundleValue {
-	if v.listID != nil && *v.listID != v.listVersion {
-		v.items, v.argvPrefix = nil, nil
+	if v.listID != nil && v.listID.version() != v.listVersion {
+		v.items, v.argvPrefix, v.variants = nil, nil, nil
 	}
 
 	return v
@@ -446,6 +471,103 @@ func (v *bundleValue) invalidateCompound(previous bundleValue) {
 
 func (v bundleValue) invalidateList() {
 	if v.listID != nil {
-		*v.listID++
+		v.listID.root().writes++
 	}
+}
+
+func commandArguments(cmd *report.ProcessInvocation, n *bundleNode, args []bundleValue) []bundleValue {
+	var argv []bundleValue
+
+	for i, k := range n.argumentNames {
+		if i >= len(args) || i+1 >= len(n.children) {
+			cmd.Dynamic = true
+			break
+		}
+
+		v := args[i].currentList()
+
+		switch k {
+		case "", "args":
+			if i == 0 || k == "args" {
+				argv = v.items
+				if argv == nil {
+					argv = v.argvPrefix
+					cmd.OpenTail = true
+					cmd.Dynamic = true
+				}
+			} else {
+				cmd.Dynamic = true
+			}
+		case "shell", "capture_output", "text":
+			node := n.children[i+1]
+			if node == nil || !node.boolLiteral {
+				cmd.Dynamic = true
+				cmd.Options = append(cmd.Options, k+"_unknown")
+			} else if node.trueLiteral {
+				cmd.Options = append(cmd.Options, k)
+			}
+		case "cwd", "env", "input", "executable", "stdin", "stderr", "stdout":
+			if k == "input" && v.known && !v.optional {
+				cmd.InputLiteral = v.literalSource
+			}
+
+			if v.name == "subprocess.PIPE" {
+				k += "_pipe"
+			}
+
+			cmd.Options = append(cmd.Options, k)
+		case "*":
+			cmd.Dynamic = true
+		}
+	}
+
+	return argv
+}
+
+// A required option consumes its next word, even if it starts with a dash.
+// Stop at the first uncertain option boundary. Only parse the supported
+// prefix of git's global and clone option grammars.
+func gitOptionValues(cmd *report.ProcessInvocation, argv []bundleValue) map[int]bool {
+	if cmd.Program != "git" {
+		return nil
+	}
+
+	values := map[int]bool{}
+	clone := false
+
+	for i := 1; i < len(argv) && argv[i].known; i++ {
+		word := argv[i].text
+		if !clone {
+			switch word {
+			case "-C":
+				i++
+				values[i] = true
+			case "clone":
+				clone = true
+			default:
+				return values
+			}
+
+			continue
+		}
+
+		switch word {
+		case "--":
+			for j := i + 1; j < len(argv); j++ {
+				values[j] = true
+			}
+
+			return values
+		case "--depth", "--branch", "-b", "--origin", "-o", "--filter":
+			i++
+			values[i] = true
+		case "--sparse", "--single-branch", "--no-checkout", "--bare", "--mirror", "--quiet", "--verbose", "--recurse-submodules":
+		default:
+			if !strings.HasPrefix(word, "--filter=") && !strings.HasPrefix(word, "--depth=") {
+				return values
+			}
+		}
+	}
+
+	return values
 }

@@ -222,3 +222,31 @@ func (run *execution) executeCheck(i int, done <-chan struct{}) (outcome, bool) 
 
 	return out, true
 }
+
+// Native sessions have their own bounded pool. Only read prepared documents
+// concurrently. Merge evidence after all checks, in the original ledger order.
+func (run *execution) analyzeDocuments() {
+	var wg sync.WaitGroup
+
+	var out report.SignatureReport
+
+	scan := func() {
+		out = scanSignatures(run.ctx, run.documents, run.engine.signatures, run.options.SignatureRuntime)
+	}
+
+	parallel := run.engine.signatures.Enabled && run.options.SignatureRuntime != nil && run.engine.workers > 1
+	if parallel {
+		wg.Go(scan)
+	}
+
+	run.executeChecks()
+	run.buildAnalysis()
+
+	if parallel {
+		wg.Wait()
+	} else {
+		scan()
+	}
+
+	run.analysis.Signatures = out
+}

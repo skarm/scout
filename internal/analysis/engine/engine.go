@@ -167,8 +167,7 @@ func (e *Engine) RunWithWorkflows(ctx context.Context, s artifact.Snapshot, opti
 		return report.Analysis{}, nil, err
 	}
 
-	run.executeChecks()
-	run.buildAnalysis()
+	run.analyzeDocuments()
 
 	analysis, err := run.complete()
 

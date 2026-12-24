@@ -14,14 +14,15 @@ type pySite struct {
 	kind string
 }
 type PythonEffects struct {
-	archives    *archiveIndex
-	preflight   map[report.SourceRef]*report.ArchivePreflight
-	fileOrigins map[pySite][]report.SourceRef
-	checks      map[report.SourceRef]report.SourceRef
-	ops         []report.PythonOperation
-	bySite      map[pySite]int
-	limited     bool
-	disabled    bool
+	unknownEffects map[pySite]bool
+	archives       *archiveIndex
+	preflight      map[report.SourceRef]*report.ArchivePreflight
+	fileOrigins    map[pySite][]report.SourceRef
+	checks         map[report.SourceRef]report.SourceRef
+	ops            []report.PythonOperation
+	bySite         map[pySite]int
+	limited        bool
+	disabled       bool
 }
 
 func (p *PythonEffects) Report(a *report.Assessment) {
@@ -40,7 +41,7 @@ func (p *PythonEffects) Report(a *report.Assessment) {
 		case "archive.extract", "archive.extractall", "shutil.unpack_archive", "tarfile.extractall":
 			a.Missing(report.AnalysisGap{Area: "python_effects", Check: op.Kind, Path: op.Location.Path, Start: op.Location.ByteStart, End: op.Location.ByteEnd, Reason: "archive_members_unknown", Review: true})
 		case "subprocess.getoutput", "subprocess.run", "subprocess.Popen", "subprocess.check_output", "subprocess.check_call", "subprocess.call", "os.system":
-			a.Missing(report.AnalysisGap{Area: "python_effects", Check: op.Kind, Path: op.Location.Path, Start: op.Location.ByteStart, End: op.Location.ByteEnd, Reason: processGap(op), Review: true})
+			a.Missing(report.AnalysisGap{Area: "python_effects", Check: op.Kind, Path: op.Location.Path, Start: op.Location.ByteStart, End: op.Location.ByteEnd, Reason: p.processGap(op), Review: true})
 		}
 	}
 
@@ -70,7 +71,7 @@ func (o *pyOrigin) member(name string) *pyOrigin {
 	return &v
 }
 
-func (p *PythonEffects) call(fn bundleValue, args []bundleValue, n *bundleNode, ref report.SourceRef, out *bundleValue) {
+func (p *PythonEffects) call(fn bundleValue, args []bundleValue, n *bundleNode, ref report.SourceRef, out *bundleValue, standalone bool, caller *report.SourceRef) {
 	kind, returns := effectKind(fn)
 	if kind == "" {
 		if fn.py != nil && slices.Contains([]string{"strip", "split", "decode", "encode", "rstrip", "lstrip", "splitlines"}, fn.py.attr) {
@@ -105,7 +106,7 @@ func (p *PythonEffects) call(fn bundleValue, args []bundleValue, n *bundleNode, 
 	}
 
 	if strings.HasPrefix(kind, "subprocess.") || kind == "os.system" {
-		p.command(op, n, args)
+		p.command(op, n, args, standalone, caller)
 	}
 
 	p.matchArchive(op, n, args)

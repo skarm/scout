@@ -13,6 +13,11 @@ func (x *fsTrace) directoryOrigin() string {
 }
 
 func (f *frame) lifecycle(n *jsNode, op *report.FileAccess, values []string) {
+	op.Recovery = f.recovery
+	op.Cleanup = f.cleanup
+	op.Conditions = slices.Clone(f.conditions)
+	op.Negated = slices.Clone(f.negated)
+
 	x := f.x
 	if op.Descriptor == nil {
 		op.DirectoryChanges = slices.Clone(x.directories)
@@ -38,6 +43,7 @@ func (f *frame) lifecycle(n *jsNode, op *report.FileAccess, values []string) {
 	}
 
 	for id := range strings.SplitSeq(values[0], ",") {
+		id = strings.TrimPrefix(id, "?")
 		if _, ok := x.opened[id]; !ok {
 			continue
 		}
@@ -71,7 +77,7 @@ func openFlags(flags string) string {
 func (f *frame) processOrHandle(n, receiver *jsNode, method string, values []string) (string, bool) {
 	s := f.s
 	if s.builtinGlobal(receiver) == "process" {
-		if (method == "chdir" || method == "cwd") && s.overridden(receiver, method) {
+		if (method == "chdir" || method == "cwd") && (s.overridden(receiver, method) || method == "cwd" && s.sharedMutations().cwd) {
 			f.cause(n, "possible_process_override")
 		}
 
@@ -85,7 +91,7 @@ func (f *frame) processOrHandle(n, receiver *jsNode, method string, values []str
 	}
 
 	if receiver.Kind == "identifier" && isHandleOperation(method) && f.x.handle(f.vars[s.text(receiver)]) {
-		return f.access(n, method, []string{f.vars[s.text(receiver)]}), true
+		return f.recordAccess(n, method, []string{f.vars[s.text(receiver)]}, receiver), true
 	}
 
 	return "", false
@@ -116,6 +122,10 @@ func (x *fsTrace) joinLifecycle(s lifecycle) {
 		if !slices.Contains(x.directories, d) {
 			x.directories = append(x.directories, d)
 		}
+	}
+
+	if len(s.closed) != 0 && x.closed == nil {
+		x.closed = map[string][]report.SourceRef{}
 	}
 
 	for id, refs := range s.closed {

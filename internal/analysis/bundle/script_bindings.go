@@ -276,7 +276,7 @@ func (b *bundleAnalysis) scriptField(p *bundleProgram, part, value *scriptsyntax
 // Initializers run in declaration order. Each initializer sees earlier
 // fields on the current receiver, independently of other constructions.
 func (b *bundleAnalysis) initializeFields(p *bundleProgram, n *bundleNode, env map[string]bundleValue, receiver bundleValue, depth int) bundleValue {
-	local := map[string]bundleValue{}
+	local := make(map[string]bundleValue, len(env))
 	if !copyBundleEntries(b, local, env) {
 		return bundleValue{}
 	}

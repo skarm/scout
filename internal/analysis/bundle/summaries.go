@@ -37,7 +37,7 @@ func templateOrigin(raw string) string {
 
 func plainArguments(args []bundleValue) bool {
 	for _, v := range args {
-		if v.record != nil || v.py != nil || v.promise != nil || v.request != nil || v.projected || v.known || v.name != "" || v.secret != nil || v.remote != nil || v.hasCallableIdentity() || v.items != nil || v.fields != nil || v.methods != nil || v.origin != "" || v.optional || v.parameter {
+		if v.containsRegexBinding || v.regex.kind != regexUnknown || v.record != nil || v.py != nil || v.promise != nil || v.request != nil || v.projected || v.known || v.name != "" || v.secret != nil || v.remote != nil || v.hasCallableIdentity() || v.items != nil || v.argvPrefix != nil || v.listID != nil || v.fields != nil || v.methods != nil || v.literalPrefix != "" || v.joinSeparator != nil || v.origin != "" || v.optional || v.parameter {
 			return false
 		}
 	}
@@ -62,7 +62,7 @@ func (b *bundleAnalysis) sameInputs(left, right []bundleValue) bool {
 
 	for i, v := range left {
 		w := right[i]
-		if len(v.items) != len(w.items) || len(v.items) > 0 && !b.sameInputs(v.items, w.items) || v.fields != nil || w.fields != nil || v.hasCallableIdentity() || w.hasCallableIdentity() || !sameScalar(v, w) {
+		if v.argvPrefix != nil || w.argvPrefix != nil || v.listID != nil || w.listID != nil || len(v.items) != len(w.items) || len(v.items) > 0 && !b.sameInputs(v.items, w.items) || v.fields != nil || w.fields != nil || v.hasCallableIdentity() || w.hasCallableIdentity() || !sameScalar(v, w) {
 			return false
 		}
 	}
@@ -71,7 +71,7 @@ func (b *bundleAnalysis) sameInputs(left, right []bundleValue) bool {
 }
 
 func sameScalar(v, w bundleValue) bool {
-	return v.record == w.record && v.py == w.py && v.promise == w.promise && v.known == w.known && v.text == w.text && v.name == w.name && v.origin == w.origin && v.parameter == w.parameter && v.optional == w.optional && v.secret == w.secret && v.remote == w.remote && v.remoteKind == w.remoteKind && v.methods == w.methods && v.request == w.request
+	return v.containsRegexBinding == w.containsRegexBinding && v.regex == w.regex && v.record == w.record && v.py == w.py && v.promise == w.promise && v.known == w.known && v.text == w.text && v.name == w.name && v.literalPrefix == w.literalPrefix && v.joinSeparator == w.joinSeparator && v.origin == w.origin && v.parameter == w.parameter && v.optional == w.optional && v.secret == w.secret && v.remote == w.remote && v.remoteKind == w.remoteKind && v.methods == w.methods && v.request == w.request
 }
 
 // An argument-independent result can only be reused in an initialized

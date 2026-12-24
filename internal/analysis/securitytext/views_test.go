@@ -170,3 +170,13 @@ func BenchmarkSecurityViews(b *testing.B) {
 		})
 	}
 }
+
+func TestReconstructionBoundaryAndRetention(t *testing.T) {
+	for _, text := range []string{"secret\u0301", "K e y ſyſtem", "1a p i token_ x key🔑 x", "token token t o k e n", strings.Repeat("do ", securitytext.MaxChanges+1), strings.Repeat("do ", securitytext.MaxChanges) + "d o"} {
+		got := securitytext.ReconstructForTest(t.Context(), text)
+		want := securitytext.ReconstructionOracleForTest(text)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("projection mismatch for %d bytes: %d != %d", len(text), len(got), len(want))
+		}
+	}
+}

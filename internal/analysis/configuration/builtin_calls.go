@@ -7,12 +7,8 @@ import "strings"
 func (f *frame) builtinCall(n, receiver *jsNode, method, v string, args []*jsNode, values []string) (string, bool) {
 	s := f.s
 
-	kind := s.builtinGlobal(receiver)
+	kind, element := f.dispatchTypes(n, receiver, method)
 	if kind == "" {
-		kind = s.builtinType(receiver)
-	}
-
-	if !standardMethod(kind, method) || s.overridden(receiver, method) {
 		return "", false
 	}
 
@@ -23,26 +19,13 @@ func (f *frame) builtinCall(n, receiver *jsNode, method, v string, args []*jsNod
 			continue
 		}
 
-		inputs := []string{v}
-
-		switch method {
-		case "reduce", "reduceRight":
-			inputs = []string{result, v}
-		case "from":
-			inputs = []string{result}
-		case "parse", "stringify":
-			inputs = []string{"", result}
+		if kind == "array" && s.builtinGlobal(a) == "Boolean" {
+			continue
 		}
 
-		opts := s.choices(a)
-
-		targets := opts.functions()
-		for _, cb := range targets {
-			result = f.x.combine(result, f.follow(n, s, cb, inputs))
-		}
-
-		if opts.unknown || len(targets) != len(opts.nodes) && a.Kind != "string" && a.Kind != "template_string" && a.Kind != "null" {
-			f.cause(n, "callback_target")
+		inputs := callbackInputs(kind, method, v, result)
+		if a.Kind != "string" && a.Kind != "template_string" && a.Kind != "null" {
+			result = f.x.combine(result, f.forwardElement(n, f.resolveCallback(a, 0), inputs, nil, callbackElement(element, method)))
 		}
 	}
 
@@ -63,6 +46,10 @@ func (f *frame) builtinCall(n, receiver *jsNode, method, v string, args []*jsNod
 }
 
 func callbackSlot(kind, method string, i int) bool {
+	if kind == "array" && method == "sort" {
+		return i == 0
+	}
+
 	if kind == "Array" && method == "from" {
 		return i == 1
 	}
@@ -97,6 +84,14 @@ func standardMethod(kind, method string) bool {
 	var methods string
 
 	switch kind {
+	case "dirent":
+		methods = "isDirectory isFile isSymbolicLink isFIFO isSocket isBlockDevice isCharacterDevice"
+	case "buffer":
+		methods = "toString subarray slice"
+	case "Buffer":
+		methods = "from concat alloc allocUnsafe"
+	case "decoder":
+		methods = "write end"
 	case "JSON":
 		methods = "parse stringify"
 	case "Object":
@@ -116,11 +111,13 @@ func standardMethod(kind, method string) bool {
 	case "set":
 		methods = "has add delete clear values keys entries"
 	case "array":
-		methods = "push pop shift unshift splice concat slice join includes indexOf lastIndexOf reduce reduceRight map flatMap filter some every find forEach"
+		methods = "push pop shift unshift splice concat slice join sort includes indexOf lastIndexOf reduce reduceRight map flatMap filter some every find forEach"
 	case "promise":
 		methods = "then catch finally"
+	case "number":
+		methods = "toString toFixed toExponential toPrecision"
 	case "string":
-		methods = "trim split startsWith endsWith includes indexOf lastIndexOf repeat charCodeAt padStart padEnd match normalize replace replaceAll toLowerCase toUpperCase slice substring"
+		methods = "charAt trim trimStart trimEnd split startsWith endsWith includes indexOf lastIndexOf repeat charCodeAt padStart padEnd match normalize replace replaceAll toLowerCase toUpperCase slice substring"
 	case "regex":
 		methods = "exec test"
 	default:
@@ -137,37 +134,36 @@ func (s *script) indexMutations() {
 
 	s.mutations = map[string]bool{}
 
-	s.computedTargets = map[*jsNode]bool{}
-	s.assignMutations()
-
+	s.propertyWrites = map[mutationIdentity]map[string]bool{}
 	for _, w := range s.writes {
 		if !s.step() {
-			s.mutations["global:*"] = true
-			s.mutations["*"] = true
-
-			return
+			break
 		}
 
 		lhs := w.Child("left")
-		if lhs == nil {
-			continue
+		if w.Kind == "update_expression" || w.Kind == "unary_expression" {
+			lhs = w.Child("argument")
 		}
 
-		if lhs.Kind == "identifier" && s.owner(lhs) == nil {
-			s.mutations["global:"+s.text(lhs)] = true
-			continue
+		s.indexWriteTarget(lhs)
+	}
+
+	for _, call := range s.calls {
+		if !s.step() {
+			break
 		}
 
-		obj := lhs.Child("object")
-		if obj == nil {
-			continue
-		}
+		s.indexMutationCall(call)
+	}
 
-		s.indexProperty(obj, lhs)
+	s.propagateGlobalWrites()
+
+	if s.left <= 0 || s.ctx.Err() != nil {
+		s.mutations["global:*"] = true
+		s.mutations["*"] = true
 	}
 }
 
-// Even an alias of the receiver may have been modified.
 func (s *script) overridden(receiver *jsNode, method string) bool {
 	s.indexMutations()
 
@@ -175,71 +171,90 @@ func (s *script) overridden(receiver *jsNode, method string) bool {
 		return true
 	}
 
-	if len(s.computedTargets) > 0 {
-		for _, v := range s.choices(receiver).nodes {
-			if s.computedTargets[v] {
-				return true
-			}
-		}
+	if len(s.propertyWrites) == 0 {
+		return false
 	}
 
-	return false
-}
+	for _, target := range s.mutationTargets(receiver) {
+		if target.symbol == "return:Object.assign" {
+			if s.replacedBinding(target.symbol) {
+				return true
+			}
 
-func (s *script) assignMutations() {
-	for _, call := range s.calls {
-		fn := call.Child("function")
-		if fn == nil || s.text(fn.Child("property")) != "assign" {
 			continue
 		}
 
-		args := jsArgs(call.Child("arguments"))
-		for _, arg := range args[min(1, len(args)):] {
-			if arg.Kind != "object" {
-				s.mutations["*"] = true
-				return
+		if target == (mutationIdentity{}) {
+			// A receiver of unknown origin can alias any mutated target.
+			if s.mutations["any:"+method] || s.mutations["any:*"] {
+				return true
 			}
-
-			for _, member := range jsArgs(arg) {
-				key := member.Child("key")
-				if key == nil || key.Kind == "computed_property_name" {
-					s.mutations["*"] = true
-					return
-				}
-
-				s.mutations[s.key(key)] = true
-			}
+		} else if s.changedProperty(target, method) {
+			return true
 		}
 	}
+
+	return s.prototypeChanged(receiver, method)
 }
 
-func (s *script) indexProperty(obj, lhs *jsNode) {
-	name := s.text(lhs.Child("property"))
-	if name == "" {
-		name = "*"
-		if i := lhs.Child("index"); i != nil && i.Kind == "string" {
-			name = s.key(i)
+func callbackInputs(kind, method, v, result string) []string {
+	inputs := []string{v}
+	if kind == "array" {
+		inputs = []string{v, "", v}
+	}
+
+	switch method {
+	case "sort":
+		inputs = []string{v, v}
+	case "reduce", "reduceRight":
+		inputs = []string{result, v, "", v}
+	case "from":
+		inputs = []string{result}
+	case "parse", "stringify":
+		inputs = []string{"", result}
+	}
+
+	return inputs
+}
+
+func (f *frame) dispatchTypes(n, receiver *jsNode, method string) (string, string) {
+	s := f.s
+
+	kind := s.builtinGlobal(receiver)
+	if kind == "" {
+		kind = f.valueType(receiver)
+		if kind == "" && s.nodeBuffer(receiver) {
+			kind = "Buffer"
 		}
 	}
 
-	if s.text(obj) == "globalThis" || s.text(obj) == "global" {
-		s.mutations["global:"+name] = true
+	if kind == "" && standardMethod("array", method) && s.listingChain(receiver) {
+		kind = "array"
 	}
 
-	if name == "*" && s.text(obj.Child("property")) == "prototype" {
-		s.mutations["*"] = true
+	if kind == stringOrHole && directMember(n, n.Child("function")) {
+		kind = "string"
 	}
 
-	if name == "*" {
-		opts := s.choices(obj)
-		for _, v := range opts.nodes {
-			s.computedTargets[v] = true
-		}
+	element := elementType(kind)
+	if element != "" && !f.s.immediateCollection(receiver) && f.s.unsharedInitializer(receiver) == nil {
+		f.cause(receiver, "collection_escape")
 
-		if opts.unknown {
-			s.mutations["*"] = true
-		}
-	} else {
-		s.mutations[name] = true
+		element = ""
+		kind = "array"
 	}
+
+	if element != "" {
+		kind = "array"
+	}
+
+	if !standardMethod(kind, method) || s.methodChanged(receiver, kind, method) && !(kind == "array" && f.isolatedReceiver(receiver) && !s.freshMethodChanged(method)) {
+		return "", ""
+	}
+
+	if element == "" && kind == "array" && callbackSlot(kind, method, 0) && f.splitStrings(receiver) {
+		element = "string"
+	}
+
+	return kind, element
 }

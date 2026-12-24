@@ -48,6 +48,12 @@ func (f *frame) object(n *jsNode) *instance {
 		return f.instance
 	}
 
+	// An array literal in every reaching definition cannot be a class
+	// construction. Keep distinct allocations for mutation and alias checks.
+	if n.Kind == "identifier" && (f.s.allArrays(n) || f.valueType(n) == "string" || f.parameterType(n) != "") {
+		return nil
+	}
+
 	v := f.s.resolve(n)
 	if v != nil && (v.Kind == "required_parameter" || v.Kind == "optional_parameter") {
 		f.cause(n, "parameter_receiver")
@@ -145,4 +151,87 @@ func (f *frame) fieldKey(n *jsNode) string {
 	f.cause(n, "computed_field")
 
 	return ""
+}
+
+func (f *frame) stateRootOfWrite(lhs *jsNode) *jsNode {
+	if lhs == nil || lhs.Kind != "member_expression" && lhs.Kind != "subscript_expression" {
+		return nil
+	}
+
+	return f.stateRoot(lhs, 0)
+}
+
+func (f *frame) stateIndex(n *jsNode) *jsNode {
+	var node *jsNode
+
+	switch n.Kind {
+	case "call_expression":
+		node = n.Child("function").Child("object")
+	case "unary_expression", "update_expression":
+		node = n.Child("argument")
+	default:
+		node = n.Child("left")
+	}
+
+	for depth := 0; node != nil && depth < 16; depth++ {
+		node = fieldExpr(node)
+		if node == nil {
+			return nil
+		}
+
+		if key := node.Child("index"); key != nil {
+			return key
+		}
+
+		if node.Kind == "identifier" {
+			node = f.s.resolve(node)
+		} else {
+			node = node.Child("object")
+		}
+	}
+
+	return nil
+}
+
+// Retain possible elements across removals. A prior caller may have
+// populated the same collection, and the index may be data-dependent.
+func (f *frame) retainElements(root *jsNode, method string, values []string) {
+	switch method {
+	case "add", "push", "set", "unshift", "splice":
+		if method == "splice" {
+			if len(values) <= 2 {
+				return
+			}
+
+			values = values[2:]
+		}
+
+		key := f.fieldKey(root)
+		if key != "" {
+			origins := f.x.combine(values...)
+			if f.x.handle(origins) {
+				f.cause(root, "descriptor_projection")
+
+				parts := strings.Split(origins, ",")
+				for i, v := range parts {
+					if strings.HasPrefix(v, "@") {
+						parts[i] = "?" + v
+					}
+				}
+
+				origins = strings.Join(parts, ",")
+			}
+
+			f.instance.fields[key] = f.x.combine(f.instance.fields[key], origins)
+		}
+	}
+}
+
+func (f *frame) evalWriteTarget(lhs *jsNode) {
+	if lhs == nil || lhs.Kind != "member_expression" && lhs.Kind != "subscript_expression" {
+		return
+	}
+
+	f.eval(lhs.Child("object"))
+	f.eval(lhs.Child("index"))
 }

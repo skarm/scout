@@ -47,6 +47,7 @@ type bundleScope struct {
 	hosts          map[string]struct{}
 }
 type bundleAnalysis struct {
+	regexChanged      bool
 	python            *PythonEffects
 	forwardDepth      int
 	projects          *tsconfig.Index
@@ -65,6 +66,8 @@ type bundleAnalysis struct {
 	handler           *exceptionHandler
 	pendingEndpoints  map[endpointContext]bool
 	callers           []*bundleNode
+	pythonCaller      *report.SourceRef
+	standalone        bool
 	paths             map[callPath]int
 	recursion         []callFrame
 	requests          *requestBranch

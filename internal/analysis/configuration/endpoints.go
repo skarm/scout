@@ -223,8 +223,14 @@ func (g *fsGraph) linkCall(s *script, n *jsNode) {
 		return
 	}
 
-	if server := s.server(s.resolve(baseReceiver(s, fn))); server != nil {
-		s.endpoint(n)
+	if fn.Kind == "member_expression" {
+		switch s.text(fn.Child("property")) {
+		case "registerResource", "resource", "registerPrompt", "prompt", "setRequestHandler", "setNotificationHandler", "registerCapabilities", "sendResourceUpdated", "listRoots", "close", "connect":
+			if s.server(s.resolve(baseReceiver(s, fn))) != nil {
+				s.endpoint(n)
+			}
+		}
+
 		return
 	}
 

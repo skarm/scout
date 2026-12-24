@@ -63,10 +63,13 @@ const (
 )
 
 type bundleNode struct {
+	groupIndex                       uint16
+	noneLiteral                      bool
 	mutableList                      bool
 	record                           *pyRecord
 	trueLiteral, boolLiteral, spread bool
 	kind, name, text                 string
+	literalPrefix                    string
 	known                            bool
 	credential                       bool
 	span                             source.Span
@@ -106,6 +109,7 @@ type bundleFunction struct {
 	self       string
 	params     []string
 	body       []*bundleNode
+	decorated  bool
 	async      bool
 	getter     bool
 	exported   bool
@@ -262,6 +266,8 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 		return nil
 	}
 
+	b.observeRegexMutations(n)
+
 	child := func(n *frontend.Node) *bundleNode { return b.pythonNode(p, n, depth+1) }
 	switch n.Kind() {
 	case frontend.FunctionDef, frontend.AsyncFunctionDef:
@@ -270,7 +276,7 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 			return nil
 		}
 
-		fn := &bundleFunction{program: p, name: n.String(frontend.FieldName), exported: true, locals: map[string]bool{}}
+		fn := &bundleFunction{decorated: len(n.List(frontend.DecoratorList)) > 0, program: p, name: n.String(frontend.FieldName), exported: true, locals: map[string]bool{}}
 
 		if pythonParameters(fn, n.Child(frontend.Args)) {
 			b.gap = errors.New("dynamic Python parameter defaults are unresolved")
@@ -311,8 +317,11 @@ func (b *bundleAnalysis) pythonNode(p *bundleProgram, n *frontend.Node, depth in
 	case frontend.JoinedStr:
 		out.kind = nodeTemplate
 		out.children = b.pythonNodes(p, n.List(frontend.Values), depth+1)
-		out.text = templateOrigin(p.unit.View.Text()[n.Start:n.End])
+		raw := p.unit.View.Text()[n.Start:n.End]
+		out.text = templateOrigin(raw)
+		out.literalPrefix = pythonTemplatePrefix(raw)
 	case frontend.Constant:
+		out.pythonConstant(p.unit.View.Text()[n.Start:n.End])
 		out.kind = nodeLiteral
 		out.trueLiteral, out.boolLiteral = n.Field(frontend.FieldValue).Boolean()
 		out.text, out.known = n.Field(frontend.FieldValue).Text()
@@ -402,6 +411,7 @@ func (b *bundleAnalysis) pythonExpression(p *bundleProgram, n *frontend.Node, ou
 			{kind: nodeScope, children: b.pythonNodes(p, n.List(frontend.Finalbody), depth+1)},
 		}
 	case frontend.If:
+		out.name = nonNullExit(p, n)
 		out.kind = nodeBranch
 		out.children = []*bundleNode{
 			b.pythonPredicate(p, n.Child(frontend.Test), depth+1),
@@ -557,6 +567,9 @@ func (b *bundleAnalysis) pythonAssignment(p *bundleProgram, n *frontend.Node, ou
 
 		if target.Kind() == frontend.Attribute {
 			out.name, out.known = target.String(frontend.Attr), true
+			if regexMutation(out.name) {
+				b.regexChanged = true
+			}
 		} else {
 			out.children = append(out.children, child(target.Child(frontend.Slice)))
 		}
@@ -568,7 +581,7 @@ func (b *bundleAnalysis) pythonAssignment(p *bundleProgram, n *frontend.Node, ou
 
 	out.kind, out.name = nodeAssign, target.String(frontend.ID)
 	if n.Kind() == frontend.AugAssign {
-		out.kind = nodeMutate
+		out.kind, out.text = nodeMutate, n.String(frontend.Op)
 	}
 
 	out.children = []*bundleNode{child(n.Child(frontend.FieldValue))}

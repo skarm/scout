@@ -174,7 +174,7 @@ func (run *execution) finalize() (report.Analysis, error) {
 	}
 
 	applyVulnerabilities(run.ctx, r, run.documents, run.options.Vulnerabilities, vulnerabilityRequests, run.collector)
-	applySignatures(run.ctx, r, run.documents, run.engine.signatures, run.options.SignatureRuntime, run.collector, run.fileIndex)
+	applySignatures(r, run.byPath, run.collector, run.fileIndex)
 	run.collector.finish(r, run.fileIndex)
 	correlateSignatures(r, run.documents)
 

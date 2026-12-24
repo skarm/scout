@@ -24,9 +24,16 @@ const (
 	maxNativeAssessedMatches = 4096
 )
 
+type nativeScanner interface {
+	SetGlobal(string, any) error
+	SetTimeout(time.Duration)
+	Scan([]byte) (*yrx.ScanResults, error)
+	Destroy()
+}
+
 type nativeEngine struct {
 	rules     *yrx.Rules
-	scanner   *yrx.Scanner
+	scanner   nativeScanner
 	ownsRules bool
 }
 

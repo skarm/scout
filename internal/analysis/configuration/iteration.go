@@ -70,6 +70,7 @@ func (f *frame) iterate(n *jsNode) string {
 		}
 
 		f.assign(n.Child("left"), right)
+		f.bindIteration(n)
 	}
 
 	for range 16 {
@@ -118,7 +119,18 @@ func (f *frame) alternate(n *jsNode) string {
 			f.join(before)
 		}
 
+		recovery, cleanup := f.recovery, f.cleanup
+
+		switch c.Kind {
+		case "catch_clause":
+			f.recovery = append(slices.Clip(recovery), f.s.ref(c))
+		case "finally_clause":
+			f.cleanup = append(slices.Clip(cleanup), f.s.ref(c))
+		}
+
 		value = f.x.combine(value, f.eval(c))
+
+		f.recovery, f.cleanup = recovery, cleanup
 		if c.Kind != "finally_clause" {
 			f.join(before)
 		}
