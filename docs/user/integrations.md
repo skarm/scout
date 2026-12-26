@@ -27,6 +27,10 @@ The operator supplies an absolute `SCOUT_BIN` and named targets in `SCOUT_TARGET
 The model chooses only a target alias and optional `semantic` flag. Pi requests
 interactive confirmation; OpenCode uses `context.ask`.
 
+Pi and OpenCode run Scout with an empty `PATH`. Register an absolute local path,
+an HTTPS archive, or a GitHub repository with a full 40-character commit
+`revision` for archive download. The adapters reject targets requiring external Git.
+
 The default profile is standard. Semantic review requires a configured `SCOUT_REVIEWER`
 and separate upload permission. `SCOUT_REDUCED_CORE=1` explicitly selects custom
 checks without native backends. The tool preserves partial/blocked results and

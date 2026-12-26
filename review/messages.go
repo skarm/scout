@@ -282,6 +282,10 @@ func decodeMessagesCompletion(ctx context.Context, raw []byte) (Completion, erro
 		return Completion{}, transportError(codeAmbiguousEnvelope)
 	}
 
+	if hasProviderError(root) {
+		return Completion{}, transportError(codeProviderError)
+	}
+
 	typ, _ := root.Get(fieldType).Text()
 	role, _ := root.Get(fieldRole).Text()
 

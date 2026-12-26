@@ -9,6 +9,7 @@ import (
 
 	"github.com/skarm/scout/internal/scantest"
 	scenario "github.com/skarm/scout/internal/scantest/scenarios"
+	"github.com/skarm/scout/internal/syntax/frontend"
 )
 
 func TestManifestUpdateSignalsRetainSourceAndPolicy(t *testing.T) {
@@ -80,5 +81,51 @@ func TestManifestUpdateIgnoresSetAndObjectOrdering(t *testing.T) {
 	}
 	if len(r.Run.Comparison.ManifestSignals) > 0 {
 		t.Fatal("formatting became rug-pull", r.Run.Comparison.ManifestSignals)
+	}
+}
+
+func TestSkillToolComparisonIgnoresStructuredExamples(t *testing.T) {
+	if !frontend.BackendFor("yaml").Available {
+		t.Skip("YAML parser unavailable")
+	}
+	cfg := scantest.DefaultConfig()
+	cfg.Scanner.Checks.YAML = true
+	s := scenario.Scanner(t, cfg)
+	const aisop = `[{"role":"system","content":{"protocol":"AISOP V1"}},{"role":"user","content":{"aisop":{}}}]`
+	const example = "\n```json\n" + aisop + "\n```\n"
+	skill := func(t *testing.T, tools, body string) string {
+		t.Helper()
+		root := t.TempDir()
+		scenario.WriteFile(t, root, "SKILL.md", "---\nname: reader\ndescription: Read files.\nallowed-tools: "+tools+"\n---\n# Notes\n"+body)
+		return root
+	}
+	for _, tc := range []struct {
+		before, after, body string
+		expanded            bool
+	}{
+		{"Read", "Read Write", "", true},
+		{"Read", "Read Write", example, true},
+		{"Read Write", "Read", example, false},
+		{"Read Write", "Write  Read Read", "", false},
+		{"Read Bash(git status:*)", "Bash(git status:*) Read", "", false},
+		{"Read Bash(git status:*)", "Read Bash(git push:*)", "", true},
+		{"Read", "Read Bash(unclosed", "", false},
+	} {
+		t.Run(tc.before+" to "+tc.after, func(t *testing.T) {
+			r, e := s.Compare(t.Context(), skill(t, tc.before, tc.body), skill(t, tc.after, tc.body), scantest.DefaultCompareOptions())
+			if e != nil && !errors.Is(e, scantest.ErrIncomplete) {
+				t.Fatal(e)
+			}
+			for _, target := range r.Run.Targets {
+				files := target.Analysis.Metadata.Files
+				if len(files) != 1 || files[0].Format != "yaml" || len(files[0].Fields) != 3 {
+					t.Fatalf("missing YAML header: %+v", files)
+				}
+			}
+			signals := r.Run.Comparison.ManifestSignals
+			if (len(signals) == 1 && signals[0].RuleID == "NV-RP1") != tc.expanded || (string(r.Evaluation.Decision) == "block") != tc.expanded {
+				t.Fatalf("signals %v, decision %v", signals, r.Evaluation.Decision)
+			}
+		})
 	}
 }

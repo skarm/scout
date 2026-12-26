@@ -113,19 +113,15 @@ func (x *Index) inProject(config location, v options, file string) bool {
 				continue
 			}
 
-			pattern := path.Join(v.origins[k], raw)
 			if k == "files" {
-				if file == pattern {
+				if file == path.Join(v.origins[k], raw) {
 					return true
 				}
 
 				continue
 			}
 
-			if !strings.ContainsAny(pattern, "*?") && path.Ext(pattern) == "" {
-				pattern += "/**"
-			}
-
+			pattern := projectGlob(v.origins[k], raw)
 			if !textmatch.SimpleGlob(pattern) {
 				x.gap(config, item, "unsupported_project_pattern")
 				return false
@@ -138,4 +134,15 @@ func (x *Index) inProject(config location, v options, file string) bool {
 	}
 
 	return allowed
+}
+
+func projectGlob(origin, raw string) string {
+	// An explicit "." denotes a directory even when the config location
+	// itself contains a dot, e.g. packages/app.v1.
+	pattern := path.Join(origin, raw)
+	if pattern == "." || path.Clean(raw) == "." || !strings.ContainsAny(pattern, "*?") && path.Ext(pattern) == "" {
+		return path.Join(pattern, "**")
+	}
+
+	return pattern
 }

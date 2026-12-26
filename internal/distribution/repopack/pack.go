@@ -140,10 +140,19 @@ func (p Pack) validIndicators() bool {
 	return true
 }
 
+func validDigest(value string) bool {
+	if len(value) != sha256.Size*2 || strings.ToLower(value) != value {
+		return false
+	}
+
+	_, err := hex.DecodeString(value)
+
+	return err == nil
+}
+
 func validValue(v Indicator) bool {
 	if v.Kind == indicatorSHA256 {
-		_, err := hex.DecodeString(v.Value)
-		return err == nil && len(v.Value) == sha256.Size*2 && strings.ToLower(v.Value) == v.Value
+		return validDigest(v.Value)
 	}
 
 	if v.Kind != indicatorDomain || len(v.Value) > maxDomainBytes || !strings.Contains(v.Value, ".") {

@@ -69,3 +69,27 @@ func TestSelectedFilesCaptureExactBytesAndEnforceBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestScopedSkillPreservesManifestName(t *testing.T) {
+	dir := t.TempDir()
+	scope, err := ingest.CompileSkillExclusions([]string{"tests/*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "skill.md"), []byte("# Skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ingest.ReadSkill(t.Context(), dir, report.DefaultCaptureLimits(), scope)
+	if skills := got.Metadata().Skills; err != nil || len(skills) != 1 || skills[0] != "skill.md" {
+		t.Fatalf("inventory %v, error %v", skills, err)
+	}
+	upper := filepath.Join(dir, "SKILL.md")
+	if _, err := os.Stat(upper); os.IsNotExist(err) {
+		if err = os.WriteFile(upper, []byte("# Other"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = ingest.ReadSkill(t.Context(), dir, report.DefaultCaptureLimits(), scope); err == nil {
+			t.Fatal("two manifest spellings accepted in one scoped directory")
+		}
+	}
+}

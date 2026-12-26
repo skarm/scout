@@ -119,6 +119,10 @@ func humanSummary(out *bytes.Buffer, document Document, md bool) {
 
 func decisionReason(code string) string {
 	switch code {
+	case "repository_unavailable":
+		return "The repository inventory is unavailable"
+	case "repository_indicator_exception":
+		return "An operator exception applies to a matching repository indicator"
 	case "repository_first_review":
 		return "The selected tree declares actions or permissions that have no operator approval"
 	case "repository_changes_require_review":
@@ -131,6 +135,27 @@ func decisionReason(code string) string {
 		return "This evaluation lacks the matching approved repository state"
 	case "incompatible_package_approval":
 		return "Package approvals do not authorize a worktree"
+	default:
+		return scanDecisionReason(code)
+	}
+}
+
+func scanDecisionReason(code string) string {
+	switch code {
+	case "invalid_policy":
+		return "The selected policy is invalid"
+	case "invalid_run":
+		return "The inspection report failed validation"
+	case "invalid_comparison_roles":
+		return "The comparison requires targets in before and after order"
+	case "invalid_manifest_signal_severity":
+		return "A declaration change has an invalid severity"
+	case "invalid_finding_severity":
+		return "A finding has an invalid severity"
+	case "mcp_declarations_require_review":
+		return "Declared MCP servers or tools require manual review"
+	case "unresolved_analysis_obligations":
+		return "Required analysis tasks remain unresolved"
 	case "policy_allowed":
 		return "The selected work completed and the evaluated policy allows admission within that scope"
 	case "finding_threshold", "severity_threshold":
@@ -166,6 +191,10 @@ func decisionReason(code string) string {
 	case "baseline_application_failed":
 		return "The supplied baseline could not be applied"
 	default:
+		if code != "" && len(code) <= 128 && strings.Trim(code, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == "" {
+			return "Policy reason " + code
+		}
+
 		return "Additional policy reason reported by the evaluator"
 	}
 }

@@ -191,14 +191,57 @@ func (b *bundleAnalysis) resolveLocal(file, relative string) *document.File {
 		return nil
 	}
 
-	for name, a := range b.addresses {
-		if a.Namespace == addr.Namespace && a.Name == want {
-			d := b.docs[name]
-			return &d
+	name := b.localName(document.Address{Namespace: addr.Namespace, Name: want})
+	if name == "" {
+		return nil
+	}
+
+	d, ok := b.docs[name]
+	if !ok {
+		return nil
+	}
+
+	return &d
+}
+
+// Share the same ambiguity rule with intent resolution. Delay allocation for
+// bundles containing only a handful of local references.
+func (b *bundleAnalysis) localName(want document.Address) string {
+	const linearLookups = 8
+	if b.filesByAddress != nil || b.localLookups >= linearLookups {
+		return b.addressIndex()[want]
+	}
+
+	b.localLookups++
+
+	var match string
+
+	for name, addr := range b.addresses {
+		if addr == want {
+			if match != "" {
+				return ""
+			}
+
+			match = name
 		}
 	}
 
-	return nil
+	return match
+}
+
+func (b *bundleAnalysis) addressIndex() map[document.Address]string {
+	if b.filesByAddress == nil {
+		b.filesByAddress = make(map[document.Address]string, len(b.addresses))
+		for file, addr := range b.addresses {
+			if _, exists := b.filesByAddress[addr]; exists {
+				b.filesByAddress[addr] = ""
+			} else {
+				b.filesByAddress[addr] = file
+			}
+		}
+	}
+
+	return b.filesByAddress
 }
 
 func (b *bundleAnalysis) toolCollisions(d document.File) {

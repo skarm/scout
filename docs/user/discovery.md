@@ -52,8 +52,9 @@ known system locations. `--project` is repeatable and replaces the default proje
 `--no-project` omits projects. Each selected project's parents are checked up to
 the nearest `.git` entry, the selected home or filesystem root. Paths recorded in
 agent configuration do not cause discovery to walk other projects.
-Inline MCP registrations in `~/.claude.json` are matched by path spelling against
-the selected project and its symlink-resolved path. Use the spelling in
+Inline MCP registrations in `~/.claude.json` are matched against the selected
+project and its parents up to that same boundary. Both the selected spelling
+and the resolved path count when they identify the same directory. Use the spelling in
 `projects` for paths that differ only by case or Unicode normalization on disk.
 
 Codex locations:

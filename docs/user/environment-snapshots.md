@@ -159,8 +159,11 @@ never run. MCP analysis concerns captured declarations.
 Capture limits: 1–32 nonoverlapping roots, 4096 entries including directory roots,
 32 path components, 512 path bytes, 4 MiB/file, 16 MiB of source bytes and 48 MiB for
 the checkpoint with inspection. Scanner budgets apply separately. `--max-changes`
-bounds each root comparison and the separate relationship comparison; omissions
-leave coverage incomplete.
+bounds each root’s combined list of changed files and directories, including added
+and removed roots. Files take priority. JSON reports the number skipped in
+`omitted_changes`. The same limit applies independently to each embedded scanner
+comparison and to the relationship comparison. Omissions mean incomplete coverage
+and exit code 2.
 
 Capture includes every entry under selected roots. Nested symlinks, special files,
 read errors, unsafe/colliding portable paths, exhausted limits and detected concurrent

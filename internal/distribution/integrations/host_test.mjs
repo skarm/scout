@@ -41,6 +41,31 @@ await test('operator configuration is explicit, bounded and immutable', () => {
   assert.equal(loop.reviewer.allowLoopback,true);
 });
 
+await test('host adapters reject external Git before launch and allow HTTPS archives', () => {
+  const register = candidate => setup({SCOUT_TARGETS:JSON.stringify({candidate})});
+  const revision = 'a'.repeat(40);
+  for (const candidate of [
+    {path:'https://example.invalid/demo.git'},
+    {path:'https://example.invalid/demo%2egit/'},
+    {path:'https://example.invalid/demo',revision},
+    {path:'https://github.com/example/demo'},
+  ]) assert.throws(() => register(candidate), /Git transport unavailable/);
+  for (const path of ['https:example.invalid/file.zip', 'https:/example.invalid/file.zip']) {
+    assert.throws(() => register({path}), /HTTPS URLs/);
+  }
+  for (const path of [
+    'https://github.com/example/demo/tree/main', 'https://github.com:8443/example/demo',
+    'https://github.com/example/a/../demo', 'https://\uFF47ithub.com/example/demo',
+    'https://github.com/example/.git',
+  ]) assert.throws(() => register({path,revision}), /GitHub repository root/);
+  for (const candidate of [
+    {path:'https://example.invalid/demo.zip'},
+    {path:'https://github.com/example/demo.git',revision},
+    {path:'https://GITHUB.COM:443/example/demo/',revision},
+    {path:'https://example.invalid/demo.tar.gz',sha256:'b'.repeat(64)},
+  ]) assert.ok(invocation({target:'candidate'},register(candidate)).args.includes('--allow-download'));
+});
+
 await test('only named inputs and enumerated tool arguments are accepted', () => {
   const c=setup(); const p=invocation({target:'candidate'},c);
   assert.equal(p.semantic,false); assert.equal(p.args[0],'scan');

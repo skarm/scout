@@ -417,7 +417,7 @@ func (o *operation) publish(name string, data []byte, executable bool, region *r
 		ExtractorID: descriptor.ExtractorID, ExtractorVersion: descriptor.Version, Depth: o.parent.depth + 1,
 		Ordinal: ordinal, MemberName: name, ParentRange: region, CoordinateSpace: "derived-bytes",
 	})
-	if path.Base(name) == artifact.SkillManifest {
+	if strings.EqualFold(path.Base(name), artifact.SkillManifest) {
 		o.b.result.Report.Skills = append(o.b.result.Report.Skills, virtual)
 	}
 

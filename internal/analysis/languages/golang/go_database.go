@@ -331,7 +331,12 @@ func goQueryExpression(e ast.Expr, imports goScope, values goQueryBindings, dept
 		if pkg == "fmt" && (method == "Sprintf" || method == "Sprint") && len(x.Args) > 0 {
 			v := goQueryExpression(x.Args[0], imports, values, depth+1)
 			for _, arg := range x.Args[1:] {
-				if _, literal := arg.(*ast.BasicLit); !literal {
+				arg = ast.Unparen(arg)
+				if _, literal := arg.(*ast.BasicLit); literal {
+					continue
+				}
+
+				if _, known := constantString(arg, imports); !known {
 					v.dynamic = true
 				}
 			}

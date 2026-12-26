@@ -144,6 +144,7 @@ func (s *Scanner) validateTargets(ctx context.Context, targets []Target) error {
 // Workers own disjoint result positions; completion order cannot reorder them.
 // One slot pool bounds analyzer execution across every target in this run.
 type targetOutcome struct {
+	problem   string
 	err       error
 	workflows *skillworkflow.Batch
 }
@@ -258,8 +259,9 @@ func (s *Scanner) scanTarget(ctx context.Context, target Target, index int, opti
 		return result, targetOutcome{err: err}
 	}
 
-	if !options.hasAnalysisBudget() {
-		return result, targetOutcome{err: ErrIncomplete}
+	if problem := options.budgetProblem(); problem != "" {
+		result.State = report.RunIncomplete
+		return result, targetOutcome{err: ErrIncomplete, problem: problem}
 	}
 
 	var (
@@ -403,8 +405,13 @@ func consolidateTargets(run *report.Run, outcomes []targetOutcome, findingsLimit
 				run.State = report.RunIncomplete
 			}
 
+			code := outcomes[i].problem
+			if code == "" {
+				code = problemCode(target.State)
+			}
+
 			run.Problems = append(run.Problems, report.Problem{
-				Code:     problemCode(target.State),
+				Code:     code,
 				Phase:    "scan",
 				TargetID: target.ID,
 				Message:  "Target inspection did not complete.",
@@ -549,8 +556,17 @@ func (o *targetSettings) allocateServices(quota targetQuota) {
 	}
 }
 
-func (o *targetSettings) hasAnalysisBudget() bool {
-	return o.Limits.Capture.MaxFiles > 0 && o.Limits.Capture.MaxTotalBytes > 0 && o.Limits.Extraction.MaxTotalBytes > 0 && o.Limits.Analysis.MaxOperations > 0
+func (o *targetSettings) budgetProblem() string {
+	switch {
+	case o.Limits.Capture.MaxFiles <= 0 || o.Limits.Capture.MaxTotalBytes <= 0 || o.Limits.Capture.MaxEntries <= 0:
+		return "capture_budget_exceeded"
+	case o.Limits.Extraction.MaxTotalBytes <= 0:
+		return "extraction_budget_exceeded"
+	case o.Limits.Analysis.MaxOperations == 0:
+		return "analysis_budget_exceeded"
+	default:
+		return ""
+	}
 }
 
 func targetState(contextErr, captureErr error, completeness report.Completeness) report.State {

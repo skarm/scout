@@ -142,7 +142,7 @@ func collectUnit(d document.File, u document.Unit, isSkill bool, host string, re
 	}
 
 	f.Status = report.MetadataParsedSubset
-	collectFields(d, u, t.Root, &f, repository)
+	collectFields(d, u, t.Root, &f, repository, host)
 
 	if isSkill && u.Origin == "frontmatter" {
 		validateSkill(t.Root, host, &f)
@@ -151,7 +151,9 @@ func collectUnit(d document.File, u document.Unit, isSkill bool, host string, re
 	return f
 }
 
-func collectFields(d document.File, u document.Unit, root *jsonconfig.Node, f *report.MetadataFile, repository bool) {
+func collectFields(d document.File, u document.Unit, root *jsonconfig.Node, f *report.MetadataFile, repository bool, host string) {
+	skillHeader := u.Origin == "frontmatter" && strings.EqualFold(d.Artifact().BaseName(), artifact.SkillManifest)
+
 	for _, m := range root.Members {
 		known := slices.Contains([]string{"parameters", "name", "description", "triggers", "permissions", "license", "compatibility", "metadata", "allowed-tools", "disallowed-tools", "disable-model-invocation", "user-invocable", "context", "agent", "model", "hooks", "policy", "interface", "dependencies", "approval_policy", "sandbox_mode", "mcp_servers", "mcpServers"}, m.Key)
 		if m.Key == valueTriggers && !stringArray(m.Value) {
@@ -192,25 +194,33 @@ func collectFields(d document.File, u document.Unit, root *jsonconfig.Node, f *r
 				SpanSHA256: artifact.Hash([]byte(raw[at.Start:at.End])),
 			},
 		}
-		if repository && m.Key == "permissions" && m.Value.Kind == jsonconfig.KindObject && artifact.RepositoryHost(f.Path) == "github-workflow" {
-			collectParameters(m.Value, &field)
-
-			for _, permission := range m.Value.Members {
-				if permission.Value.Kind != jsonconfig.KindString {
-					field.ItemsComplete = false
-
-					f.Issues = append(f.Issues, "permission_type_unverified")
-				}
-			}
-		} else if slices.Contains([]string{"permissions", "allowed-tools", "tools", valueTriggers}, m.Key) {
-			collectListItems(m.Value, &field)
-		}
-
-		if m.Key == "parameters" {
-			collectParameters(m.Value, &field)
-		}
+		collectFieldItems(m.Value, &field, f, skillHeader, host)
 
 		f.Fields = append(f.Fields, field)
+	}
+}
+
+func collectFieldItems(value *jsonconfig.Node, field *report.MetadataField, f *report.MetadataFile, skillHeader bool, host string) {
+	switch {
+	case field.Name == "permissions" && artifact.RepositoryHost(f.Path) == "github-workflow":
+		collectWorkflowPermissions(value, field)
+
+		if !field.ItemsComplete {
+			f.Issues = append(f.Issues, "permission_type_unverified")
+		}
+	case field.Name == "allowed-tools" && skillHeader && value.Kind == jsonconfig.KindString:
+		collectSkillTools(value.String, host, field)
+
+		if !field.ItemsComplete {
+			f.Issues = append(f.Issues, "tool_declaration_type_unverified")
+		}
+	case field.Name == "allowed-tools" && skillHeader && !validTools(value, host):
+		// validateSkill records the unsupported type. Keep ItemsComplete false
+		// so an unsupported list cannot prove a permission expansion.
+	case slices.Contains([]string{"permissions", "allowed-tools", "tools", valueTriggers}, field.Name):
+		collectListItems(value, field)
+	case field.Name == "parameters":
+		collectParameters(value, field)
 	}
 }
 
@@ -332,13 +342,16 @@ func stringArray(n *jsonconfig.Node) bool {
 	return valid
 }
 
+func validTools(v *jsonconfig.Node, host string) bool {
+	return v.Kind == jsonconfig.KindString || host == report.HostClaudeCode && stringArray(v)
+}
+
 func validateTools(v *jsonconfig.Node, host string, f *report.MetadataFile) {
 	if v == nil {
 		return
 	}
 
-	valid := v.Kind == jsonconfig.KindString || (host == report.HostClaudeCode && stringArray(v))
-	if !valid {
+	if !validTools(v, host) {
 		f.Issues = append(f.Issues, "tool_declaration_type_unverified")
 	}
 }

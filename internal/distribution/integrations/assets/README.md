@@ -35,6 +35,10 @@ The tool returns a bounded summary and omitted-record counts; rerun the CLI with
 an approved `--output` for a full report. The wrapper does not create a baseline,
 query OSV, add custom YARA rules or install the target.
 
+Pi and OpenCode run Scout with an empty `PATH`. Register an absolute local path,
+an HTTPS archive, or a GitHub repository with a full 40-character commit
+`revision` for archive download. The adapters reject targets requiring external Git.
+
 ## Semantic review
 
 ```sh

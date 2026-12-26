@@ -14,6 +14,11 @@ func (b *builder) dependencyGroups(r report.Analysis, x inventory) map[string][]
 			return groups
 		}
 
+		if d.ReplacementSource != nil {
+			ref := *d.ReplacementSource
+			d.ReplacementSource = &ref
+		}
+
 		g := key(x.objectKey(d.Source.Path), d.Ecosystem, d.Module)
 		groups[g] = append(groups[g], d)
 	}

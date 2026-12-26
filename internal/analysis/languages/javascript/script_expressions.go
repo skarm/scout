@@ -1,7 +1,8 @@
 package javascript
 
 import (
-	"strconv"
+	"encoding/base64"
+	"path"
 	"strings"
 
 	"github.com/skarm/scout/internal/analysis/check"
@@ -11,42 +12,20 @@ import (
 )
 
 func scriptLiteral(text string) (string, bool) {
-	if len(text) < 2 || len(text) > maxStringBytes || (text[0] != '\'' && text[0] != '"') || text[len(text)-1] != text[0] {
+	if len(text) > maxStringBytes {
 		return "", false
 	}
 
-	body := text[1 : len(text)-1]
-
-	var value strings.Builder
-
-	for len(body) > 0 {
-		if strings.HasPrefix(body, `\/`) {
-			value.WriteByte('/')
-
-			body = body[2:]
-
-			continue
-		}
-
-		if strings.HasPrefix(body, "\\\n") {
-			body = body[2:]
-			continue
-		}
-
-		r, _, tail, err := strconv.UnquoteChar(body, text[0])
-		if err != nil {
-			return "", false
-		}
-
-		value.WriteRune(r)
-
-		body = tail
-	}
-
-	return value.String(), true
+	return scriptsyntax.Literal(text)
 }
 
 func (w *scriptWalk) expr(n *scriptsyntax.Node, s *scriptScope, depth int) scriptValue {
+	return w.expression(n, s, depth, false)
+}
+
+// An object spread contributes options to its enclosing object. Defer
+// reporting until that object has applied all subsequent properties.
+func (w *scriptWalk) expression(n *scriptsyntax.Node, s *scriptScope, depth int, spread bool) scriptValue {
 	if n == nil || !w.charge(depth) {
 		return scriptValue{}
 	}
@@ -68,7 +47,7 @@ func (w *scriptWalk) expr(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 	case scriptsyntax.KindAwaitExpression:
 		return w.await(n, s, depth)
 	case scriptsyntax.KindAsExpression, scriptsyntax.KindSatisfiesExpression, scriptsyntax.KindNonNullExpression, scriptsyntax.KindParenthesizedExpression:
-		return w.expr(scriptInnerExpression(n), s, depth+1)
+		return w.expression(scriptInnerExpression(n), s, depth+1, spread)
 	case scriptsyntax.KindMemberExpression, scriptsyntax.KindSubscriptExpression:
 		return w.member(n, s, depth)
 	case scriptsyntax.KindCallExpression, scriptsyntax.KindNewExpression:
@@ -92,13 +71,28 @@ func (w *scriptWalk) expr(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 	case scriptsyntax.KindWithStatement:
 		w.limited = true
 	case scriptsyntax.KindPair:
-		return w.pair(n, s, depth)
+		return w.expr(n.Child(scriptsyntax.FieldValue), s, depth+1)
 	}
 
-	var out scriptValue
+	return w.composite(n, s, depth, spread)
+}
+
+func (w *scriptWalk) composite(n *scriptsyntax.Node, s *scriptScope, depth int, spread bool) scriptValue {
+	out := scriptValue{tlsAbsent: n.Kind == scriptsyntax.KindObject}
 
 	for _, c := range n.Children {
-		v := w.expr(c, s, depth+1)
+		var v scriptValue
+
+		if n.Kind == scriptsyntax.KindObject && c.Kind == scriptsyntax.KindSpreadElement {
+			for _, child := range c.Children {
+				if child.Kind != scriptsyntax.KindComment && child.Kind != "..." {
+					v = w.expression(child, s, depth+2, true)
+				}
+			}
+		} else {
+			v = w.expr(c, s, depth+1)
+		}
+
 		if out.secret == nil {
 			out.secret = v.secret
 		}
@@ -106,7 +100,7 @@ func (w *scriptWalk) expr(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 		out.dynamic = out.dynamic || v.dynamic
 
 		if n.Kind == scriptsyntax.KindObject {
-			w.updateShellOption(&out, c, v)
+			w.updateObjectOptions(&out, c, v)
 		}
 
 		if v.text != "" && out.text == "" {
@@ -119,6 +113,9 @@ func (w *scriptWalk) expr(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 		out.valueType = scriptArray
 	case scriptsyntax.KindObject:
 		out.valueType = scriptNonString
+		if !spread && out.tlsDisabled != nil {
+			w.emit(ruleJS006, out.tlsDisabled, nil)
+		}
 	}
 
 	return out
@@ -186,6 +183,14 @@ func combineScript(a, b scriptValue, concatenate bool) scriptValue {
 }
 
 func (w *scriptWalk) template(n *scriptsyntax.Node, s *scriptScope, depth int) scriptValue {
+	// Decode whole static templates with the same escape rules as strings.
+	// Interpolated templates still need a walk for provenance and effects.
+	if n.End-n.Start <= maxStringBytes+2 {
+		if text, ok := scriptsyntax.Literal(w.text(n)); ok {
+			return scriptValue{text: text, known: true, stringValue: true}
+		}
+	}
+
 	out := scriptValue{known: true, stringValue: true}
 	textLimited := false
 
@@ -215,7 +220,7 @@ func (w *scriptWalk) template(n *scriptsyntax.Node, s *scriptScope, depth int) s
 				}
 			}
 		default:
-			// Escapes need template-specific decoding before this string is known.
+			// An unresolved escape cannot be used as literal text.
 			textLimited = true
 			out.text, out.known, out.dynamic = "", false, true
 		}
@@ -256,10 +261,10 @@ func (w *scriptWalk) call(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 	}
 
 	if name == "os.homedir" {
-		return scriptValue{text: "~", known: true}
+		return scriptValue{text: "~", known: true, stringValue: true}
 	}
 
-	if name == "path.join" || name == "path.posix.join" {
+	if name == "path.join" || name == "path.posix.join" || name == "path/posix.join" {
 		return scriptJoin(args)
 	}
 
@@ -293,27 +298,90 @@ func (w *scriptWalk) call(n *scriptsyntax.Node, s *scriptScope, depth int) scrip
 		return scriptValue{valueType: scriptPromiseText}
 	case "JSON.stringify", "String", "Buffer.from", "encodeURIComponent", "encodeURI", "btoa":
 		if len(args) > 0 {
-			value := args[0]
-			value.valueType = scriptUnknown
-
-			value.stringValue = true
-
-			value.primitive = false
-			if name == "JSON.stringify" {
-				value.text = ""
-				value.known = false
-			}
-
-			if name == "Buffer.from" {
-				value.stringValue = false
-				value.valueType = scriptNonString
-			}
-
-			return value
+			return scriptConversion(name, args)
 		}
 	}
 
 	return scriptValue{unresolvedSource: true}
+}
+
+// A conversion retains provenance but not the input's identity or literal.
+func scriptConversion(name string, args []scriptValue) scriptValue {
+	input := args[0]
+
+	out := scriptValue{secret: input.secret, dynamic: input.dynamic, stringValue: true}
+	if name == "Buffer.from" {
+		out.stringValue = false
+		out.valueType = scriptNonString
+
+		// UTF-8 round trips through the default Buffer encoding. This
+		// is its string coercion (e.g. process.env), not a JS string.
+		utf8Encoding := len(args) == 1 || args[1].known && args[1].stringValue &&
+			(strings.EqualFold(args[1].text, "utf8") || strings.EqualFold(args[1].text, "utf-8"))
+		if utf8Encoding && input.stringValue && input.known {
+			out.text, out.known = input.text, true
+		}
+
+		return out
+	}
+
+	if !input.known {
+		return out
+	}
+
+	// Only these primitive spellings are already their JS string values.
+	if input.primitive && input.text != "0" && input.text != "false" && input.text != "true" && input.text != "null" && input.text != "undefined" {
+		return out
+	}
+
+	switch name {
+	case "String":
+		out.text, out.known = input.text, true
+	case "JSON.stringify":
+		if len(args) == 1 && input.primitive && input.text != "undefined" {
+			out.text, out.known = input.text, true
+		}
+	case "btoa":
+		data := make([]byte, 0, len(input.text))
+		for _, r := range input.text {
+			if r < 0 || r > 255 {
+				return out
+			}
+
+			data = append(data, byte(r))
+		}
+
+		if base64.StdEncoding.EncodedLen(len(data)) <= maxStringBytes {
+			out.text, out.known = base64.StdEncoding.EncodeToString(data), true
+		}
+	case "encodeURI", "encodeURIComponent":
+		out.text, out.known = scriptURI(input.text, name == "encodeURI")
+	}
+
+	return out
+}
+
+func scriptURI(text string, whole bool) (string, bool) {
+	const hex = "0123456789ABCDEF"
+
+	var out strings.Builder
+
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || strings.IndexByte("-_.!~*'()", b) >= 0 || whole && strings.IndexByte(";/?:@&=+$,#", b) >= 0 {
+			out.WriteByte(b)
+		} else {
+			out.WriteByte('%')
+			out.WriteByte(hex[b>>4])
+			out.WriteByte(hex[b&15])
+		}
+
+		if out.Len() > maxStringBytes {
+			return "", false
+		}
+	}
+
+	return out.String(), true
 }
 
 func moduleCall(fun *scriptsyntax.Node, name string, args []scriptValue) bool {
@@ -391,17 +459,18 @@ func (w *scriptWalk) await(n *scriptsyntax.Node, s *scriptScope, depth int) scri
 }
 
 func scriptNetwork(name string) bool {
-	if name == "fetch" || name == "globalThis.fetch" {
+	if method, ok := strings.CutPrefix(name, "axios.default."); ok {
+		name = "axios." + method
+	}
+
+	switch name {
+	case "fetch", "globalThis.fetch", "http.request", "http.get", "https.request", "https.get",
+		"axios", "axios.request", "axios.get", "axios.post", "axios.put", "axios.patch", "axios.delete", "axios.head", "axios.options", "axios.postForm", "axios.putForm", "axios.patchForm",
+		"undici.fetch", "undici.request", "undici.stream", "undici.pipeline", "undici.connect", "undici.upgrade", "undici.dispatch":
 		return true
 	}
 
-	for _, prefix := range []string{"axios.", "http.", "https.", "undici."} {
-		if strings.HasPrefix(name, prefix) {
-			return true
-		}
-	}
-
-	return name == "axios"
+	return false
 }
 
 func scriptQueryMethod(name string) bool {
@@ -455,51 +524,49 @@ func (w *scriptWalk) assignment(n *scriptsyntax.Node, s *scriptScope, depth int)
 	return value
 }
 
-func (w *scriptWalk) pair(n *scriptsyntax.Node, s *scriptScope, depth int) scriptValue {
-	value := w.expr(n.Child(scriptsyntax.FieldValue), s, depth+1)
+func (w *scriptWalk) updateObjectOptions(out *scriptValue, field *scriptsyntax.Node, value scriptValue) {
+	var key string
 
-	key := w.text(n.Child(scriptsyntax.FieldKey))
-	if decoded, ok := scriptLiteral(key); ok {
-		key = decoded
-	}
-
-	if key == "rejectUnauthorized" && value.known && value.primitive && value.text == "false" {
-		w.emit(ruleJS006, n, nil)
-	}
-
-	return value
-}
-
-// Only an option on the outer object controls the child process. A
-// subsequent spread or computed key may replace an earlier option.
-func (w *scriptWalk) updateShellOption(out *scriptValue, field *scriptsyntax.Node, value scriptValue) {
 	switch field.Kind {
 	case scriptsyntax.KindPair:
-		key := w.text(field.Child(scriptsyntax.FieldKey))
-		if decoded, ok := scriptLiteral(key); ok {
-			key = decoded
-		}
-
-		if strings.HasPrefix(key, "[") {
-			out.shell = false
-			return
-		}
-
-		if key != "shell" {
-			return
-		}
+		key = w.text(field.Child(scriptsyntax.FieldKey))
+	case scriptsyntax.KindMethodDefinition:
+		key = w.text(field.Child(scriptsyntax.FieldName))
+		value = scriptValue{}
 	case scriptsyntax.KindShorthandPropertyIdentifier:
-		if w.text(field) != "shell" {
-			return
-		}
+		key = w.text(field)
 	case scriptsyntax.KindSpreadElement:
 		out.shell = false
+		if !value.tlsAbsent && !value.primitive && !value.stringValue {
+			out.tlsAbsent, out.tlsDisabled = false, value.tlsDisabled
+		}
+
 		return
 	default:
 		return
 	}
 
-	out.shell = value.platformCondition || value.known && value.primitive && value.text == "true"
+	if strings.HasPrefix(key, "[") && strings.HasSuffix(key, "]") {
+		decoded, ok := scriptLiteral(strings.TrimSpace(key[1 : len(key)-1]))
+		if !ok {
+			out.shell, out.tlsAbsent, out.tlsDisabled = false, false, nil
+			return
+		}
+
+		key = decoded
+	} else if decoded, ok := scriptLiteral(key); ok {
+		key = decoded
+	}
+
+	switch key {
+	case "shell":
+		out.shell = value.platformCondition || value.known && value.primitive && value.text == "true"
+	case "rejectUnauthorized":
+		out.tlsAbsent, out.tlsDisabled = false, nil
+		if value.known && value.primitive && value.text == "false" {
+			out.tlsDisabled = field
+		}
+	}
 }
 
 func (w *scriptWalk) callArguments(arguments *scriptsyntax.Node, s *scriptScope, depth int) []scriptValue {
@@ -533,22 +600,36 @@ func scriptFileRead(name string, args []scriptValue) bool {
 }
 
 func scriptJoin(args []scriptValue) scriptValue {
-	out := scriptValue{known: true, stringValue: true}
+	var joined strings.Builder
 
-	for i, value := range args {
-		if i > 0 {
-			out.text += "/"
-		}
-
-		out.text += value.text
-
-		out.known = out.known && value.known
-		if len(out.text) > maxStringBytes {
+	for _, value := range args {
+		if !value.known || !value.stringValue {
 			return scriptValue{}
 		}
+
+		if value.text == "" {
+			continue
+		}
+
+		if joined.Len() > 0 {
+			joined.WriteByte('/')
+		}
+
+		if joined.Len()+len(value.text) > maxStringBytes {
+			return scriptValue{}
+		}
+
+		joined.WriteString(value.text)
 	}
 
-	return out
+	raw := joined.String()
+
+	text := path.Clean(raw)
+	if text != "/" && strings.HasSuffix(raw, "/") {
+		text += "/"
+	}
+
+	return scriptValue{text: text, known: true, stringValue: true}
 }
 
 func (w *scriptWalk) networkCall(name string, args []scriptValue, n *scriptsyntax.Node) (scriptValue, bool) {

@@ -239,7 +239,7 @@ func writeNewRepositoryFile(ctx context.Context, dest string, inputs []string, d
 		return errors.New("choose a new file path")
 	}
 
-	return output.Write(ctx, name, inputs, func(w io.Writer) error { _, err := w.Write(data); return err })
+	return output.CreateNew(ctx, name, func(w io.Writer) error { _, err := w.Write(data); return err })
 }
 
 // trialPack rematches the new data set against sealed inventory evidence.

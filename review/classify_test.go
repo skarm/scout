@@ -263,6 +263,8 @@ func TestSkillClassifierBindsOnlyCompleteTask(t *testing.T) {
 		requests int
 	}{
 		{"description: Read a book.\nname: reader\n---", false, 2},
+		{"description: Read a book\n  with illustrations.\n---", true, 2},
+		{"description: >-\n  Read a book.\n---", true, 2},
 		{"description: " + strings.Repeat("a", 510) + "Read a book.\n---", true, 2},
 		{"description: Read a book.\nname: reader" + strings.Repeat("\n# metadata", 253) + "\n---", true, 3},
 		{"description: Read a book.\nname: reader\n---" + strings.Repeat(" ", 509) + "unfinished", true, 2},

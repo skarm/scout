@@ -207,3 +207,42 @@ func checkDestructiveStatement(t *testing.T, file document.File, text string, st
 	}
 	t.Fatal("SQL001 is not registered")
 }
+
+func TestStatementTokenRoles(t *testing.T) {
+	for _, tc := range []struct {
+		rule, sql string
+		want      int
+	}{
+		{"SQL001", "WITH a AS (SELECT 1 AS id) SELECT id AS update FROM a;", 0},
+		{"SQL001", "WITH a AS (SELECT 1 AS delete) SELECT * FROM a;", 0},
+		{"SQL001", "WITH a AS (SELECT 1), b AS MATERIALIZED (DELETE FROM t RETURNING id) SELECT * FROM b;", 1},
+		{"SQL002", "CREATE TABLE books (superuser BOOLEAN);", 0},
+		{"SQL002", "ALTER ROLE reader WITH SUPERUSER;", 1},
+		{"SQL002", "ALTER ROLE reader RENAME TO superuser;", 0},
+		{"SQL002", "ALTER USER reader SET search_path = bypassrls;", 0},
+		{"SQL002", "CREATE ROLE reader IN ROLE superuser;", 0},
+		{"SQL002", "ALTER ROLE reader IN DATABASE superuser RESET ALL;", 0},
+		{"SQL002", "CREATE ROLE reader IN ROLE editor LOGIN SUPERUSER;", 1},
+		{"SQL002", "CREATE OR REPLACE FUNCTION get_id() RETURNS int SECURITY DEFINER LANGUAGE SQL AS 'SELECT 1';", 1},
+		{"SQL002", "CREATE SQL SECURITY DEFINER VIEW book_ids AS SELECT id FROM books;", 1},
+		{"SQL002", "ALTER ALGORITHM=MERGE SQL SECURITY DEFINER VIEW book_ids AS SELECT id FROM books;", 1},
+		{"SQL002", "CREATE SQL SECURITY INVOKER VIEW book_ids AS SELECT id FROM books;", 0},
+		{"SQL002", "GRANT SELECT ON public.books TO reader;", 0},
+		{"SQL002", "GRANT SELECT ON books TO reader, PUBLIC;", 1},
+		{"SQL003", "COPY (SELECT program FROM sessions) TO STDOUT;", 0},
+		{"SQL003", "COPY event_log(program) FROM STDIN;", 0},
+		{"SQL003", "COPY (SELECT program FROM sessions) TO PROGRAM 'example';", 1},
+		{"SQL003", "COPY event_log(program) FROM 'file';", 1},
+	} {
+		file := document.Prepare(t.Context(), artifact.NewFile("input.sql", []byte(tc.sql), false))
+		for _, rule := range sql.Rules() {
+			if rule.Rule().ID != tc.rule {
+				continue
+			}
+			got, err := rule.Find(t.Context(), file, 10)
+			if err != nil || len(got.Matches) != tc.want {
+				t.Errorf("%s: %+v %v", tc.sql, got, err)
+			}
+		}
+	}
+}

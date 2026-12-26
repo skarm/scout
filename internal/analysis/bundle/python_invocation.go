@@ -301,7 +301,7 @@ func usesNode(n *frontend.Node, match func(*frontend.Node) bool) bool {
 func commandOptions(cmd *report.ProcessInvocation, argv []bundleValue) {
 	cmd.ArgumentCount = len(argv)
 
-	operands := gitOptionValues(cmd, argv)
+	operands, uncertain := gitOptionValues(cmd, argv)
 	for i, v := range argv {
 		if !v.known {
 			if len(cmd.UnknownPositions) < 64 {
@@ -318,7 +318,7 @@ func commandOptions(cmd *report.ProcessInvocation, argv []bundleValue) {
 			continue
 		}
 
-		if operands[i] {
+		if operands[i] || i >= uncertain {
 			continue
 		}
 
@@ -525,49 +525,81 @@ func commandArguments(cmd *report.ProcessInvocation, n *bundleNode, args []bundl
 }
 
 // A required option consumes its next word, even if it starts with a dash.
-// Stop at the first uncertain option boundary. Only parse the supported
-// prefix of git's global and clone option grammars.
-func gitOptionValues(cmd *report.ProcessInvocation, argv []bundleValue) map[int]bool {
+// The second result bounds confirmed flags. After an unknown option or a
+// dynamic word, later arguments may be values, operands or flags.
+func gitOptionValues(cmd *report.ProcessInvocation, argv []bundleValue) (map[int]bool, int) {
 	if cmd.Program != "git" {
-		return nil
+		return nil, len(argv)
 	}
 
 	values := map[int]bool{}
-	clone := false
+	action := ""
 
-	for i := 1; i < len(argv) && argv[i].known; i++ {
+	for i := 1; i < len(argv); i++ {
+		if !argv[i].known {
+			return values, i
+		}
+
 		word := argv[i].text
-		if !clone {
+		if word == "--" && action != "" {
+			for j := i + 1; j < len(argv); j++ {
+				values[j] = true
+			}
+
+			return values, i
+		}
+
+		if action == "" {
 			switch word {
 			case "-C":
 				i++
 				values[i] = true
-			case "clone":
-				clone = true
+			case "clone", "status", "log", "checkout", "switch", "fetch", "pull", "rev-parse", "sparse-checkout":
+				action = word
 			default:
-				return values
+				return values, i
 			}
 
 			continue
 		}
 
-		switch word {
-		case "--":
-			for j := i + 1; j < len(argv); j++ {
-				values[j] = true
-			}
+		if !strings.HasPrefix(word, "-") {
+			continue
+		}
 
-			return values
-		case "--depth", "--branch", "-b", "--origin", "-o", "--filter":
+		switch {
+		case action == "clone" && (word == "--branch" || word == "-b" || word == "--origin" || word == "-o"),
+			(action == "clone" || action == "fetch" || action == "pull") && (word == "--depth" || word == "--filter"):
 			i++
 			values[i] = true
-		case "--sparse", "--single-branch", "--no-checkout", "--bare", "--mirror", "--quiet", "--verbose", "--recurse-submodules":
+		case gitStandaloneOption(action, word):
 		default:
-			if !strings.HasPrefix(word, "--filter=") && !strings.HasPrefix(word, "--depth=") {
-				return values
-			}
+			return values, i
 		}
 	}
 
-	return values
+	return values, len(argv)
+}
+
+func gitStandaloneOption(action, word string) bool {
+	switch action {
+	case "status":
+		switch word {
+		case "--branch", "-b", "-s", "--short", "--porcelain":
+			return true
+		}
+	case "rev-parse":
+		return word == "--show-toplevel"
+	case "clone":
+		switch word {
+		case "--sparse", "--single-branch", "--no-checkout", "--bare", "--mirror", "--quiet", "--verbose", "--recurse-submodules":
+			return true
+		}
+
+		fallthrough
+	case "fetch", "pull":
+		return strings.HasPrefix(word, "--filter=") || strings.HasPrefix(word, "--depth=")
+	}
+
+	return false
 }

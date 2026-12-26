@@ -2,6 +2,7 @@ package scout
 
 import (
 	"container/heap"
+	"slices"
 
 	"github.com/skarm/scout/internal/analysis/findingorder"
 	"github.com/skarm/scout/report"
@@ -103,6 +104,24 @@ func retainTargetFindings(target *report.TargetResult, i int, kept map[findingPo
 	clear(findings[len(retained):])
 	target.Analysis.Findings = retained
 
+	// Tasks, outcomes and gaps describe actual review work, including requests
+	// made before the shared limit. Only current findings can carry verdicts.
+	ids := make(map[string]bool, len(retained))
+	for _, f := range retained {
+		ids[f.ID] = true
+	}
+
+	for i := range retained {
+		retained[i].SignatureLinks = slices.DeleteFunc(retained[i].SignatureLinks, func(link report.SignatureLink) bool {
+			return !ids[link.FindingID]
+		})
+	}
+
+	semantic := &target.Analysis.Semantic
+	semantic.Assessments = slices.DeleteFunc(semantic.Assessments, func(a report.SemanticAssessment) bool {
+		return !ids[a.FindingID]
+	})
+
 	recordRunRetentionGap(target, omitted)
 }
 
@@ -124,7 +143,9 @@ func recordRunRetentionGap(target *report.TargetResult, omitted map[string]struc
 		file := &target.Analysis.Coverage.Files[j]
 		if _, wasOmitted := omitted[file.Path]; wasOmitted {
 			file.Completeness = report.Partial
-			file.Gaps = append(file.Gaps, report.GapReportFindingLimit)
+			if !slices.Contains(file.Gaps, report.GapReportFindingLimit) {
+				file.Gaps = append(file.Gaps, report.GapReportFindingLimit)
+			}
 		}
 	}
 }

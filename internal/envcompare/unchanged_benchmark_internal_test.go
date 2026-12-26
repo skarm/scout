@@ -19,7 +19,7 @@ func BenchmarkUnchangedRootDetails(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		result.describeContent(before, after, false)
+		result.describeContent(before, after, Options{})
 	}
 
 	root := result.Roots[0]

@@ -153,6 +153,11 @@ func (w *scriptWalk) binary(n *scriptsyntax.Node, s *scriptScope, depth int) scr
 
 func scriptAssignmentCondition(value scriptValue, operator string) (assign, known bool) {
 	if value.known {
+		if !value.primitive && !value.stringValue {
+			// A buffer is truthy even when its string coercion is empty.
+			return operator == scriptsyntax.OpAndAssign, true
+		}
+
 		if operator == scriptsyntax.OpNullishAssign {
 			return !value.stringValue && (value.text == "null" || value.text == "undefined"), true
 		}

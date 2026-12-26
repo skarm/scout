@@ -95,17 +95,39 @@ function operatorTarget(name, item) {
   if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(name) || ['constructor', 'prototype', '__proto__'].includes(name)) fail('Invalid target alias');
   keys(item, ['path', 'harness', 'revision', 'sha256']);
   if (!clean(item.path) || !HOSTS.has(item.harness ?? 'auto')) fail('Invalid registered target');
-  const remote = remoteTarget(item.path);
+  const url = remoteTarget(item.path);
+  const remote = url !== null;
   validateRemotePins(item, remote);
+  if (remote) validateDownloadTransport(item, url);
 
   return Object.freeze({ path: item.path, harness: item.harness ?? 'auto', remote, revision: item.revision, sha256: item.sha256 });
 }
+// Keep the child PATH empty. Mirror captureRemote and fetch.ResolveTarget:
+// a pinned GitHub repository uses codeload, other revisions need external Git.
+function validateDownloadTransport(item, url) {
+  if (url.hostname === 'github.com') {
+    if (!item.revision) fail('Git transport unavailable in host adapters. Set a full GitHub revision for archive download.');
+    // Check the original spelling too. URL normalizes host names and dot
+    // segments that Go uses when choosing the download transport.
+    const repo = /^https:\/\/github\.com(?::443)?\/+([a-z0-9._-]+)\/([a-z0-9._-]+)\/*$/i.exec(item.path);
+    const validPart = part => part.length > 0 && part.length <= 128 && part !== '.' && part !== '..';
+    if (!repo || !validPart(repo[1]) || !validPart(repo[2].replace(/\.git$/, ''))) fail('Expected a GitHub repository root for archive download.');
+    return;
+  }
+  let path;
+  try { path = decodeURIComponent(url.pathname); } catch { fail('Invalid download path'); }
+  if (item.revision || (!item.sha256 && path.replace(/\/+$/, '').endsWith('.git'))) {
+    fail('Git transport unavailable in host adapters. Register an HTTPS archive or a local checkout.');
+  }
+}
 function credentialFreeURL(url) { return !url.username && !url.password && !url.hash && !url.search; }
 function remoteTarget(path) {
-  if (isAbsolute(path)) return false;
+  if (isAbsolute(path)) return null;
+  // The CLI recognizes remote input only with a literal scheme separator.
+  if (!/^https:\/\/[^/?#\\]+(?:\/|$)/i.test(path)) fail('Targets must be absolute local paths or HTTPS URLs');
   let url; try { url = new URL(path); } catch { fail('Targets must be absolute local paths or HTTPS URLs'); }
   if (url.protocol !== 'https:' || !credentialFreeURL(url)) fail('Target URL is not a credential-free HTTPS input');
-  return true;
+  return url;
 }
 function operatorReviewer(raw) {
   const r = boundedJSON(raw);

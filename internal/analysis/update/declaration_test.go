@@ -181,6 +181,7 @@ func TestLockSourceChanges(t *testing.T) {
 		{"npm-v1", "package-lock.json", `{"lockfileVersion":1,"dependencies":{"lib":` + npm + `}}`, "old", "new", 1},
 		{"npm-v1-nested", "package-lock.json", `{"lockfileVersion":1,"dependencies":{"parent":{"version":"1.0.0","dependencies":{"lib":` + npm + `}}}}`, "old", "new", 1},
 		{"npm-v2", "package-lock.json", `{"lockfileVersion":2,"packages":{"node_modules/lib":` + npm + `}}`, "old", "new", 1},
+		{"npm-integrity-only", "package-lock.json", `{"lockfileVersion":3,"packages":{"node_modules/lib":{"version":"1.0.0","integrity":"sha256-old"}}}`, "old", "new", 0},
 		{"npm-v3", "package-lock.json", `{"lockfileVersion":3,"packages":{"node_modules/lib":` + npm + `}}`, "old", "new", 1},
 		{"pipfile-index", "Pipfile.lock", named, "/selected", "/new", 1},
 		{"pipfile-default", "Pipfile.lock", implicit, "/default", "/new", 1},
@@ -222,5 +223,28 @@ func TestLockSourceChanges(t *testing.T) {
 				t.Fatal("source URL leaked or delta encoding failed", err)
 			}
 		})
+	}
+}
+
+func TestReplacementDeltaOwnsSource(t *testing.T) {
+	const base = "module example.com/main\n\nrequire example.com/lib v1.0.0\nreplace example.com/lib => ./"
+	a, b := scanText(t, "go.mod", base+"old\n"), scanText(t, "go.mod", base+"new\n")
+	d, err := update.Build(t.Context(), a, b, report.DefaultUpdateOptions())
+	if err != nil || len(d.Dependencies) != 1 {
+		t.Fatalf("delta %v, %v", d.Dependencies, err)
+	}
+	before, after := d.Dependencies[0].Before[0].ReplacementSource, d.Dependencies[0].After[0].ReplacementSource
+	if before == nil || after == nil || before == a.Dependencies.Declarations[0].ReplacementSource || after == b.Dependencies.Declarations[0].ReplacementSource {
+		t.Fatal("replacement evidence aliases input")
+	}
+}
+
+func TestMarkdownFormattingAlonePreservesComponentContext(t *testing.T) {
+	const marker = "-----BEGIN PRIVATE KEY-----"
+	left := scanText(t, "notes.md", "~~~text\n"+marker+"\n~~~")
+	right := scanText(t, "notes.md", "Message\n"+marker+"\n")
+	d, err := update.Build(t.Context(), left, right, report.DefaultUpdateOptions())
+	if err != nil || d.Counts.FileChanges == 0 || d.Counts.PersistentFindings != 1 || d.Counts.FindingChanges != 0 {
+		t.Fatalf("formatting changed component context: %+v, %v", d.Counts, err)
 	}
 }

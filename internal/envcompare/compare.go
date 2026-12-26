@@ -59,13 +59,14 @@ type Options struct {
 }
 
 type environmentRootChange struct {
-	ID          string                       `json:"id"`
-	Change      string                       `json:"change"`
-	Report      report.Document              `json:"report"`
-	Directories []environmentDirectoryChange `json:"directories,omitempty"`
-	BeforePath  string                       `json:"before_path,omitempty"`
-	AfterPath   string                       `json:"after_path,omitempty"`
-	Content     []snapshotContentChange      `json:"content_changes,omitempty"`
+	ID             string                       `json:"id"`
+	Change         string                       `json:"change"`
+	Report         report.Document              `json:"report"`
+	Directories    []environmentDirectoryChange `json:"directories,omitempty"`
+	BeforePath     string                       `json:"before_path,omitempty"`
+	AfterPath      string                       `json:"after_path,omitempty"`
+	Content        []snapshotContentChange      `json:"content_changes,omitempty"`
+	OmittedChanges int                          `json:"omitted_changes,omitempty"`
 }
 
 type environmentDirectoryChange struct {
@@ -143,6 +144,10 @@ func comparisonContexts(ctx context.Context, roots int, old, current map[string]
 // Compare rescans both snapshots with the current scanner and policy, and
 // computes their root, relationship and content changes.
 func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, previousInput, candidateInput Input, options Options) (Comparison, error) {
+	if err := (report.UpdateOptions{MaxChanges: options.Scan.MaxChanges}).Validate(); err != nil {
+		return Comparison{}, err
+	}
+
 	if err := validateInputs(previousInput, candidateInput); err != nil {
 		return Comparison{}, err
 	}
@@ -199,8 +204,6 @@ func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, pre
 
 		root := environmentRootChange{ID: id, Change: change, Report: prepared.Snapshot()}
 		if change != report.SnapshotChangeUnchanged {
-			root.Directories = directoryChanges(priorRoot, nextRoot)
-
 			if result.Decision == report.Allow {
 				result.Decision = report.Review
 			}
@@ -240,7 +243,7 @@ func Compare(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, pre
 		}
 	}
 
-	result.describeContent(before, after, options.IncludeSource)
+	result.describeContent(before, after, options)
 
 	return result, nil
 }
@@ -252,7 +255,7 @@ func (r *Comparison) addDecision(p report.PreparedDocument) {
 	}
 }
 
-func directoryChanges(before, after envsnapshot.Root) []environmentDirectoryChange {
+func directoryChanges(before, after envsnapshot.Root, limit int) ([]environmentDirectoryChange, int) {
 	directories := func(root envsnapshot.Root) map[string]struct{} {
 		paths := map[string]struct{}{}
 
@@ -266,6 +269,8 @@ func directoryChanges(before, after envsnapshot.Root) []environmentDirectoryChan
 	}
 	old, current := directories(before), directories(after)
 
+	omitted := 0
+
 	var changes []environmentDirectoryChange
 
 	for _, path := range sortedUnion(old, current) {
@@ -273,6 +278,11 @@ func directoryChanges(before, after envsnapshot.Root) []environmentDirectoryChan
 		_, exists := current[path]
 
 		if existed == exists {
+			continue
+		}
+
+		if len(changes) >= limit {
+			omitted++
 			continue
 		}
 
@@ -284,7 +294,7 @@ func directoryChanges(before, after envsnapshot.Root) []environmentDirectoryChan
 		changes = append(changes, environmentDirectoryChange{Path: path, Change: change})
 	}
 
-	return changes
+	return changes, omitted
 }
 
 func scanSnapshotEnvironment(ctx context.Context, scanner *scout.Scanner, gate *policy.Gate, input Input) (report.PreparedDocument, error) {

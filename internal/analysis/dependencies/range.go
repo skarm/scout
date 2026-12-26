@@ -77,7 +77,7 @@ func npmTerm(term, v string) (bool, bool, bool) {
 
 	equal := cmp == 0
 	if width < 3 {
-		equal = same(width)
+		equal = cmp >= 0 && same(width)
 	}
 
 	switch op {
@@ -86,7 +86,16 @@ func npmTerm(term, v string) (bool, bool, bool) {
 	case ">=":
 		return cmp >= 0, samePre, true
 	case ">":
-		return cmp > 0 && !equal, samePre, true
+		if width < 3 {
+			// A strict partial comparison starts at the next stable release.
+			parts := strings.Split(base, ".")
+			n, _ := strconv.ParseUint(parts[width-1], 10, 53)
+			parts[width-1] = strconv.FormatUint(n+1, 10)
+
+			return semver.Compare("v"+v, "v"+strings.Join(parts, ".")) >= 0, false, true
+		}
+
+		return cmp > 0, samePre, true
 	case "<=":
 		return cmp < 0 || equal, samePre, true
 	case "<":

@@ -95,6 +95,10 @@ func readPolicyReport(path string, limit int, validate func([]byte) error) (repo
 		return report.Document{}, errors.New("cannot read saved policy report input")
 	}
 
+	return decodeSavedReport(raw, validate)
+}
+
+func decodeSavedReport(raw []byte, validate func([]byte) error) (report.Document, error) {
 	if err := validate(raw); err != nil {
 		return report.Document{}, fmt.Errorf("invalid saved policy report input: %w", err)
 	}

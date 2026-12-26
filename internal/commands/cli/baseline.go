@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/skarm/scout/baseline"
 	"github.com/skarm/scout/internal/commands/output"
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/internal/textmatch"
 	"github.com/skarm/scout/report"
 )
@@ -201,8 +201,8 @@ func editBaselineEntry(entry baseline.Entry, options baselineArguments, expires 
 }
 
 func createBaseline(raw []byte, options baselineArguments, expires time.Time) (baseline.Document, []baselineChange, error) {
-	var doc report.Document
-	if json.Unmarshal(raw, &doc) != nil || doc.Validate() != nil || len(doc.Run.Targets) != 1 {
+	doc, err := decodeSavedReport(raw, jsonconfig.ValidateSavedJSON)
+	if err != nil || len(doc.Run.Targets) != 1 {
 		return baseline.Document{}, nil, errors.New("one validated target report required")
 	}
 

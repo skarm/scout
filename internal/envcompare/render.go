@@ -156,6 +156,10 @@ func (r Comparison) writeRootSummary(b *bytes.Buffer, format report.Format) {
 			fmt.Fprintf(b, "; %d file changes, %d component changes, %d dependency changes, %d new findings", d.Counts.FileChanges, d.Counts.ComponentChanges, d.Counts.DependencyChanges, d.Counts.IntroducedFindings)
 		}
 
+		if root.OmittedChanges > 0 {
+			fmt.Fprintf(b, "; %d file or directory changes omitted by --max-changes", root.OmittedChanges)
+		}
+
 		b.WriteString(".\n\n")
 
 		for _, content := range root.Content {

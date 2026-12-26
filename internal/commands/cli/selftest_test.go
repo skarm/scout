@@ -25,11 +25,18 @@ func TestSelftestCLI(t *testing.T) {
 	}
 }
 
+func TestDoctorHelp(t *testing.T) {
+	var out, diag bytes.Buffer
+	if code := cli.Run(t.Context(), []string{"doctor", "--help"}, &out, &diag); code != 0 || !bytes.Contains(diag.Bytes(), []byte("--format")) {
+		t.Fatalf("doctor help: %d, %s", code, diag.String())
+	}
+}
+
 func TestSelftestRejectsTargetsAndInvalidFlags(t *testing.T) {
-	for _, args := range [][]string{{"doctor", "target.py"}, {"doctor", "--format", "sarif"}, {"doctor", "--timeout", "0"}, {"doctor", "--python-interpreter", "/usr/bin/python"}} {
+	for _, args := range [][]string{{"doctor", "--bogus"}, {"doctor", "target.py"}, {"doctor", "--format", "sarif"}, {"doctor", "--timeout", "0"}, {"doctor", "--python-interpreter", "/usr/bin/python"}} {
 		var o, e bytes.Buffer
-		if got := cli.Run(context.Background(), args, &o, &e); got != 2 {
-			t.Fatal(args, got)
+		if got := cli.Run(context.Background(), args, &o, &e); got != 2 || o.Len() != 0 || e.Len() == 0 {
+			t.Fatal(args, got, o.String(), e.String())
 		}
 	}
 }

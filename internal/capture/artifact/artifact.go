@@ -7,9 +7,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"hash"
-	"path"
 	"slices"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/skarm/scout/report"
@@ -176,7 +176,7 @@ func (s Snapshot) Metadata() report.Artifact {
 	skills := make([]string, 0)
 
 	for _, f := range s.files {
-		if path.Base(f.meta.Path) == SkillManifest {
+		if strings.EqualFold(f.BaseName(), SkillManifest) {
 			skills = append(skills, f.meta.Path)
 		}
 	}

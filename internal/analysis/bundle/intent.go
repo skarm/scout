@@ -71,14 +71,7 @@ func (b *bundleAnalysis) indexIntents() {
 
 	b.intents = make(map[string]*skillIntent)
 
-	byAddress := make(map[document.Address]string, len(b.addresses))
-	for file, addr := range b.addresses {
-		if _, exists := byAddress[addr]; exists {
-			byAddress[addr] = ""
-		} else {
-			byAddress[addr] = file
-		}
-	}
+	byAddress := b.addressIndex()
 
 	for _, scope := range b.scopes {
 		if b.ctx.Err() != nil {

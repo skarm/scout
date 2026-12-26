@@ -66,6 +66,17 @@ func TestRepositoryStateLifecycle(t *testing.T) {
 	scan = append(scan, "scan", "--profile", "custom", "--checks", "none", "--coverage", "selected", "--project-id", "demo", "--format", "json")
 	repositoryCLI(t, 1, append(scan, "--save-candidate", candidate, dir)...)
 	data := repositoryCLI(t, 0, "state", "inspect", candidate)
+	t.Run("positional separator", func(t *testing.T) {
+		t.Chdir(store)
+		for _, name := range []string{"-state.json", "--help"} {
+			writeOperatorFixture(t, name, data)
+			if got := repositoryCLI(t, 0, "state", "inspect", "--", name); !bytes.Equal(got, data) {
+				t.Fatalf("unexpected state inspection for %q", name)
+			}
+		}
+		repositoryCLI(t, 2, "state", "inspect", "--", "candidate", "extra")
+		repositoryCLI(t, 2, "state", "inspect", "--")
+	})
 	record, err := repostate.Parse(data)
 	if err != nil || record.Approved || bytes.Contains(data, []byte(marker)) {
 		t.Fatal(err)

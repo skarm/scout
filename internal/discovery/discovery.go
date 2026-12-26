@@ -119,21 +119,23 @@ type Enablement struct {
 }
 
 type builder struct {
-	ctx                        context.Context
-	options                    Options
-	agents                     []agentLayout
-	out                        Snapshot
-	entries                    int
-	bytes                      int64
-	stopped                    bool
-	seen                       map[Component]bool
-	sources                    map[string]string
-	projectVisits              map[string]bool
-	sourcePaths                sourcePathAliases
-	protected                  map[string]bool
-	projectRoots, projectNames []string
-	coverageKeys               []coverageKey
-	coverageGaps               map[coverageKey][]string
+	ctx            context.Context
+	options        Options
+	agents         []agentLayout
+	out            Snapshot
+	entries        int
+	bytes          int64
+	stopped        bool
+	seen           map[Component]bool
+	sources        map[string]string
+	projectVisits  map[string]bool
+	sourcePaths    sourcePathAliases
+	protected      map[string]bool
+	projectDirs    []string
+	projectNames   map[string]bool
+	zcodeNativeMCP bool
+	coverageKeys   []coverageKey
+	coverageGaps   map[coverageKey][]string
 }
 
 // Discover reads only selected homes, selected project ancestors and fixed system
@@ -178,9 +180,7 @@ func (b *builder) issue(code, name string) {
 	b.coverageGap(code)
 
 	issue := Issue{Code: code, Path: name}
-	if !slices.Contains(b.out.Issues, issue) {
-		b.out.Issues = append(b.out.Issues, issue)
-	}
+	b.out.Issues = append(b.out.Issues, issue)
 }
 
 func (b *builder) step(name string) bool {
@@ -207,9 +207,8 @@ func (b *builder) add(c Component) {
 }
 
 func (b *builder) target(name string) {
-	if !slices.Contains(b.out.Targets, name) {
-		b.out.Targets = append(b.out.Targets, name)
-	}
+	// compactTargets deduplicates sorted paths and removes descendants.
+	b.out.Targets = append(b.out.Targets, name)
 }
 
 func (b *builder) finish() (Snapshot, error) {
@@ -218,6 +217,7 @@ func (b *builder) finish() (Snapshot, error) {
 	})
 	slices.SortFunc(b.out.Sources, func(a, c Source) int { return cmp.Compare(a.Path, c.Path) })
 	slices.SortFunc(b.out.Issues, func(a, c Issue) int { return cmp.Or(cmp.Compare(a.Path, c.Path), cmp.Compare(a.Code, c.Code)) })
+	b.out.Issues = slices.Compact(b.out.Issues)
 	slices.SortFunc(b.out.Enablement, func(a, c Enablement) int {
 		return cmp.Or(cmp.Compare(a.Agent, c.Agent), cmp.Compare(a.Source, c.Source), cmp.Compare(a.Key, c.Key))
 	})

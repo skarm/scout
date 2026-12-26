@@ -1,8 +1,6 @@
 package repopack
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"slices"
@@ -55,7 +53,7 @@ func (p Pack) validConstraints(now int64) bool {
 			return false
 		}
 
-		if _, err := hex.DecodeString(e.Snapshot); err != nil || len(e.Snapshot) != sha256.Size*2 {
+		if !validDigest(e.Snapshot) {
 			return false
 		}
 

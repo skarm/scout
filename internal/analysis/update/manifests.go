@@ -5,7 +5,10 @@
 
 package update
 
-import "github.com/skarm/scout/report"
+import (
+	"github.com/skarm/scout/internal/capture/artifact"
+	"github.com/skarm/scout/report"
+)
 
 type manifestChanges struct{ added, changed, removed bool }
 
@@ -71,7 +74,8 @@ func (b *builder) compareManifestFields(previous, next report.MetadataFile) bool
 			continue
 		}
 
-		if !metadataFieldsComplete(a, z) {
+		inherited := field == "permissions" && (a == nil || z == nil) && artifact.RepositoryHost(next.Path) == "github-workflow"
+		if inherited || !metadataFieldsComplete(a, z) {
 			b.issue("manifest_declaration_unverified")
 			continue
 		}

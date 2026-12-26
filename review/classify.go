@@ -373,8 +373,15 @@ func skillHeader(lines []skillLine) (start, end, closeAt int) {
 		return 0, 0, 0
 	}
 
+	quoted := false
+
 	for i := 1; i < len(lines); i++ {
-		if lines[i].continuation {
+		// YAML plain and quoted scalars can span indented physical lines.
+		// Keep them with the declaration just like fragments of a long line.
+		line := lines[i].text
+		indented := strings.HasPrefix(line, " ") && (quoted || !strings.HasPrefix(strings.TrimSpace(line), "#"))
+
+		if lines[i].continuation || i == end && indented {
 			if i == end {
 				end++
 			}
@@ -382,16 +389,18 @@ func skillHeader(lines []skillLine) (start, end, closeAt int) {
 			continue
 		}
 
-		line := lines[i].text
 		if lines[i].endsLine && strings.TrimSpace(line) == "---" {
 			return start, end, i
 		}
 
 		if value, ok := strings.CutPrefix(line, "description:"); ok {
-			if start != 0 || strings.Trim(value, " \t\r\n>|-+'\"") == "" {
+			value = strings.TrimSpace(value)
+
+			if start != 0 || strings.IndexAny(value, "#>|") == 0 || strings.Trim(value, " \t\r\n>|-+'\"") == "" {
 				return 0, 0, 0
 			}
 
+			quoted = strings.HasPrefix(value, "'") || strings.HasPrefix(value, "\"")
 			start, end = i, i+1
 		}
 	}

@@ -138,6 +138,10 @@ func (x *Index) resolve(l location, depth int) options {
 	x.apply(l, root, &v)
 
 	if refs := root.Get("references"); refs != nil {
+		if refs.Kind != jsonconfig.KindArray {
+			x.gap(l, refs, "unsupported_config_reference")
+		}
+
 		for _, r := range refs.Elements {
 			if !x.spend(l, r) {
 				break
@@ -157,9 +161,15 @@ func (x *Index) apply(l location, root *jsonconfig.Node, v *options) {
 	dir := path.Dir(l.Name)
 
 	if opt := root.Get("compilerOptions"); opt != nil {
-		if base, ok := opt.Get("baseUrl").Text(); ok {
+		if node := opt.Get("baseUrl"); node != nil {
+			base, ok := node.Text()
+
 			v.base = path.Join(dir, base)
-			if path.IsAbs(base) || !local(v.base) {
+			if !ok {
+				v.base = ""
+
+				x.gap(l, node, "invalid_compiler_option")
+			} else if path.IsAbs(base) || !local(v.base) {
 				v.base = ""
 
 				x.gap(l, opt.Get("baseUrl"), "external_base_url")
@@ -329,8 +339,8 @@ func (v options) expand(module string) []string {
 
 	if choice != nil {
 		for _, n := range choice.Elements {
-			target, ok := n.Text()
-			if !ok || len(target) > 4096 || strings.Count(target, "*") > 1 || path.IsAbs(target) {
+			target, ok := mappingTarget(n)
+			if !ok {
 				continue
 			}
 
@@ -410,6 +420,11 @@ func (x *Index) validate(l location, v options) {
 	x.validatePaths(l, v)
 }
 
+func mappingTarget(n *jsonconfig.Node) (string, bool) {
+	target, ok := n.Text()
+	return target, ok && len(target) <= 4096 && strings.Count(target, "*") <= 1 && !path.IsAbs(target) && !strings.ContainsAny(target, "\\:")
+}
+
 func (x *Index) validatePaths(l location, v options) {
 	if v.paths == nil || v.paths != x.roots[l].Get("compilerOptions").Get("paths") {
 		return
@@ -422,6 +437,17 @@ func (x *Index) validatePaths(l location, v options) {
 
 		if len(m.Value.Elements) == 0 || len(m.Value.Elements) > 32 || strings.Count(m.Key, "*") > 1 {
 			x.gap(l, m.Value, "unsupported_mapping")
+			continue
+		}
+
+		for _, target := range m.Value.Elements {
+			if !x.spend(l, target) {
+				return
+			}
+
+			if _, ok := mappingTarget(target); !ok {
+				x.gap(l, target, "unsupported_mapping")
+			}
 		}
 	}
 }

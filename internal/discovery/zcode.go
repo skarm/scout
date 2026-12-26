@@ -24,15 +24,7 @@ func (t *tree) zcodeAssets(base string) {
 }
 
 func (t *tree) zcodeUser(base string) {
-	native := t.zcodeConfig(path.Join(base, artifact.ZCodeUserConfig), base)
-	if !native {
-		// The aliases are relative to the selected OS home, even if .zcode
-		// itself is relocated by the operator.
-		t.b.open(t.b.options.Home, t.agent, t.scope, false, func(user *tree) {
-			user.mcpFile(artifact.ZCodeSharedMCP)
-		})
-	}
-
+	t.b.zcodeNativeMCP = t.zcodeConfig(path.Join(base, artifact.ZCodeUserConfig), base)
 	t.zcodeAssets(base)
 	t.geminiContext(path.Join(base, agentsInstructions))
 	t.zcodeInstalled(path.Join(base, artifact.ZCodeInstalledPlugins))

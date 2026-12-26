@@ -188,7 +188,10 @@ func (c *storeCommand) change(ctx context.Context, op string) error {
 	c.keyHash = artifact.Hash(key)
 
 	s := packStore{Schema: storeSchema}
-	if _, err = os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+	_, statErr := os.Lstat(name)
+
+	create := errors.Is(statErr, os.ErrNotExist)
+	if !create {
 		s, err = readPackStore(name, nil)
 		if err != nil {
 			return err
@@ -204,7 +207,12 @@ func (c *storeCommand) change(ctx context.Context, op string) error {
 		return errors.New("package history limit reached")
 	}
 
-	return output.Write(ctx, name, inputs, func(w io.Writer) error { _, err := w.Write(data); return err })
+	render := func(w io.Writer) error { _, err := w.Write(data); return err }
+	if create {
+		return output.CreateNew(ctx, name, render)
+	}
+
+	return output.Write(ctx, name, inputs, render)
 }
 
 func (c *storeCommand) advance(ctx context.Context, s *packStore, op string, key []byte) error {

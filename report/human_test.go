@@ -228,3 +228,57 @@ func resealHumanRun(t *testing.T, run report.Run) report.Run {
 
 	return sealed
 }
+
+func TestDecisionReasonsInPrettyAndPR(t *testing.T) {
+	d := comparisonDocument(t)
+	d.Run.Comparison.Capabilities = &report.CapabilityDelta{}
+	d.Run = resealHumanRun(t, d.Run)
+	d.Evaluation.RunDigest = d.Run.Digest
+	summary, err := report.NewPRSummary("demo/repo@"+strings.Repeat("a", 40), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[string]string{
+		"mcp_declarations_require_review":  "MCP servers",
+		"unresolved_analysis_obligations":  "analysis tasks",
+		"repository_indicator_exception":   "operator exception",
+		"repository_unavailable":           "repository inventory",
+		"invalid_policy":                   "policy is invalid",
+		"invalid_run":                      "report failed validation",
+		"invalid_comparison_roles":         "before and after",
+		"invalid_manifest_signal_severity": "declaration change has an invalid severity",
+		"invalid_finding_severity":         "finding has an invalid severity",
+		"future_reason":                    "future_reason",
+	} {
+		d.Evaluation.Reasons = []string{code}
+		p, err := report.Prepare(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pretty, pr bytes.Buffer
+		if err = p.WritePretty(&pretty, false, 2); err != nil {
+			t.Fatal(err)
+		}
+		if err = p.WritePRSummary(&pr, summary); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(pretty.String(), want) || !strings.Contains(pr.String(), want) {
+			t.Errorf("missing reason %s in pretty or PR summary", code)
+		}
+	}
+}
+
+func TestSealRejectsDanglingFindingReferences(t *testing.T) {
+	for _, link := range []bool{false, true} {
+		d := documentFixture(t, true)
+		a := &d.Run.Targets[0].Analysis
+		if link {
+			a.Findings[0].SignatureLinks = []report.SignatureLink{{FindingID: "absent"}}
+		} else {
+			a.Semantic.Assessments = []report.SemanticAssessment{{FindingID: "absent"}}
+		}
+		if _, err := report.SealRun(d.Run); err == nil || !strings.Contains(err.Error(), "missing finding") {
+			t.Fatalf("link %t: %v", link, err)
+		}
+	}
+}

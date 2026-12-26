@@ -564,3 +564,37 @@ func (r *coordinatedReader) Read(p []byte) (int, error) {
 	r.once.Do(r.beforeFirstRead)
 	return r.input.Read(p)
 }
+
+func TestRunRetentionReportsOneGapPerFile(t *testing.T) {
+	o := basicOptions()
+	o.Limits.Retention.MaxFindings = 1
+	s := testScanner(t, o)
+	const marker = "-----BEGIN PRIVATE KEY-----\n"
+	for _, names := range [][2]string{{"a.txt", "b.txt"}, {"b.txt", "a.txt"}} {
+		run, err := s.ScanMany(t.Context(), []scout.Target{
+			scout.Reader(names[0], strings.NewReader(marker+marker)),
+			scout.Reader(names[1], strings.NewReader(marker+marker)),
+		})
+		if !errors.Is(err, scout.ErrIncomplete) || len(run.Targets) != 2 {
+			t.Fatalf("expected incomplete targets, got %v", err)
+		}
+		if err := report.ValidateSealedRun(run); err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range run.Targets {
+			files := target.Analysis.Coverage.Files
+			if len(files) != 1 {
+				t.Fatalf("file count %d", len(files))
+			}
+			gaps := 0
+			for _, gap := range files[0].Gaps {
+				if gap == report.GapReportFindingLimit {
+					gaps++
+				}
+			}
+			if gaps != 1 {
+				t.Fatalf("%s: retention gaps %v", target.Label, files[0].Gaps)
+			}
+		}
+	}
+}

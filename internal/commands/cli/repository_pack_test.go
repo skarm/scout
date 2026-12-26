@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,6 +202,10 @@ func TestRepositoryPackTrialAndExceptions(t *testing.T) {
 	repositoryCLI(t, 1, append(other, tree)...)
 	writeOperatorFixture(t, filepath.Join(tree, "helper.txt"), []byte("changed"))
 	repositoryCLI(t, 1, append(flags, tree)...)
+	upper := v
+	upper.Exceptions = slices.Clone(v.Exceptions)
+	upper.Exceptions[0].Snapshot = strings.ToUpper(snap)
+	repositoryCLI(t, 2, inspectPackArgs(signedRepositoryPack(t, t.TempDir(), upper))...)
 	conflict := v
 	duplicate := v.Exceptions[0]
 	duplicate.ID = "different"

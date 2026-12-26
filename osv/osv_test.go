@@ -1166,3 +1166,80 @@ func TestCacheRFC3339(t *testing.T) {
 		t.Fatalf("wrong query instant: %v %v", cache.QueriedAt, err)
 	}
 }
+
+func TestPartialPagePreservesCompatibleCachedDetail(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	at := now.Add(-time.Hour)
+	deps := report.DependencyReport{Declarations: []report.Dependency{cachedDependency()}}
+	for _, tc := range []struct {
+		name, modified string
+		conflict       bool
+	}{
+		{"unspecified", "", false},
+		{"same", "2026-12-10T00:00:00.000Z", false},
+		{"new revision", "2026-12-11T00:00:00Z", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"results":[{"vulns":[{"id":"GHSA-cached","modified":%q}],"next_page_token":"next"}]}`, tc.modified)
+			}))
+			defer server.Close()
+			o, cache := cachedOptions(t, at)
+			id := &cache.Records[0].Vulnerabilities[0]
+			id.Detail = &AdvisoryDetail{Summary: "known", Severity: report.Critical}
+			id.Modified = "2026-12-10T00:00:00Z"
+			o.Offline, _ = json.Marshal(cache)
+			o.AllowLoopback, o.AllowNetwork, o.Endpoint, o.MaxRequests = true, true, server.URL, 1
+			r, err := Check(t.Context(), deps, o, now)
+			if err != nil || len(r.Matches) != 1 {
+				t.Fatalf("check: %v %+v", err, r)
+			}
+			exported, err := Export(r)
+			if err != nil || !exported.QueriedAt.Equal(at) {
+				t.Fatalf("export: %v %+v", err, exported)
+			}
+			if tc.conflict {
+				if r.Completeness != report.Partial || r.Queries[0].Status != "cache_revision_conflict" || len(exported.Records) != 0 || r.Matches[0].Summary != "" {
+					t.Fatalf("revision conflict hidden: %+v", r)
+				}
+				return
+			}
+			o = DefaultOptions()
+			o.Enabled = true
+			o.Offline, _ = json.Marshal(exported)
+			again, err := Check(t.Context(), deps, o, now)
+			if err != nil || r.Queries[0].Status != report.OutcomeCached || r.Matches[0].Summary != "known" || r.Matches[0].Severity != report.Critical || !reflect.DeepEqual(r.Matches, again.Matches) {
+				t.Fatalf("cached detail lost: %v %+v %+v", err, r, again)
+			}
+		})
+	}
+}
+
+func TestResultLimitKeepsCachedDetailsWithoutCompletingQuery(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	for _, hasDetail := range []bool{false, true} {
+		o, cache := cachedOptions(t, now.Add(-time.Hour))
+		if hasDetail {
+			cache.Records[0].Vulnerabilities[0].Detail = &AdvisoryDetail{Summary: "known", Severity: report.Critical}
+		} else {
+			cache.Records[0].Vulnerabilities = []ID{}
+		}
+		o.Offline, _ = json.Marshal(cache)
+		var pages atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			page := pages.Add(1)
+			v := make([]ID, maxPageResults)
+			for i := range v {
+				v[i].ID = "GHSA-cached"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"results": []any{map[string]any{"vulns": v, "next_page_token": strconv.Itoa(int(page))}}})
+		}))
+		o.AllowLoopback, o.AllowNetwork, o.Endpoint, o.MaxRequests = true, true, server.URL, 6
+		deps := report.DependencyReport{Declarations: []report.Dependency{cachedDependency()}}
+		r, err := Check(t.Context(), deps, o, now)
+		server.Close()
+		if err != nil || len(r.Matches) != 1 || r.Queries[0].Status != statusResultLimit || r.Completeness != report.Partial || (r.Matches[0].Severity == report.Critical) != hasDetail {
+			t.Fatalf("detail=%v, result=%+v, error=%v", hasDetail, r, err)
+		}
+	}
+}

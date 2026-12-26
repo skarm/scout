@@ -62,6 +62,11 @@ func SignatureRules() []report.Rule {
 }
 
 func scanSignatures(ctx context.Context, docs []document.File, o signatures.Options, runtime *signatures.Runtime) signatures.Report {
+	if !o.Enabled && runtime == nil {
+		out, _ := signatures.Check(ctx, nil, o)
+		return out
+	}
+
 	inputs := make([]signatures.Input, 0, len(docs))
 
 	for _, d := range docs {

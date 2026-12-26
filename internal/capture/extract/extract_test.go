@@ -573,7 +573,7 @@ func TestJSONValidReplacementCharacterAndEscapedSlash(t *testing.T) {
 }
 
 func TestSkillDiscoveryInsideArchive(t *testing.T) {
-	data := zipData(t, []string{"first/SKILL.md", "second/SKILL.md"}, []string{"one.", "two."}, "", 0)
+	data := zipData(t, []string{"first/SKILL.md", "second/skill.md"}, []string{"one.", "two."}, "", 0)
 	r := expand(t, "a.zip", data, report.DefaultExtractionLimits())
 	if len(r.Report.Skills) != 2 || r.Report.Skills[0] == r.Report.Skills[1] {
 		t.Fatal("derived skill entry points were lost")
@@ -851,5 +851,22 @@ func TestManifestExtractionRequiresCompleteSchema(t *testing.T) {
 		if !tc.gap && tc.path == "package.json" && !contains(r, "echo sample") {
 			t.Fatal("lost package script")
 		}
+	}
+}
+
+func TestZIPDirectoryEntryLimitStatus(t *testing.T) {
+	data := zipData(t, []string{"one.txt", "two.txt"}, []string{"one", "two"}, "", 0)
+	l := report.DefaultExtractionLimits()
+	l.MaxEntries = 1
+	r := expand(t, "test.zip", data, l)
+	if !issue(r, "extraction_budget_exceeded") || r.Report.Steps[0].Status != "budget_exceeded" || issue(r, "extraction_invalid_or_unsupported") {
+		t.Fatal(r.Report)
+	}
+	l.MaxEntries = 2
+	if r = expand(t, "test.zip", data, l); len(r.Files) != 2 || r.Report.Steps[0].Status != report.OutcomeCompleted {
+		t.Fatal(r.Report)
+	}
+	if r = expand(t, "test.zip", data[:len(data)-3], l); !issue(r, "extraction_invalid_or_unsupported") {
+		t.Fatal(r.Report)
 	}
 }

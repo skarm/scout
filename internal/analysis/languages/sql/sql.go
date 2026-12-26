@@ -152,17 +152,45 @@ func sqlDestructive(command string, ts []sqlsyntax.Token) bool {
 }
 
 func sqlWithModifiesRows(ts []sqlsyntax.Token) bool {
+	// Only the first command inside AS (...) or following a completed CTE
+	// can modify rows. A later UPDATE may be a label or a locking clause.
+	depth := 0
+
+	var body [sqlsyntax.MaxDepth + 1]bool
+
 	for i, tok := range ts {
-		if tok.Kind != sqlsyntax.KindWord {
+		if tok.Kind != sqlsyntax.KindPunctuation {
 			continue
 		}
 
 		switch tok.Text {
-		case sqlsyntax.KeywordDelete:
-			return true
-		case sqlsyntax.KeywordUpdate:
-			// SELECT locking clauses may occur in the main statement or a CTE.
-			if !sqlWords(ts[max(0, i-1):i], "FOR") && !sqlWords(ts[max(0, i-3):i], "FOR", "NO", "KEY") {
+		case "(":
+			if depth >= sqlsyntax.MaxDepth {
+				return false
+			}
+
+			depth++
+
+			body[depth] = i > 0 && ts[i-1].Kind == sqlsyntax.KindWord && (ts[i-1].Text == "AS" || ts[i-1].Text == "MATERIALIZED")
+			if !body[depth] {
+				continue
+			}
+		case ")":
+			if depth == 0 {
+				return false
+			}
+
+			depth--
+			if !body[depth+1] {
+				continue
+			}
+		default:
+			continue
+		}
+
+		if i+1 < len(ts) && ts[i+1].Kind == sqlsyntax.KindWord {
+			switch ts[i+1].Text {
+			case sqlsyntax.KeywordDelete, sqlsyntax.KeywordUpdate:
 				return true
 			}
 		}
@@ -195,11 +223,33 @@ func sqlOuterWhere(ts []sqlsyntax.Token) bool {
 
 func sqlAuthority(command string, ts []sqlsyntax.Token) bool {
 	if command == sqlsyntax.KeywordAlter || command == sqlsyntax.KeywordCreate {
-		return sqlWords(ts, "SUPERUSER") || sqlWords(ts, "BYPASSRLS") || sqlWords(ts, "SECURITY", "DEFINER") || sqlWords(ts, "DISABLE", "ROW", "LEVEL", "SECURITY")
+		ddl := ts[1:]
+		if len(ddl) >= 2 && sqlWords(ddl[:2], "OR", "REPLACE") {
+			ddl = ddl[2:]
+		}
+
+		if len(ddl) < 3 || ddl[0].Kind != sqlsyntax.KindWord {
+			return false
+		}
+
+		switch ddl[0].Text {
+		case "SQL", "ALGORITHM", "DEFINER":
+			// MySQL permits view options before VIEW, and a DEFINER
+			// clause before a procedure or function declaration.
+			return sqlWords(ddl, "SQL", "SECURITY", "DEFINER")
+		case "ROLE", "USER", "GROUP":
+			return sqlRoleAuthority(ddl[2:])
+		case "FUNCTION", "PROCEDURE", "ROUTINE":
+			return sqlWords(ddl[2:], "SECURITY", "DEFINER")
+		case "TABLE":
+			return sqlWords(ddl[2:], "DISABLE", "ROW", "LEVEL", "SECURITY")
+		}
+
+		return false
 	}
 
 	if command == keywordGrant {
-		return sqlWords(ts, "ALL") || sqlWords(ts, "PUBLIC") || sqlWords(ts, "SUPERUSER")
+		return sqlGrant(ts)
 	}
 
 	if command != keywordSet {
@@ -211,8 +261,53 @@ func sqlAuthority(command string, ts []sqlsyntax.Token) bool {
 	return name == "ROW_SECURITY" && disabled
 }
 
+// A role membership list names other roles. ALTER ROLE also permits
+// renaming the role or setting a session variable instead of role options.
+func sqlRoleAuthority(options []sqlsyntax.Token) bool {
+	for i := 0; i < len(options); i++ {
+		if options[i].Kind != sqlsyntax.KindWord {
+			continue
+		}
+
+		switch options[i].Text {
+		case "RENAME", "SET", "RESET", "DATABASE":
+			return false
+		case "ROLE", "GROUP", "ADMIN", "USER":
+			i++
+			for i+1 < len(options) && options[i+1].Text == "," {
+				i += 2
+			}
+		case "SUPERUSER", "BYPASSRLS":
+			return true
+		}
+	}
+
+	return false
+}
+
+func sqlGrant(ts []sqlsyntax.Token) bool {
+	if len(ts) > 1 && ts[1].Kind == sqlsyntax.KindWord && (ts[1].Text == "ALL" || ts[1].Text == "SUPERUSER") {
+		return true
+	}
+
+	recipients := sqlAfterDirection(ts, false)
+	for len(recipients) > 0 {
+		if recipients[0].Kind == sqlsyntax.KindWord && recipients[0].Text == "PUBLIC" {
+			return true
+		}
+
+		if len(recipients) < 2 || recipients[1].Text != "," {
+			return false
+		}
+
+		recipients = recipients[2:]
+	}
+
+	return false
+}
+
 func sqlExternalIO(command string, ts []sqlsyntax.Token) bool {
-	if command == keywordCopy && (sqlWords(ts, "PROGRAM") || sqlFileCopy(ts)) {
+	if command == keywordCopy && sqlFileCopy(ts) {
 		return true
 	}
 
@@ -354,11 +449,28 @@ func sqlDisabled(ts []sqlsyntax.Token) bool {
 }
 
 func sqlFileCopy(ts []sqlsyntax.Token) bool {
+	target := sqlAfterDirection(ts, true)
+	return len(target) > 0 && (target[0].Kind == sqlsyntax.KindString || target[0].Kind == sqlsyntax.KindWord && target[0].Text == "PROGRAM")
+}
+
+// Ignore direction keywords inside a parenthesized query or column list.
+func sqlAfterDirection(ts []sqlsyntax.Token, allowFrom bool) []sqlsyntax.Token {
+	depth := 0
+
 	for i, t := range ts {
-		if i+1 < len(ts) && t.Kind == sqlsyntax.KindWord && (t.Text == keywordTo || t.Text == keywordFrom) && ts[i+1].Kind == sqlsyntax.KindString {
-			return true
+		if t.Kind == sqlsyntax.KindPunctuation {
+			switch t.Text {
+			case "(":
+				depth++
+			case ")":
+				depth--
+			}
+		}
+
+		if depth == 0 && t.Kind == sqlsyntax.KindWord && (t.Text == keywordTo || allowFrom && t.Text == keywordFrom) {
+			return ts[i+1:]
 		}
 	}
 
-	return false
+	return nil
 }

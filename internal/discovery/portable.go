@@ -78,6 +78,12 @@ func (t *tree) portableCodexHooks(dir, file string, manifest *jsonconfig.Node) {
 		key = "/hooks"
 	}
 
+	t.codexPluginHooks(dir, file, key, settings)
+}
+
+func (t *tree) codexPluginHooks(dir, file, key string, settings *jsonconfig.Node) {
+	defer t.trackKinds(kindHook)()
+
 	inspect := func(n *jsonconfig.Node, source, pointer string) {
 		if wrapped := n.Get("hooks"); wrapped != nil {
 			n, pointer = wrapped, pointer+"/hooks"

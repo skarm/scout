@@ -294,15 +294,14 @@ func CheckWithin(ctx context.Context, deps report.DependencyReport, o Options, n
 			// included source so a network fallback cannot renew cached answers.
 			r.QueriedAt = cachedAt.UTC().Format(time.RFC3339Nano)
 
-			if !g.appendResults(x.Vulnerabilities) {
-				set(g, statusResultLimit)
-				return
+			// A full coordinate can still receive details for retained IDs.
+			// Never turn discarded positive evidence into a complete answer.
+			if merged := g.mergeCached(x.Vulnerabilities); status != statusResultLimit {
+				status = merged
 			}
-
-			set(g, report.OutcomeCached)
-		} else {
-			set(g, status)
 		}
+
+		set(g, status)
 	}
 
 	// A classified cache is authoritative for both advisory kinds. Prefer its
@@ -454,6 +453,64 @@ func (g *queryGroup) appendResults(values []ID) bool {
 	g.ids = append(g.ids, values[:n]...)
 
 	return n == len(values)
+}
+
+// A partial page contains IDs, not complete advisory details. Preserve live
+// positives, enriching only matching revisions of the same coordinate.
+func (g *queryGroup) mergeCached(values []ID) string {
+	if len(g.ids) == 0 {
+		if !g.appendResults(values) {
+			return statusResultLimit
+		}
+
+		return report.OutcomeCached
+	}
+
+	byID := make(map[string]ID, len(values))
+	for _, v := range values {
+		byID[v.ID] = v
+	}
+
+	status := report.OutcomeCached
+
+	for i := range g.ids {
+		live := &g.ids[i]
+
+		v, ok := byID[live.ID]
+		if !ok {
+			continue
+		}
+
+		if !compatibleRevisions(live.Modified, v.Modified) {
+			status = "cache_revision_conflict"
+			continue
+		}
+
+		if live.Modified == "" {
+			live.Modified = v.Modified
+		}
+
+		if v.Detail != nil {
+			live.Detail, live.online = v.Detail, false
+		}
+	}
+
+	if !g.appendResults(values) {
+		return statusResultLimit
+	}
+
+	return status
+}
+
+func compatibleRevisions(a, b string) bool {
+	if a == "" || b == "" || a == b {
+		return true
+	}
+
+	left, err := report.ParseTimestamp(a)
+	right, otherErr := report.ParseTimestamp(b)
+
+	return err == nil && otherErr == nil && left.Equal(right)
 }
 
 func safeID(s string) bool {
@@ -718,7 +775,7 @@ func applyQueryResponse(out response, pending []*queryGroup, set, fallback func(
 		}
 
 		if !g.appendResults(ids) {
-			set(g, statusResultLimit)
+			fallback(g, statusResultLimit)
 
 			continue
 		}

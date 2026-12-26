@@ -170,6 +170,10 @@ func dispatch(ctx context.Context, args []string, out, diag io.Writer) int {
 		if selected.syntax == "" {
 			return usageError(diag, "unexpected argument")
 		}
+
+		if tail[0] == "--" {
+			tail = tail[1:]
+		}
 	}
 
 	return selected.run(ctx, tail, out, diag)

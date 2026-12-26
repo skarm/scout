@@ -401,6 +401,10 @@ func validateTargets(targets []TargetResult) error {
 			return fmt.Errorf("target %d: %w", i, err)
 		}
 
+		if err := validateFindingReferences(target.Analysis); err != nil {
+			return fmt.Errorf("target %d: %w", i, err)
+		}
+
 		if err := validateClassifiedInventory(target.Analysis); err != nil {
 			return fmt.Errorf("target %d: %w", i, err)
 		}
@@ -409,6 +413,37 @@ func validateTargets(targets []TargetResult) error {
 			if err := validateCompleteAnalysis(target.Analysis); err != nil {
 				return fmt.Errorf("target %d: %w", i, err)
 			}
+		}
+	}
+
+	return nil
+}
+
+func validateFindingReferences(a Analysis) error {
+	var ids map[string]bool
+
+	exists := func(id string) bool {
+		if ids == nil {
+			ids = make(map[string]bool, len(a.Findings))
+			for _, f := range a.Findings {
+				ids[f.ID] = true
+			}
+		}
+
+		return id != "" && ids[id]
+	}
+
+	for _, f := range a.Findings {
+		for _, link := range f.SignatureLinks {
+			if !exists(link.FindingID) {
+				return errors.New("signature link references a missing finding")
+			}
+		}
+	}
+
+	for _, verdict := range a.Semantic.Assessments {
+		if !exists(verdict.FindingID) {
+			return errors.New("semantic assessment references a missing finding")
 		}
 	}
 

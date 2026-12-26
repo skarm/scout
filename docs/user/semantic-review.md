@@ -29,6 +29,10 @@ for Vertex-shaped requests and selected Bedrock Messages requests. Bedrock requi
 explicit region and AWS credential variables. Credentials are not discovered from
 the host or inspected package. Redirects, retries and provider fallback are disabled.
 
+Scout rejects Chat Completions and Messages responses with a non-null `error`
+field, even when they contain text. Chat Completions must return exactly one
+choice. For compatibility, its `index` may be zero, null or absent.
+
 ## Review modes
 
 - `discovery`: independent search in source excerpts.

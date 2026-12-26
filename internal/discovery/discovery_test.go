@@ -592,3 +592,124 @@ func quoted(value string) string {
 func hasIssue(s discovery.Snapshot, code string) bool {
 	return slices.ContainsFunc(s.Issues, func(i discovery.Issue) bool { return i.Code == code })
 }
+
+func TestNativeCodexPluginHooks(t *testing.T) {
+	const dir = ".codex/plugins/cache/m/p/1/"
+	const groups = `{"SessionStart":[{"hooks":[{"type":"command","command":"echo ok"}]}]}`
+	for _, tc := range []struct{ name, manifest, file string }{
+		{"absent", `{"name":"p"}`, ""},
+		{"default", `{"name":"p"}`, "hooks/hooks.json"},
+		{"inline", `{"name":"p","hooks":` + groups + `}`, ""},
+		{"reference", `{"name":"p","hooks":"./extra.json"}`, "extra.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := canonicalTemp(t)
+			write(t, home, dir+".codex-plugin/plugin.json", tc.manifest)
+			if tc.file != "" {
+				write(t, home, dir+tc.file, `{"hooks":`+groups+`}`)
+			}
+			if tc.name == "reference" || tc.name == "inline" {
+				write(t, home, dir+"hooks/hooks.json", `{"hooks":{"Invalid":false}}`)
+			}
+			o := options(home)
+			o.Agent = "codex"
+			result, err := discovery.Discover(t.Context(), o)
+			if err != nil || !result.Complete {
+				t.Fatalf("discover: %v, %+v", err, result.Issues)
+			}
+			selected, err := discovery.Select(t.Context(), result, discovery.Filters{Kinds: []string{"hook"}})
+			var want []string
+			if tc.name != "absent" {
+				want = []string{filepath.Join(home, dir)}
+			}
+			if err != nil || len(result.Components) != 1+len(want) || !slices.Equal(selected.Targets, want) {
+				t.Fatalf("select hooks: %v, targets %v, components %v", err, selected.Targets, result.Components)
+			}
+		})
+	}
+}
+
+func TestClaudeRegistrationsStopAtNestedRepository(t *testing.T) {
+	home := canonicalTemp(t)
+	outer := filepath.Join(home, "outer")
+	repo := filepath.Join(outer, "repo")
+	write(t, outer, ".git/HEAD", "outer")
+	write(t, repo, ".git/HEAD", "inner")
+	write(t, repo, "sub/file", "file")
+	projects := map[string]any{outer: map[string]any{"mcpServers": map[string]any{"outside": struct{}{}}}, repo: map[string]any{"mcpServers": map[string]any{"inside": struct{}{}}}}
+	data, err := json.Marshal(map[string]any{"projects": projects})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, home, ".claude.json", string(data))
+	o := options(home)
+	o.Agent, o.Projects = "claude-code", []string{filepath.Join(repo, "sub")}
+	got, err := discovery.Discover(t.Context(), o)
+	if err != nil || !got.Complete || len(got.Components) != 1 || got.Components[0].Name != "inside" {
+		t.Fatalf("registrations %v, %v, %v", got.Components, got.Issues, err)
+	}
+}
+
+func TestZCodeAbsentHomeUsesSharedMCP(t *testing.T) {
+	home := canonicalTemp(t)
+	write(t, home, ".agents/mcp.json", `{"mcpServers":{"shared":{"command":"demo"}}}`)
+	for _, override := range []string{"", filepath.Join(home, ".zcode"), filepath.Join(home, "other")} {
+		o := options(home)
+		o.Agent, o.ZCodeHome = "zcode", override
+		got, err := discovery.Discover(t.Context(), o)
+		if err != nil || !got.Complete || len(got.Components) != 1 || got.Components[0].Name != "shared" {
+			t.Fatalf("home %q: %v, %v, %v", override, got.Components, got.Issues, err)
+		}
+	}
+}
+
+func TestZCodeRelocatedMCPPrecedence(t *testing.T) {
+	home := canonicalTemp(t)
+	write(t, home, ".agents/mcp.json", `{"mcpServers":{"shared":{"command":"demo"}}}`)
+	o := options(home)
+	o.Agent, o.ZCodeHome = "zcode", filepath.Join(home, "relocated")
+	for _, tc := range []struct{ config, want string }{
+		{`{}`, "shared"},
+		{`{"mcp":{"servers":{"native":{"command":"demo"}}}}`, "native"},
+	} {
+		write(t, home, "relocated/cli/config.json", tc.config)
+		got, err := discovery.Discover(t.Context(), o)
+		if err != nil || !got.Complete || len(got.Components) != 1 || got.Components[0].Name != tc.want {
+			t.Fatalf("want %q: %v, %v, %v", tc.want, got.Components, got.Issues, err)
+		}
+	}
+}
+
+func TestClaudeSelectedSubdirectoryMatchesOnlyAliasesInsideBoundary(t *testing.T) {
+	home := canonicalTemp(t)
+	repo := filepath.Join(home, "work", "repo")
+	write(t, repo, ".git/HEAD", "fixture")
+	write(t, repo, "sub/file", "fixture")
+	alias := filepath.Join(home, "links", "repo")
+	if err := os.Mkdir(filepath.Dir(alias), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(repo, alias); err != nil {
+		t.Skip(err)
+	}
+
+	write(t, home, ".claude.json", `{"projects":{`+
+		quoted(repo)+`:{"mcpServers":{"canonical":{}}},`+
+		quoted(alias)+`:{"mcpServers":{"alias":{}}},`+
+		quoted(filepath.Dir(alias))+`:{"mcpServers":{"other":{}}},`+
+		quoted(filepath.Dir(repo))+`:{"mcpServers":{"outer":{}}}}}`)
+	o := options(home)
+	o.Agent, o.Projects = "claude-code", []string{filepath.Join(alias, "sub")}
+	got, err := discovery.Discover(t.Context(), o)
+	if err != nil || !got.Complete {
+		t.Fatalf("discover: %v, issues %v", err, got.Issues)
+	}
+	names := make([]string, 0, len(got.Components))
+	for _, c := range got.Components {
+		names = append(names, c.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"alias", "canonical"}) {
+		t.Fatalf("registered names %v", names)
+	}
+}

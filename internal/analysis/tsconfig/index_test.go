@@ -110,3 +110,45 @@ func TestSourceCandidateProjectInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectDotAndInvalidSettings(t *testing.T) {
+	for _, dir := range []string{"", "app/", "app.v1/"} {
+		for _, tc := range []struct {
+			name, options, lists string
+			want                 int
+			partial              bool
+		}{
+			{"root", "", "", 1, false},
+			{"exclude", "", `,"exclude":["."]`, 0, false},
+			{"exact files", "", `,"files":["."],"exclude":["."]`, 0, false},
+			{"explicit file", "", `,"files":["src/index.ts"],"exclude":["."]`, 1, false},
+			{"refs", "", `,"references":5`, 1, true},
+			{"base", `,"baseUrl":5`, "", 1, true},
+			{"paths", `,"paths":{"@/*":["src/*",5]}`, "", 1, true},
+			{"multiple stars", `,"paths":{"@/*":["src/**"]}`, "", 1, true},
+			{"absolute path", `,"paths":{"@/*":["/external/*"]}`, "", 1, true},
+			{"valid", `,"baseUrl":".","paths":{"@/*":["src/*"]}`, `,"references":[]`, 1, false},
+		} {
+			t.Run(dir+tc.name, func(t *testing.T) {
+				config := `{"compilerOptions":{"rootDir":"src","outDir":"dist"` + tc.options + `},"include":["."]` + tc.lists + `}`
+				docs := make([]document.File, 0, 3)
+				for name, text := range map[string]string{"tsconfig.json": config, "src/index.ts": "export const a=1", "package.json": `{"main":"dist/index.js"}`} {
+					docs = append(docs, document.Prepare(t.Context(), artifact.NewFile(dir+name, []byte(text), false)))
+				}
+				addr := document.CapturedAddresses(docs, report.ExtractionReport{})
+				var a report.Assessment
+				x := tsconfig.Build(t.Context(), docs, addr, &a)
+				x.SourceCandidates(addr[dir+"package.json"], "dist/index.js", "main", 0, 1)
+				if len(a.SourceCandidates) != tc.want || (len(a.Gaps) > 0) != tc.partial {
+					t.Fatalf("candidates %+v gaps %+v", a.SourceCandidates, a.Gaps)
+				}
+				if tc.want > 0 {
+					v := a.SourceCandidates[0]
+					if v.Source != dir+"src/index.ts" || v.Project == nil || v.Project.Unresolved != tc.partial {
+						t.Fatal(v)
+					}
+				}
+			})
+		}
+	}
+}

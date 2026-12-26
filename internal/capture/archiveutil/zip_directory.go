@@ -8,6 +8,8 @@ import (
 	"slices"
 )
 
+var ErrZIPEntryLimit = errors.New("ZIP inventory exceeds entry budget")
+
 const (
 	zipEndHeaderBytes     = 22
 	zipMaxCommentBytes    = 65535
@@ -58,7 +60,7 @@ func readZIPDirectoryHeader(data []byte, preamble, maxEntries int) (zipDirectory
 	header.preamble = preamble - header.base
 
 	if header.count > maxEntries {
-		return zipDirectoryHeader{}, errors.New("ZIP inventory exceeds entry budget")
+		return zipDirectoryHeader{}, ErrZIPEntryLimit
 	}
 
 	if header.offset < header.preamble || header.count == 0 && header.offset != 0 {

@@ -43,8 +43,9 @@ func rootFiles(root envsnapshot.Root) map[string]envsnapshot.Entry {
 	return files
 }
 
-func (r *Comparison) describeContent(before, after envsnapshot.Snapshot, includeSource bool) {
+func (r *Comparison) describeContent(before, after envsnapshot.Snapshot, options Options) {
 	byteBudget, lineBudget := snapshotDiffBytes, snapshotDiffLines
+	limit := options.Scan.MaxChanges
 
 	for i := range r.Roots {
 		root := &r.Roots[i]
@@ -64,9 +65,23 @@ func (r *Comparison) describeContent(before, after envsnapshot.Snapshot, include
 				continue
 			}
 
-			item := describeSnapshotFile(path, b, a, bok, aok, includeSource, &byteBudget, &lineBudget)
+			if len(root.Content) >= limit {
+				root.OmittedChanges++
+				continue
+			}
+
+			item := describeSnapshotFile(path, b, a, bok, aok, options.IncludeSource, &byteBudget, &lineBudget)
 
 			root.Content = append(root.Content, item)
+		}
+
+		// Prefer changed files over directory metadata within the root budget.
+		directories, omitted := directoryChanges(previous, candidate, limit-len(root.Content))
+		root.Directories = directories
+		root.OmittedChanges += omitted
+
+		if root.OmittedChanges > 0 {
+			r.Code = 2
 		}
 	}
 }

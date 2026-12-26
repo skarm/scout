@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"errors"
 	"io"
 	"math"
 	"slices"
@@ -51,6 +52,10 @@ func extractZIP(o *operation) error {
 	remaining := o.b.limits.MaxEntries - o.b.result.Report.EntriesVisited
 
 	zr, err := archiveutil.OpenZIPWithBudget(o.b.ctx, []byte(o.parent.file.Content()), remaining, maxMemberPathBytes, maxMemberPathDepth, o.entry)
+	if errors.Is(err, archiveutil.ErrZIPEntryLimit) {
+		return errBudget
+	}
+
 	if err != nil {
 		return err
 	}

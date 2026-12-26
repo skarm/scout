@@ -147,6 +147,16 @@ func assessPlan(a *report.Assessment, r *report.Analysis) {
 		c, found := checks[t.AnalyzerID]
 
 		status := outcomes[t.ID]
+		if t.Kind != "analyzer" {
+			if status == "" {
+				status = "missing_outcome"
+			}
+
+			recordStatus(a, "rules", t.AnalyzerID, t.Path, status)
+
+			continue
+		}
+
 		switch {
 		case !found || status == "":
 			status = "missing_outcome"

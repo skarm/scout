@@ -54,6 +54,8 @@ type bundleAnalysis struct {
 	ctx               context.Context
 	docs              map[string]document.File
 	addresses         map[string]document.Address
+	filesByAddress    map[document.Address]string
+	localLookups      int
 	scopes            []bundleScope
 	programs          map[string]*bundleProgram
 	embedded          []*bundleProgram

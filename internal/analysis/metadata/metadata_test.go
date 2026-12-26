@@ -229,7 +229,7 @@ func TestWorkflowPermissionTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	field := report.MetadataFile{Path: a.Metadata().Path}
-	collectFields(d, document.Unit{View: view}, metadataNode(t, text), &field, true)
+	collectFields(d, document.Unit{View: view}, metadataNode(t, text), &field, true, report.HostAuto)
 	if !slices.Contains(field.Issues, "permission_type_unverified") || slices.Contains(field.Issues, "uninterpreted_field") {
 		t.Fatalf("workflow fields: %+v", field)
 	}

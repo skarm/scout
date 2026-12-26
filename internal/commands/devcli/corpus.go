@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skarm/scout/fetch"
+	"github.com/skarm/scout/internal/capture/rootfs"
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/dev/evaluation"
 )
@@ -48,7 +49,12 @@ func corpusCommand(ctx context.Context, args []string, out, diag io.Writer) int 
 	call, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 
-	raw, err := readEvaluationFile(call, *manifestPath, evaluation.MaxCollectionManifestBytes)
+	resolved, err := rootfs.Resolve(*manifestPath)
+	if err != nil {
+		return failure(diag, errors.New("cannot resolve collection manifest"))
+	}
+
+	raw, err := readEvaluationFile(call, resolved, evaluation.MaxCollectionManifestBytes)
 	if err != nil {
 		return failure(diag, err)
 	}
@@ -61,12 +67,12 @@ func corpusCommand(ctx context.Context, args []string, out, diag io.Writer) int 
 	download := fetch.DefaultOptions()
 	download.Enabled = *allowDownload
 
-	data, inputs, err := evaluation.Collect(call, manifest, filepath.Dir(*manifestPath), download)
+	data, inputs, err := evaluation.Collect(call, manifest, filepath.Dir(resolved), download)
 	if err != nil {
 		return failure(diag, err)
 	}
 
-	inputs = append(inputs, *manifestPath)
+	inputs = append(inputs, resolved, *manifestPath)
 
 	if err := writeCorpusArtifact(call, *destination, inputs, data, out); err != nil {
 		return failure(diag, err)

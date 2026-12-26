@@ -128,7 +128,9 @@ const (
 	UpdateUnverified = "unverified"
 	// UpdateRelocated identifies a finding that moved within its source.
 	UpdateRelocated = "relocated"
-	// UpdateContextChanged identifies a finding whose surrounding context changed.
+	// UpdateContextChanged identifies a finding whose component bindings
+	// (group, host, relation or activation) changed. Surrounding text and
+	// Markdown formatting are not part of this comparison.
 	UpdateContextChanged = "context_changed"
 )
 
@@ -166,7 +168,9 @@ type UpdateCounts struct {
 	// ComponentChanges counts changed component groups, including omitted groups.
 	ComponentChanges int `json:"component_changes"`
 	// DependencyChanges counts changed dependency groups, including omitted
-	// groups.
+	// groups. Groups use the source object, ecosystem and module. Comparison
+	// covers declaration hashes, section, directness, version semantics and
+	// replacement data. Lockfile integrity alone is not a declaration change.
 	DependencyChanges int `json:"dependency_changes"`
 	// FindingChanges counts observed finding changes, including omitted changes.
 	FindingChanges int `json:"finding_changes"`

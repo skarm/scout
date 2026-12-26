@@ -19,7 +19,7 @@ type RepositoryOptions struct {
 func RepositoryPath(path string, opts RepositoryOptions) (Target, error) {
 	t := Path(path)
 	if err := t.validate(); err != nil {
-		return Target{}, err
+		return Target{}, errors.Join(ErrInvalidInput, err)
 	}
 
 	if opts.Scope == "" {

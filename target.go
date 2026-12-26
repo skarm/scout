@@ -65,12 +65,12 @@ func Path(path string) Target { return Target{kind: pathTarget, name: path} }
 func SkillPath(path string, patterns ...string) (Target, error) {
 	target := Path(path)
 	if err := target.validate(); err != nil {
-		return Target{}, err
+		return Target{}, errors.Join(ErrInvalidInput, err)
 	}
 
 	exclusions, err := ingest.CompileSkillExclusions(patterns)
 	if err != nil {
-		return Target{}, err
+		return Target{}, errors.Join(ErrInvalidInput, err)
 	}
 
 	target.skillExclusions = &exclusions
@@ -103,15 +103,15 @@ func ReaderContext(name string, input ContextReader) Target {
 func Remote(address string, pin RemotePin) (Target, error) {
 	u, err := url.Parse(address)
 	if err != nil || !remoteURL(u) {
-		return Target{}, errors.New("invalid explicit remote target")
+		return Target{}, errors.Join(ErrInvalidInput, errors.New("invalid explicit remote target"))
 	}
 
 	if err := remoteCharacters(address); err != nil {
-		return Target{}, err
+		return Target{}, errors.Join(ErrInvalidInput, err)
 	}
 
 	if err := fetch.ValidatePins(pin.Revision, pin.SHA256); err != nil {
-		return Target{}, err
+		return Target{}, errors.Join(ErrInvalidInput, err)
 	}
 
 	return Target{kind: remoteTarget, name: address, pin: pin}, nil

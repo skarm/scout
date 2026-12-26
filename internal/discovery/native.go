@@ -315,6 +315,10 @@ func (t *tree) pluginConfigs(dir, file string, n *jsonconfig.Node) {
 	case report.HostZCode:
 		t.zcodePluginConfigs(dir, file, n)
 	default:
+		if t.agent == report.HostCodex {
+			t.codexPluginHooks(dir, file, "/hooks", n)
+		}
+
 		t.mcpFile(path.Join(dir, artifact.MCPConfig))
 		t.pluginPaths(n.Get(mcpServersField), dir, file, mcpServersPointer, false)
 	}

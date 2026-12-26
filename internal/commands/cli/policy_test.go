@@ -126,6 +126,22 @@ func TestPolicyShadowUsesOnlyTheSavedRunAndExplicitPolicies(t *testing.T) {
 	if err != nil || !bytes.Equal(unchanged, raw) {
 		t.Fatal("shadow changed the saved report", err)
 	}
+	create := []string{"baseline", "create", "--from", saved, "--reason", "pending", "--expires", expires.Format(time.RFC3339), "--dry-run"}
+	if code, _ := runCommand(create...); code != 0 {
+		t.Fatalf("valid baseline rejected: %d", code)
+	}
+	for _, replacement := range [][2]string{
+		{`"schema":`, `"schema":"scout.report/v1","schema":`},
+		{`"state":"complete"`, `"state":"complete","state":"complete"`},
+		{`"schema":`, `"unknown":true,"schema":`},
+	} {
+		write(saved, bytes.Replace(raw, []byte(replacement[0]), []byte(replacement[1]), 1))
+		for _, command := range [][]string{args, create} {
+			if code, out := runCommand(command...); code != 2 || len(out) != 0 {
+				t.Fatalf("%s accepted malformed report with %s", command[0], replacement[1])
+			}
+		}
+	}
 	write(saved, bytes.Replace(raw, []byte(`"state":"complete"`), []byte(`"state":"cancelled"`), 1))
 	if code, out := runCommand(args...); code != 2 || len(out) != 0 {
 		t.Fatal("shadow accepted an altered report")

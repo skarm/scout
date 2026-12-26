@@ -4,7 +4,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -59,6 +58,12 @@ func (b *builder) userRoots(agent agentLayout) {
 
 	if override != "" {
 		b.openUser(override, agent.id, false, true, func(t *tree) { t.readLocations(agent.relocated) })
+	}
+
+	if agent.id == report.HostZCode && !b.zcodeNativeMCP {
+		b.open(b.options.Home, agent.id, scopeUser, false, func(user *tree) {
+			user.mcpFile(artifact.ZCodeSharedMCP)
+		})
 	}
 }
 
@@ -138,29 +143,16 @@ func (t *tree) claudeProjectRegistrations(name string, projects *jsonconfig.Node
 }
 
 func (b *builder) selectedProject(name string) bool {
-	// Rel cleans both inputs. Match a spelling containing a parent traversal
-	// exactly and use the separately recorded resolved path for ancestors.
-	if slices.Contains(b.projectNames, name) {
-		return true
-	}
-
-	if filepath.Separator == '/' && strings.Contains(name+"/", "/../") {
-		return false
-	}
-
-	for _, selected := range b.projectNames {
-		if filepath.Clean(selected) == selected && within(name, selected) {
-			return true
-		}
-	}
-
-	return false
+	return b.projectNames[rootfs.CleanTarget(name)]
 }
 
 // Resolve only caller-selected paths, before reading registrations. Configuration
 // keys remain data: they never cause filesystem access outside these roots.
 func (b *builder) prepareProjects() {
 	defer b.trackProjectCoverage()()
+
+	b.projectNames = make(map[string]bool)
+	planned := make(map[string]bool)
 
 	for _, selected := range b.options.Projects {
 		absolute, err := rootfs.AbsoluteTarget(selected)
@@ -190,49 +182,67 @@ func (b *builder) prepareProjects() {
 			continue
 		}
 
-		if !slices.Contains(b.projectRoots, resolved) {
-			b.projectRoots = append(b.projectRoots, resolved)
-		}
-
-		for _, name := range []string{absolute, resolved} {
-			if !slices.Contains(b.projectNames, name) {
-				b.projectNames = append(b.projectNames, name)
-			}
-		}
+		b.prepareAncestors(absolute, resolved, planned)
 	}
 }
 
 func (b *builder) projects() {
 	defer b.trackProjectCoverage()()
 
-	for _, root := range b.projectRoots {
+	for _, dir := range b.projectDirs {
 		if b.stopped || b.ctx.Err() != nil {
 			return
 		}
 
-		b.ancestors(b.sourcePaths.canonical(root), b.options.projectBoundaries[root])
+		for _, agent := range b.agents {
+			b.projectLocations(b.sourcePaths.canonical(dir), agent)
+		}
 	}
 }
 
-func (b *builder) ancestors(dir, boundary string) {
+// Use exactly the same ancestors for registrations and filesystem discovery.
+func (b *builder) prepareAncestors(selected, dir string, planned map[string]bool) {
+	boundary := b.options.projectBoundaries[dir]
 	for depth := 0; depth < maxDiscoveryAncestorDepth && !b.stopped && b.ctx.Err() == nil; depth++ {
-		for _, agent := range b.agents {
-			b.projectLocations(dir, agent)
+		if !planned[dir] {
+			b.projectDirs = append(b.projectDirs, dir)
+			planned[dir] = true
 		}
+
+		b.projectNames[dir] = true
+		b.projectNames[selected] = true
 
 		if dir == boundary {
 			return
 		}
 
-		dir = projectParent(dir, b.options.Home)
-		if dir == "" {
+		parent := projectParent(dir, b.options.Home)
+		if parent == "" {
 			return
 		}
+
+		selected = projectParentSpelling(selected, dir, parent)
+		dir = parent
 	}
 
 	if !b.stopped && b.ctx.Err() == nil {
 		b.issue(codeAncestorLimit, dir)
 	}
+}
+
+// A symlink's containing directory can be unrelated to its target's parent.
+// Resolve only ancestors of the path supplied by the caller.
+func projectParentSpelling(selected, dir, parent string) string {
+	if selected == dir || filepath.Clean(selected) != selected {
+		return parent
+	}
+
+	alias := filepath.Dir(selected)
+	if resolved, err := rootfs.Resolve(alias); err == nil && resolved == parent {
+		return alias
+	}
+
+	return parent
 }
 
 func (b *builder) projectLocations(dir string, agent agentLayout) {
@@ -255,7 +265,18 @@ func projectParent(dir, home string) string {
 
 func samePath(a, b string) bool {
 	absolute, err := rootfs.Resolve(b)
-	return err == nil && a == absolute
+	if err != nil || a == absolute {
+		return err == nil
+	}
+
+	left, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+
+	right, err := os.Stat(absolute)
+
+	return err == nil && os.SameFile(left, right)
 }
 
 func (t *tree) codexProject(base string) {

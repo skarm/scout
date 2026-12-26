@@ -122,7 +122,10 @@ func (r *request) approveRecord(ctx context.Context, fresh repostate.Record, std
 	}
 	defer func() { _ = os.Remove(lock) }()
 
-	if _, err = os.Lstat(name); !errors.Is(err, os.ErrNotExist) || p.previous != "" {
+	_, statErr := os.Lstat(name)
+
+	create := errors.Is(statErr, os.ErrNotExist)
+	if !create || p.previous != "" {
 		old, readErr := readRecord(name, r.targets)
 		if readErr != nil || !old.Approved || old.Project != p.project || old.Digest != p.previous {
 			return errors.New("previous approved digest mismatch")
@@ -134,7 +137,14 @@ func (r *request) approveRecord(ctx context.Context, fresh repostate.Record, std
 		return errors.New("approval exceeds size limit")
 	}
 
-	if err = output.Write(ctx, name, r.protectedInputs(), func(w io.Writer) error { _, err := w.Write(data); return err }); err != nil {
+	render := func(w io.Writer) error { _, err := w.Write(data); return err }
+	if create {
+		err = output.CreateNew(ctx, name, render)
+	} else {
+		err = output.Write(ctx, name, r.protectedInputs(), render)
+	}
+
+	if err != nil {
 		return err
 	}
 

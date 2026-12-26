@@ -180,3 +180,52 @@ func TestRepositoryTargetContract(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidTargetConstructors(t *testing.T) {
+	_, remote := Remote("bad address", RemotePin{})
+	_, skill := SkillPath("")
+	_, repo := RepositoryPath("", RepositoryOptions{})
+	for _, err := range []error{remote, skill, repo} {
+		if !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("constructor error %v", err)
+		}
+	}
+}
+
+func TestScanManyZeroAnalysisQuota(t *testing.T) {
+	o := basicOptions()
+	o.Limits.Analysis.MaxOperations = 1
+	s := testScanner(t, o)
+	input := strings.NewReader("unread")
+	r, err := s.ScanMany(t.Context(), []Target{Reader("a.txt", strings.NewReader("a")), Reader("b.txt", input)})
+	if !errors.Is(err, ErrIncomplete) || input.Len() != 6 {
+		t.Fatalf("error %v, remaining %d", err, input.Len())
+	}
+	for _, p := range r.Problems {
+		if p.TargetID == "target-1" && p.Code == "analysis_budget_exceeded" {
+			return
+		}
+	}
+	t.Fatalf("unexpected problems %+v", r.Problems)
+}
+
+func TestRunRetentionReconcilesFindingReferences(t *testing.T) {
+	for _, limit := range []int{2, 4} {
+		r := report.Run{Operation: report.ScanOperation}
+		for i := range 2 {
+			target := report.TargetResult{Index: i, State: report.RunComplete}
+			a := &target.Analysis
+			a.Findings = []report.Finding{{ID: "flow", Severity: report.High, SignatureLinks: []report.SignatureLink{{FindingID: "sig"}}}, {ID: "sig", Severity: report.Low}}
+			a.Semantic.Assessments = []report.SemanticAssessment{{FindingID: "sig"}, {FindingID: "flow"}}
+			a.Semantic.Tasks = []report.SemanticTask{{ID: "request", FindingIDs: []string{"sig", "flow"}}}
+			r.Targets = append(r.Targets, target)
+		}
+		retainRunFindings(&r, limit)
+		for _, target := range r.Targets {
+			a := target.Analysis
+			if len(a.Findings) != limit/2 || len(a.Findings[0].SignatureLinks) != limit/2-1 || len(a.Semantic.Assessments) != limit/2 || len(a.Semantic.Tasks[0].FindingIDs) != 2 || a.Semantic.Assessments[len(a.Semantic.Assessments)-1].FindingID != "flow" {
+				t.Fatalf("limit %d: %+v %+v", limit, a.Findings, a.Semantic)
+			}
+		}
+	}
+}

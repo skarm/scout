@@ -21,6 +21,8 @@ type scriptCheck struct {
 }
 
 type scriptValue struct {
+	tlsAbsent                   bool // known object without a rejectUnauthorized property
+	tlsDisabled                 *scriptsyntax.Node
 	name, text                  string
 	known, dynamic              bool
 	shell                       bool
@@ -533,7 +535,12 @@ func (w *scriptWalk) importStatement(n *scriptsyntax.Node, s *scriptScope) {
 				alias = name
 			}
 
-			w.bind(alias, scriptValue{name: module + "." + w.text(name)}, s, true)
+			imported := module
+			if member := w.text(name); member != "default" {
+				imported += "." + member
+			}
+
+			w.bind(alias, scriptValue{name: imported}, s, true)
 
 			return
 		case scriptsyntax.KindNamespaceImport:

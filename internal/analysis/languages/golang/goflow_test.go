@@ -260,3 +260,29 @@ func goScopeBudgetInput(rule string) string {
 	const sink = `db.Query(query);`
 	return setup.String() + sink + `_=func(){};` + sink + `}`
 }
+
+func TestQueryFormatConstants(t *testing.T) {
+	for _, tc := range []struct {
+		setup, arg string
+		want       int
+	}{
+		{"", `("id")`, 0},
+		{`const cols = "id"`, "cols", 0},
+		{`const cols = "id"`, "(cols)", 0},
+		{`const cols = "id"; { cols := input; _ = cols }`, "cols", 0},
+		{`cols := input`, "cols", 1},
+		{"", "input", 1},
+	} {
+		text := `package p; import "fmt"; const cols="id"; func f(input string){` + tc.setup + `; db.Query(fmt.Sprintf("SELECT %s FROM books",` + tc.arg + `)) }`
+		doc := document.Prepare(t.Context(), artifact.NewFile("input.go", []byte(text), false))
+		for _, rule := range golang.Rules() {
+			if rule.Rule().ID != "GO005" {
+				continue
+			}
+			got, err := rule.Find(t.Context(), doc, 10)
+			if err != nil || len(got.Matches) != tc.want {
+				t.Errorf("%s: got %+v, %v", text, got, err)
+			}
+		}
+	}
+}

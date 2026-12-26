@@ -17,7 +17,7 @@ func collectStructured(d document.File, r *report.MetadataReport) (bool, bool) {
 	candidate := strings.HasSuffix(strings.ToLower(d.Artifact().Metadata().Path), ".aisop.json")
 	for _, u := range d.Units() {
 		tree, ok := u.Tree.(parse.JSONTree)
-		if !ok || u.Language != language.JSON {
+		if !ok || u.Origin != "file" || u.Language != language.JSON {
 			continue
 		}
 

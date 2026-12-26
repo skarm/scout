@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -23,11 +22,7 @@ func selftest(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 	timeout := fs.Duration(flagTimeout, defaultSelftestTimeout, "cooperative diagnostic deadline, <=2m")
 	if e := parseFlags(fs, args); e != nil {
-		if errors.Is(e, flag.ErrHelp) {
-			return 0
-		}
-
-		return 2
+		return requestError(e, stderr)
 	}
 
 	if !validSelftestRequest(ctx, fs, *format, *timeout) {

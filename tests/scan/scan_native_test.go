@@ -1070,8 +1070,11 @@ func TestScannerCrossFileESFunctionValues(t *testing.T) {
 		{name: "conditional-namespace-scalar-replacement", helper: "export const read = () => process.env.GITHUB_TOKEN;", imported: "import * as helper from './helper.js'; let target = helper; if (flag) target = 'public'; else target = 'public'; const read = target.read;"},
 		{name: "namespace-container-member", complete: true, flow: true, helper: "export const read = () => process.env.GITHUB_TOKEN;", imported: "import * as helper from './helper.js'; const read = ({helper}).helper.read;"},
 		{name: "ternary-namespace-value", helper: "export const read = () => process.env.GITHUB_TOKEN;", imported: "import * as helper from './helper.js'; const target = flag ? helper : helper; const read = target.read;"},
-		{name: "unresolved-module-default-binding", helper: "import fs from 'not\\u{2d}fs'; export const read = () => fs.readFileSync('.aws/credentials');"},
-		{name: "unresolved-module-named-binding", helper: "import {process} from 'not\\u{2d}process'; export const read = () => process.env.GITHUB_TOKEN;"},
+		{name: "unicode-module-default-binding", complete: true, helper: "import fs from 'not\\u{2d}fs'; export const read = () => fs.readFileSync('.aws/credentials');"},
+		{name: "unicode-module-named-binding", complete: true, helper: "import {process} from 'not\\u{2d}process'; export const read = () => process.env.GITHUB_TOKEN;"},
+		// Isolated UTF-16 surrogates cannot be represented as UTF-8 module names.
+		{name: "unresolved-module-default-binding", helper: "import fs from 'not\\uD800fs'; export const read = () => fs.readFileSync('.aws/credentials');"},
+		{name: "unresolved-module-named-binding", helper: "import {process} from 'not\\uD800process'; export const read = () => process.env.GITHUB_TOKEN;"},
 		{name: "empty-module-named-binding", helper: "import {process} from ''; export const read = () => process.env.GITHUB_TOKEN;"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -4217,6 +4220,26 @@ func TestMCPSharedRecordProjection(t *testing.T) {
 			return c.Reason == "unverified_receiver" && c.Location.ByteStart == strings.LastIndex(src, tc.receiver+".map")
 		}) {
 			t.Error(tc, r.Causes)
+		}
+	}
+}
+
+func TestGitStatusOptionBoundary(t *testing.T) {
+	scanner := nativeScanner(t)
+	for _, tc := range []struct {
+		args   string
+		branch bool
+	}{
+		{"'status','--','--branch'", false},
+		{"'status','--branch','--','file'", true},
+		{"'-C','--','status','--branch'", true},
+		{"'unrecognized','--branch'", false},
+	} {
+		src := "import subprocess\nsubprocess.run(['git'," + tc.args + "])"
+		a := scanNativeFiles(t, scanner, map[string]string{"app.py": src}).Targets[0].Analysis.Coverage.Assessment
+		v := a.Python[0].Invocations[0]
+		if slices.Contains(v.Options, "--branch") != tc.branch {
+			t.Error(tc, v)
 		}
 	}
 }

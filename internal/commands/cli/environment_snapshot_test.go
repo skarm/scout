@@ -428,6 +428,42 @@ func TestEnvironmentCheckpointDirectoryMetadataRequiresReview(t *testing.T) {
 	if code != 1 || !bytes.Contains(out, []byte(`"change":"modified"`)) || !bytes.Contains(out, []byte(`"directories":[{"path":"empty","change":"added"}]`)) {
 		t.Fatal("directory-only change was allowed or its evidence omitted", code)
 	}
+	// Empty directories consume the same root budget even when the scanner
+	// has no changed files. At the exact limit there are no omissions.
+	if err := os.Mkdir(filepath.Join(root, "other"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"text", "markdown", "sarif"} {
+		for _, tc := range []struct {
+			limit         string
+			code, omitted int
+		}{{"1", 2, 1}, {"2", 1, 0}} {
+			code, data := runCheckpoint(t, checkpointArgs("compare", checkpoint, "--root", "main="+root, "--format", format, "--max-changes", tc.limit))
+			if code != tc.code {
+				t.Fatalf("%s, limit %s: exit %d, want %d", format, tc.limit, code, tc.code)
+			}
+			if format == "sarif" {
+				var log struct {
+					Properties struct {
+						EnvironmentComparison struct {
+							Code    int            `json:"exit_code"`
+							Omitted map[string]int `json:"omitted_changes_by_root"`
+						}
+					}
+				}
+				if err := json.Unmarshal(data, &log); err != nil {
+					t.Fatal(err)
+				}
+				comparison := log.Properties.EnvironmentComparison
+				if comparison.Code != code || comparison.Omitted["main"] != tc.omitted {
+					t.Fatalf("SARIF, limit %s: %+v", tc.limit, comparison)
+				}
+			} else if bytes.Contains(data, []byte("omitted by --max-changes")) != (code == 2) ||
+				bytes.Contains(data, []byte("Coverage is incomplete.")) != (code == 2) {
+				t.Fatalf("%s, limit %s: missing or unexpected coverage warning", format, tc.limit)
+			}
+		}
+	}
 }
 
 func TestEnvironmentCheckpointMarkdownEscapesDirectoryPaths(t *testing.T) {
@@ -492,4 +528,51 @@ func TestEnvironmentCheckpointRejectsUnrelatedInspection(t *testing.T) {
 		out.Len() != 0 || !strings.Contains(stderr.String(), `saved inspection does not match captured files for root "notes"`) {
 		t.Fatal("mismatched evidence was not rejected", code, stderr.String())
 	}
+}
+
+func TestEnvironmentCheckpointChangeBudgetPerRoot(t *testing.T) {
+	root := t.TempDir()
+	write := func(content string) {
+		t.Helper()
+		for _, path := range []string{"a.txt", "b.txt"} {
+			writeOperatorFixture(t, filepath.Join(root, path), []byte(content))
+		}
+	}
+	write("before")
+	if err := os.Mkdir(filepath.Join(root, "first"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(t.TempDir(), "saved.json")
+	if code, _ := runCheckpoint(t, checkpointArgs("create", saved, "--root", "main="+root)); code != 0 {
+		t.Fatal(code)
+	}
+
+	check := func(want map[string]int, args ...string) {
+		t.Helper()
+		code, data := runCheckpoint(t, checkpointArgs("compare", saved, append([]string{"--max-changes", "1"}, args...)...))
+		var result struct {
+			Code  int `json:"exit_code"`
+			Roots []struct {
+				ID      string            `json:"id"`
+				Files   []json.RawMessage `json:"content_changes"`
+				Dirs    []json.RawMessage `json:"directories"`
+				Omitted int               `json:"omitted_changes"`
+			} `json:"roots"`
+		}
+		if err := json.Unmarshal(data, &result); err != nil || code != 2 || result.Code != code || len(result.Roots) != len(want) {
+			t.Fatalf("comparison: %v, code %d, %.300s", err, code, data)
+		}
+		for _, item := range result.Roots {
+			if item.Omitted != want[item.ID] || len(item.Files)+len(item.Dirs) != 1 {
+				t.Fatalf("unexpected root summary: %+v", item)
+			}
+		}
+	}
+	check(map[string]int{"main": 2}, "--empty")
+	check(map[string]int{"main": 2, "other": 2}, "--root", "other="+root)
+	if err := os.Mkdir(filepath.Join(root, "second"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write("after")
+	check(map[string]int{"main": 2}, "--root", "main="+root)
 }

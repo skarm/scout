@@ -109,10 +109,9 @@ type TransportError struct {
 }
 
 type chatEnvelope struct {
-	Model       string          `json:"model"`
-	Fingerprint string          `json:"system_fingerprint"`
-	Error       json.RawMessage `json:"error"`
-	Choices     []chatChoice    `json:"choices"`
+	Model       string       `json:"model"`
+	Fingerprint string       `json:"system_fingerprint"`
+	Choices     []chatChoice `json:"choices"`
 	Usage       *struct {
 		Input  *int64 `json:"prompt_tokens"`
 		Output *int64 `json:"completion_tokens"`
@@ -271,11 +270,18 @@ func setCompletionUsage(c *Completion, input, output *int64) {
 // provider response text.
 func (e *TransportError) Error() string { return "semantic transport: " + e.Code }
 
+func hasProviderError(root *jsonconfig.Node) bool {
+	field := root.Get(fieldError)
+	return field != nil && field.Kind != jsonconfig.KindNull
+}
+
 func (e chatEnvelope) completion(root *jsonconfig.Node) (Completion, error) {
-	if len(e.Error) > 0 && string(e.Error) != "null" {
+	if hasProviderError(root) {
 		return Completion{}, transportError(codeProviderError)
 	}
 
+	// For single-choice compatible providers, an omitted or null index is
+	// unambiguous. Reject explicit nonzero indices and multiple choices.
 	if len(e.Choices) != 1 || e.Choices[0].Index != 0 {
 		return Completion{}, transportError(codeUnexpectedChoices)
 	}
