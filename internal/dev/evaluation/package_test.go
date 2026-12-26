@@ -359,6 +359,20 @@ func TestPackageValidationRejectsLeakageAndAmbiguity(t *testing.T) {
 	}
 }
 
+func TestCorpusPreservesUnicodeScalars(t *testing.T) {
+	const prefix = `{"schema_version":1,"kind":"authored_regression_not_holdout","cases":[{"id":"reader","category":"docs","label":"benign","path":"notes.txt","content" : `
+	for _, invalid := range []string{`"\ud800"`, `"\udc00"`, `"\ud800\u0061"`} {
+		if got, err := evaluation.Parse([]byte(prefix + invalid + `}]} `)); err == nil {
+			t.Errorf("malformed %s became %q", invalid, got.Cases[0].Content)
+		}
+	}
+
+	got, err := evaluation.Parse([]byte(prefix + `"\ud83d\ude42 \\ud800 \ufffd �", "expected_rules": ["a", "\ud83d\ude42"]}]}`))
+	if err != nil || len(got.Cases) != 1 || got.Cases[0].Content != `🙂 \ud800 � �` || !slices.Equal(got.Cases[0].ExpectedRules, []string{"a", "🙂"}) {
+		t.Fatalf("valid string changed: %+v, %v", got, err)
+	}
+}
+
 func TestCorpusStrictJSONAndBounds(t *testing.T) {
 	valid := string(encodeCorpus(t, packageCorpus()))
 	for _, data := range []string{

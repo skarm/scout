@@ -276,9 +276,9 @@ func checkPythonLockSources(root *jsonconfig.Node, mark func(*jsonconfig.Node)) 
 				continue
 			}
 
-			v, ok := src.Get("registry").Text()
-			if !ok {
-				v, ok = src.Get("url").Text()
+			v, ok := src.Get("url").Text()
+			if src.Get("registry") != nil {
+				v, ok = dependencies.PythonLockRegistry(src)
 			}
 
 			if !ok || !sourcepolicy.Default(v, report.EcosystemPyPI) {

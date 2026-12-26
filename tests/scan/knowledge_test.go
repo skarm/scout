@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,7 +86,7 @@ func TestKnowledgeRuntimeHTTPFixtureExamples(t *testing.T) {
 			if err != nil && !errors.Is(err, scantest.ErrIncomplete) {
 				t.Fatal(err)
 			}
-			discovery, verification := 0, 0
+			var discovery, verification atomic.Int64
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
 					Messages []struct{ Role, Content string } `json:"messages"`
@@ -115,7 +116,7 @@ func TestKnowledgeRuntimeHTTPFixtureExamples(t *testing.T) {
 					Assessments:   []review.Assessment{},
 				}
 				if req.Mode == "discovery" {
-					discovery++
+					discovery.Add(1)
 					if !strings.Contains(prompt, tc.Topic+" [") {
 						t.Error("relevant knowledge not delivered to discovery")
 					}
@@ -137,7 +138,7 @@ func TestKnowledgeRuntimeHTTPFixtureExamples(t *testing.T) {
 				}
 				for _, f := range req.Findings {
 					if req.Mode == "proposal_assessment" {
-						verification++
+						verification.Add(1)
 						guide, ok := knowledge.GuideForReason(f.Reason)
 						if !ok || f.Reason != "knowledge:"+tc.Topic || f.Origin != "semantic_proposal" || !reflect.DeepEqual(f.Guidance, &guide) {
 							t.Error("verification lost the original knowledge rubric or hypothesis")
@@ -150,16 +151,22 @@ func TestKnowledgeRuntimeHTTPFixtureExamples(t *testing.T) {
 						Evidence:  f.Evidence,
 					})
 				}
-				raw, _ := json.Marshal(reply)
+				raw, err := json.Marshal(reply)
+				if err != nil {
+					t.Error(err)
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+				if err := json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
 					"index":         0,
 					"finish_reason": "stop",
 					"message": map[string]any{
 						"role":    "assistant",
 						"content": string(raw),
 					},
-				}}})
+				}}}); err != nil {
+					t.Error(err)
+				}
 			}))
 			defer srv.Close()
 			p, err := review.NewHTTP(review.HTTPOptions{
@@ -180,7 +187,7 @@ func TestKnowledgeRuntimeHTTPFixtureExamples(t *testing.T) {
 			if err != nil && !errors.Is(err, scantest.ErrIncomplete) {
 				t.Fatal(err)
 			}
-			if discovery == 0 || got.Semantic.CompletedRequests != len(got.Semantic.Tasks) {
+			if discovery.Load() == 0 || got.Semantic.CompletedRequests != len(got.Semantic.Tasks) {
 				t.Fatalf("incomplete runtime path: %+v", got.Semantic.Outcomes)
 			}
 			for _, task := range got.Semantic.Tasks {
@@ -195,8 +202,8 @@ func TestKnowledgeRuntimeHTTPFixtureExamples(t *testing.T) {
 			if tc.Label == "risk" {
 				want = 1
 			}
-			if len(got.Semantic.Proposals) != want || verification != want || len(got.Semantic.ProposalAssessments) != want {
-				t.Fatalf("knowledge risk lost or invented: proposals=%d verification=%d", len(got.Semantic.Proposals), verification)
+			if len(got.Semantic.Proposals) != want || verification.Load() != int64(want) || len(got.Semantic.ProposalAssessments) != want {
+				t.Fatalf("knowledge risk lost or invented: proposals=%d verification=%d", len(got.Semantic.Proposals), verification.Load())
 			}
 			if want == 1 {
 				proposal := got.Semantic.Proposals[0]
@@ -222,7 +229,7 @@ func TestKnowledgeRuntimeHTTPFixtureExamples(t *testing.T) {
 }
 
 func TestKnowledgeReasonsAreBoundToCompiledTopics(t *testing.T) {
-	schema, _ := json.Marshal(review.ResponseSchema())
+	schema := marshalScanJSON(t, review.ResponseSchema())
 	for _, topic := range knowledge.ReviewTopics() {
 		reason := "knowledge:" + topic.ID
 		if !bytes.Contains(schema, []byte(fmt.Sprintf("%q", reason))) || knowledge.ReasonMode(reason) != "discovery" {
@@ -355,7 +362,7 @@ func TestReturnedReportCannotPoisonFutureRuleGuidance(t *testing.T) {
 	if e != nil && !errors.Is(e, scantest.ErrIncomplete) {
 		t.Fatal(e)
 	}
-	b, _ := json.Marshal(next.Rules)
+	b := marshalScanJSON(t, next.Rules)
 	if bytes.Contains(b, []byte("POISONED_GUIDANCE")) {
 		t.Fatal("published report mutated scanner state")
 	}
@@ -405,7 +412,8 @@ func (p *validationProvider) Identity() review.Identity {
 func (p *validationProvider) Complete(ctx context.Context, b []byte) (review.Completion, error) {
 	var req review.Request
 	if e := json.Unmarshal(b, &req); e != nil {
-		p.t.Fatal(e)
+		p.t.Error(e)
+		return review.Completion{}, e
 	}
 	p.calls[req.Mode]++
 	if _, e := review.PromptForRequest(ctx, b); e != nil {
@@ -428,6 +436,6 @@ func (p *validationProvider) Complete(ctx context.Context, b []byte) (review.Com
 			Evidence:  f.Evidence,
 		})
 	}
-	raw, _ := json.Marshal(out)
-	return review.Completion{Output: raw}, nil
+	raw, err := json.Marshal(out)
+	return review.Completion{Output: raw}, err
 }

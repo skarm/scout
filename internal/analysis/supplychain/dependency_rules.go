@@ -81,7 +81,7 @@ func (a dependencySignal) Find(ctx context.Context, f document.File, budget int)
 		}
 	}
 
-	return out, nil
+	return out, ctx.Err()
 }
 
 func (a dependencySignal) matchesDependencyName(ecosystem, name string) bool {

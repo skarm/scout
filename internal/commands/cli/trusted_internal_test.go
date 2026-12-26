@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestReadTrustedSizedHandlesChangedStatSize(t *testing.T) {
@@ -31,3 +35,20 @@ func TestReadTrustedSizedHandlesChangedStatSize(t *testing.T) {
 type trustedFailingReader struct{ err error }
 
 func (r trustedFailingReader) Read(p []byte) (int, error) { return len(p), r.err }
+
+func TestTrustedApprovalPreservesContextErrors(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "input")
+	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := request{repo: repositoryRequest{project: "example", state: file, stateKey: file, stateEnvelope: file}}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer stop()
+	for _, ctx := range []context.Context{cancelled, expired} {
+		if _, err := r.trustedApproval(ctx); !errors.Is(err, ctx.Err()) {
+			t.Errorf("got %v, want %v", err, ctx.Err())
+		}
+	}
+}

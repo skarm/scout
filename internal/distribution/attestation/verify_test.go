@@ -203,6 +203,7 @@ func TestConformanceSignedStatementShape(t *testing.T) {
 	for _, version := range []string{"v1", "v0.1"} {
 		valid := `{"_type":"https://in-toto.io/Statement/` + version + `","subject":[{"name":"bundle.zip","digest":{"sha256":"` + artifact.SHA256 + `"}}],"predicateType":"https://example.invalid/test"}`
 		for _, payload := range []string{
+			strings.Replace(valid, "https://example.invalid/test", "HTTPS://example.invalid/test", 1),
 			strings.Replace(valid, `,"predicateType":"https://example.invalid/test"`, "", 1),
 			strings.Replace(valid, `"predicateType":"https://example.invalid/test"`, `"predicateType":42`, 1),
 			strings.Replace(valid, `"predicateType":"https://example.invalid/test"`, `"predicateType":"relative"`, 1),

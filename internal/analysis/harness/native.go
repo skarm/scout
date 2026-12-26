@@ -223,13 +223,9 @@ func (p *plugin) cursorWorkspace() {
 	p.defaultNativeConfig(agentconfig.CursorProjectMCP, report.ComponentMCPConfig, false)
 	p.defaultNativeConfig(agentconfig.CursorProjectHooks, report.ComponentHookConfig, false)
 
-	if path.Dir(p.manifest.name) == p.root {
-		switch path.Base(p.manifest.name) {
-		case "mcp.json":
-			p.defaultNativeConfig("mcp.json", report.ComponentMCPConfig, false)
-		case "hooks.json":
-			p.defaultNativeConfig("hooks.json", report.ComponentHookConfig, false)
-		}
+	if p.root == "." && p.b.r.RequestedHost == report.HostCursor {
+		p.defaultNativeConfig("mcp.json", report.ComponentMCPConfig, false)
+		p.defaultNativeConfig("hooks.json", report.ComponentHookConfig, false)
 	}
 
 	for _, kind := range []struct{ dir, component string }{{"agents", componentAgent}, {"rules", componentRule}, {"commands", componentCommand}, {"skills", report.ComponentSkill}} {
@@ -242,7 +238,8 @@ func (p *plugin) copilotWorkspace() {
 		p.defaultNativeConfig(file, report.ComponentMCPConfig, false)
 	}
 
-	if p.manifest.name == "mcp.json" && p.b.r.RequestedHost == report.HostCopilotCLI {
+	explicitRoot := p.root == "." && p.b.r.RequestedHost == report.HostCopilotCLI
+	if explicitRoot {
 		p.defaultNativeConfig("mcp.json", report.ComponentMCPConfig, false)
 	}
 
@@ -252,7 +249,7 @@ func (p *plugin) copilotWorkspace() {
 		}
 	}
 
-	if p.manifest.name == path.Join(p.root, "hooks.json") {
+	if explicitRoot && p.entry("hooks.json") != nil {
 		p.defaultNativeConfig("hooks.json", report.ComponentHookConfig, false)
 	} else if len(p.ns.names) == 1 && path.Dir(p.manifest.name) == p.root && p.manifest.name != artifact.MCPConfig && p.manifest.name != agentconfig.CopilotUserMCP {
 		if hasNativeHooks(p.manifest) {

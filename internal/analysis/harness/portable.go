@@ -89,7 +89,7 @@ func (p *plugin) portableMCP() {
 			return
 		}
 
-		if !agentplugins.ValidMCPServer(member.Value) {
+		if !p.portable.ValidMCPServer(member.Value) {
 			p.issue(issuePortableMCPServerInvalid, e.Meta.Path, report.OutcomePartial)
 			continue
 		}

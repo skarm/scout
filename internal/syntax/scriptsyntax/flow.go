@@ -78,7 +78,7 @@ func (f *Flow) visit(n *Node, in []*Node, e edges, owner *Node) []*Node {
 
 	f.entry[n] = owner
 	// These constructs can skip expression evaluation or cross multiple
-	// enclosing loops. Do not prove dominance from ordinary sequential edges.
+	// enclosing loops. Sequential edges cannot prove dominance or reaching definitions.
 	switch n.Kind {
 	case "labeled_statement", "optional_chain", "?.", "&&=", "||=", "??=":
 		f.unsupported[owner] = true
@@ -87,28 +87,22 @@ func (f *Flow) visit(n *Node, in []*Node, e edges, owner *Node) []*Node {
 	child := func(c *Node, prev []*Node) []*Node { return f.visit(c, prev, e, owner) }
 
 	switch n.Kind {
+	case "class_body":
+		return f.classBody(n, in, e, owner)
 	case "function_declaration", "function_expression", "arrow_function", "method_definition", "generator_function", "generator_function_declaration":
-		if f.original[n] != nil {
-			f.link(n, in)
-			return []*Node{n}
-		}
-
-		start := &Node{}
-
-		f.roots = append(f.roots, start)
-		for _, c := range n.Children {
-			f.visit(c, []*Node{start}, edges{}, start)
-		}
-
-		f.link(n, in)
-
-		return []*Node{n}
+		return f.function(n, in, e, owner)
 	case "if_statement", "ternary_expression":
 		cond := child(n.Child("condition"), in)
 		f.link(n, child(n.Child("consequence"), cond))
 		f.link(n, child(n.Child("alternative"), cond))
 
 		return []*Node{n}
+	case KindAssignmentPattern, KindObjectAssignmentPattern:
+		return f.defaultValue(n, n.Child(FieldRight), n.Child(FieldLeft), in, e, owner)
+	case KindRequiredParameter, KindOptionalParameter:
+		if value := n.Child(FieldValue); value != nil {
+			return f.defaultValue(n, value, n.Child(FieldPattern), in, e, owner)
+		}
 	case "binary_expression":
 		lhs := child(n.Child("left"), in)
 		for _, c := range n.Children {
@@ -128,8 +122,17 @@ func (f *Flow) visit(n *Node, in []*Node, e edges, owner *Node) []*Node {
 		return f.protected(n, in, e, owner)
 	}
 
+	// Destructuring evaluates the source before computed keys and defaults.
+	// An ordinary assignment instead evaluates its target reference first.
+	source := destructuringSource(n)
+	if source != nil {
+		in = child(source, in)
+	}
+
 	for _, c := range n.Children {
-		in = child(c, in)
+		if c != source {
+			in = child(c, in)
+		}
 	}
 
 	f.link(n, in)
@@ -152,6 +155,131 @@ func (f *Flow) visit(n *Node, in []*Node, e edges, owner *Node) []*Node {
 	}
 
 	return []*Node{n}
+}
+
+// Class definition evaluates computed names before any static initializer.
+// Instance fields run together on construction, in a separate flow.
+func (f *Flow) classBody(n *Node, in []*Node, e edges, owner *Node) []*Node {
+	var statics, fields []*Node
+
+	for _, member := range n.Children {
+		if !f.step() {
+			f.incomplete = true
+			return in
+		}
+
+		switch member.Kind {
+		case "class_static_block":
+			statics = append(statics, member)
+		case "field_definition", "public_field_definition":
+			static := false
+
+			for _, c := range member.Children {
+				if c.Kind == "static" {
+					static = true
+				}
+
+				if c.Field != FieldValue {
+					in = f.visit(c, in, e, owner)
+				} else if static {
+					statics = append(statics, c)
+				} else if f.original[n] == nil {
+					fields = append(fields, c)
+				}
+			}
+		default:
+			in = f.visit(member, in, e, owner)
+		}
+	}
+
+	for _, initializer := range statics {
+		in = f.visit(initializer, in, e, owner)
+	}
+
+	if len(fields) > 0 {
+		start := &Node{}
+		f.roots = append(f.roots, start)
+
+		instance := []*Node{start}
+		for _, initializer := range fields {
+			instance = f.visit(initializer, instance, edges{}, start)
+		}
+	}
+
+	f.link(n, in)
+
+	return []*Node{n}
+}
+
+func (f *Flow) function(n *Node, in []*Node, e edges, owner *Node) []*Node {
+	// A method's computed name runs at definition time, outside the call.
+	if n.Kind == KindMethodDefinition {
+		in = f.visit(n.Child(FieldName), in, e, owner)
+	}
+
+	if f.original[n] == nil {
+		start := &Node{}
+		f.roots = append(f.roots, start)
+		body := []*Node{start}
+
+		for _, c := range n.Children {
+			if n.Kind == KindMethodDefinition && c.Field == FieldName {
+				continue
+			}
+
+			switch c.Field {
+			case FieldParameter, FieldParameters:
+				body = f.visit(c, body, edges{}, start)
+			case FieldBody:
+				f.visit(c, body, edges{}, start)
+			default:
+				f.visit(c, []*Node{start}, edges{}, start)
+			}
+		}
+	}
+
+	f.link(n, in)
+
+	return []*Node{n}
+}
+
+// Defaults run only for undefined values, before binding a nested pattern.
+func (f *Flow) defaultValue(n, value, pattern *Node, in []*Node, e edges, owner *Node) []*Node {
+	// A property assignment evaluates its target reference before the default.
+	if n.Kind == KindAssignmentPattern && pattern != nil &&
+		pattern.Kind != KindArrayPattern && pattern.Kind != KindObjectPattern && pattern.Kind != KindIdentifier {
+		in = f.visit(pattern, in, e, owner)
+		pattern = nil
+	}
+
+	join := &Node{}
+	f.link(join, in)
+	f.link(join, f.visit(value, in, e, owner))
+	f.link(n, f.visit(pattern, []*Node{join}, e, owner))
+
+	return []*Node{n}
+}
+
+func destructuringSource(n *Node) *Node {
+	var (
+		target *Node
+		field  string
+	)
+
+	switch n.Kind {
+	case KindVariableDeclarator:
+		target, field = n.Child(FieldName), FieldValue
+	case KindAssignmentExpression:
+		target, field = n.Child(FieldLeft), FieldRight
+	default:
+		return nil
+	}
+
+	if target == nil || target.Kind != KindArrayPattern && target.Kind != KindObjectPattern {
+		return nil
+	}
+
+	return n.Child(field)
 }
 
 func (f *Flow) jump(to []*Node, n *Node) {
@@ -236,18 +364,44 @@ func (f *Flow) selection(n *Node, in []*Node, e edges, owner *Node) []*Node {
 	in = f.visit(n.Child("value"), in, e, owner)
 	e.exit = []*Node{n}
 
-	var fall []*Node
+	body := n.Child(FieldBody)
+	if body == nil {
+		f.link(n, in)
+		return []*Node{n}
+	}
 
+	// Case expressions run in order until the first match. A default,
+	// even in the middle, is selected only after all tests fail.
+	matched := make(map[*Node][]*Node)
 	hasDefault := false
 
-	if body := n.Child("body"); body != nil {
-		for _, c := range body.Children {
-			if c.Kind != "switch_case" && c.Kind != "switch_default" {
-				continue
-			}
+	for _, c := range body.Children {
+		switch c.Kind {
+		case KindSwitchCase:
+			in = f.visit(c.Child(FieldValue), in, e, owner)
+			matched[c] = in
+		case KindSwitchDefault:
+			hasDefault = true
+		}
+	}
 
-			hasDefault = hasDefault || c.Kind == "switch_default"
-			fall = f.visit(c, append(fall, in...), e, owner)
+	// Fallthrough enters the following body without evaluating its test.
+	var fall []*Node
+
+	for _, c := range body.Children {
+		switch c.Kind {
+		case KindSwitchCase:
+			fall = append(fall, matched[c]...)
+		case KindSwitchDefault:
+			fall = append(fall, in...)
+		default:
+			continue
+		}
+
+		for _, stmt := range c.Children {
+			if stmt.Field == FieldBody {
+				fall = f.visit(stmt, fall, e, owner)
+			}
 		}
 	}
 
@@ -328,10 +482,15 @@ func (f *Flow) finalize(final *Node, out []*Node, exits [4]*Node, e edges, owner
 
 // Reaching returns possible assignments, plus nil for the initial value.
 func (f *Flow) Reaching(use *Node, writes []*Node) ([]*Node, bool) {
+	entry := f.entry[use]
+	if f.incomplete || entry == nil || (len(writes) > 0 && f.unsupported[entry]) {
+		return nil, false
+	}
+
 	targets := map[*Node]bool{}
 
 	for _, w := range writes {
-		if f.entry[w] != f.entry[use] {
+		if f.entry[w] != entry {
 			return nil, false
 		}
 
@@ -375,7 +534,7 @@ func (f *Flow) Reaching(use *Node, writes []*Node) ([]*Node, bool) {
 			continue
 		}
 
-		if n == f.entry[use] {
+		if n == entry {
 			initial = true
 			continue
 		}

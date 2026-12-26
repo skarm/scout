@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	maxDiscoveryFilterValues    = 32
+	// MaxFilterValues bounds the values supplied for each discovery filter.
+	MaxFilterValues             = 32
 	maxDiscoveryFilterPathBytes = 4096
 )
 
@@ -172,7 +173,7 @@ func KindSelectors() []string {
 
 func (f *Filters) resolve(boundRoots map[string]string) error {
 	for _, values := range [][]string{f.Kinds, f.IncludePaths, f.ExcludePaths} {
-		if len(values) > maxDiscoveryFilterValues {
+		if len(values) > MaxFilterValues {
 			return errors.New("at most 32 values per discovery filter")
 		}
 	}

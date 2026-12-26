@@ -187,6 +187,17 @@ func (a *flowWalker) callExpr(x *ast.CallExpr, s flowState, depth int) flowValue
 		return flowValue{}
 	}
 
+	// Evaluate calls in the callee (including a method receiver) before
+	// arguments. A receiver call may invalidate existing bindings.
+	callee := ast.Unparen(x.Fun)
+	if selector, ok := callee.(*ast.SelectorExpr); ok {
+		callee = ast.Unparen(selector.X)
+	}
+
+	if _, simple := callee.(*ast.Ident); !simple {
+		a.expr(callee, s, depth+1)
+	}
+
 	args := make([]flowValue, len(x.Args))
 	for i, e := range x.Args {
 		args[i] = a.expr(e, s, depth+1)
@@ -262,16 +273,21 @@ func (a *flowWalker) sink(call *ast.CallExpr, v flowValue) {
 }
 
 func (a *flowWalker) bind(s flowState, id *ast.Ident, v flowValue) {
-	if id == nil || id.Name == "_" || a.imports.bindings.Lookup(id) == nil {
+	if id == nil || id.Name == "_" {
+		return
+	}
+
+	binding := a.imports.bindings.Lookup(id)
+	if binding == nil {
 		return
 	}
 
 	if len(v.trace) == 0 {
-		delete(s, a.imports.bindings.Lookup(id))
+		delete(s, binding)
 		return
 	}
 
-	if len(s) >= MaxGoFlowBindings {
+	if _, exists := s[binding]; !exists && len(s) >= MaxGoFlowBindings {
 		a.out.Truncated = true
 
 		clearState(s)
@@ -281,15 +297,23 @@ func (a *flowWalker) bind(s flowState, id *ast.Ident, v flowValue) {
 
 	v = a.trace(v, id, "transform")
 	if len(v.trace) > 0 {
-		s[a.imports.bindings.Lookup(id)] = v
+		s[binding] = v
 	}
 }
 
 func (a *flowWalker) assign(lhs []ast.Expr, rhs []ast.Expr, tok token.Token, s flowState) {
+	// Calls in assignment targets precede calls on the right. Visit each
+	// complex target once, including for compound assignments.
+	for _, target := range lhs {
+		if _, simple := ast.Unparen(target).(*ast.Ident); !simple {
+			a.expr(target, s, 0)
+		}
+	}
+
 	vs := a.assignmentValues(rhs, len(lhs), s)
 
 	for i, e := range lhs {
-		id, ok := e.(*ast.Ident)
+		id, ok := ast.Unparen(e).(*ast.Ident)
 		if !ok {
 			clearState(s)
 			continue
@@ -478,7 +502,7 @@ func firstFlow(vs ...flowValue) flowValue {
 }
 
 func tupleSource(call ast.Expr, imports goScope) bool {
-	c, ok := call.(*ast.CallExpr)
+	c, ok := ast.Unparen(call).(*ast.CallExpr)
 	if !ok {
 		return false
 	}

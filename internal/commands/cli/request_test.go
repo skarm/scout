@@ -80,10 +80,20 @@ func TestMCPArgumentsPreserveTransportIdentityAndTargetGrants(t *testing.T) {
 	if err != nil || invocation.options.HTTPToken != token || len(invocation.options.AllowedOrigins) != 1 {
 		t.Fatalf("HTTP invocation lost explicit configuration: %+v %v", invocation, err)
 	}
-	for _, controls := range [][]string{{"--transport", "http", "--listen", "0.0.0.0:8000"}, {"--transport", "http"}, {"--transport", "http", "--token-env", "SCOUT_MISSING_TOKEN"}, {"--transport", "unknown"}, {"--origin", "https://review.example"}} {
-		_, err := parseMCPInvocation(context.Background(), append(append([]string{}, base...), controls...), io.Discard)
-		if err == nil {
-			t.Fatalf("invalid transport controls accepted: %v", controls)
+	t.Setenv("SCOUT_MISSING_TOKEN", "")
+	for _, tc := range []struct {
+		controls []string
+		want     string
+	}{
+		{[]string{"--transport", "http", "--listen", "0.0.0.0:8000", "--token-env", "SCOUT_CLI_TEST_TOKEN"}, "numeric loopback only"},
+		{[]string{"--transport", "http"}, "requires --token-env"},
+		{[]string{"--transport", "http", "--token-env", "SCOUT_MISSING_TOKEN"}, "token is empty or unavailable"},
+		{[]string{"--transport", "unknown"}, "--transport requires stdio or http"},
+		{[]string{"--origin", "https://review.example"}, "requires --transport=http"},
+	} {
+		_, err := parseMCPInvocation(t.Context(), append(reducedCommandFlags(), tc.controls...), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("controls %v: got %v, want error containing %q", tc.controls, err, tc.want)
 		}
 	}
 	if code := serveMCP(context.Background(), base, io.NopCloser(strings.NewReader("")), io.Discard, io.Discard); code != 0 {

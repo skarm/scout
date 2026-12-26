@@ -2,7 +2,6 @@ package report
 
 import (
 	"fmt"
-	"html"
 	"strings"
 )
 
@@ -22,11 +21,11 @@ func ruleGuides(rules []Rule) map[string]*Guidance {
 func writeRuleGuidance(b *strings.Builder, g *Guidance, signals []string, markdown bool) {
 	if g != nil {
 		if markdown {
-			_, _ = fmt.Fprintf(b, "**Why review:** %s\n\n**Remediation:** %s\n\n", html.EscapeString(g.Explanation), html.EscapeString(g.Remediation))
-			_, _ = fmt.Fprintf(b, "**Check:** %s\n\n", html.EscapeString(strings.Join(g.ReviewChecks, "; ")))
-			_, _ = fmt.Fprintf(b, "**Benign considerations:** %s\n\n", html.EscapeString(strings.Join(g.BenignConsiderations, "; ")))
+			_, _ = fmt.Fprintf(b, "**Why review:** %s\n\n**Remediation:** %s\n\n", mdProse(g.Explanation), mdProse(g.Remediation))
+			_, _ = fmt.Fprintf(b, "**Check:** %s\n\n", mdProse(strings.Join(g.ReviewChecks, "; ")))
+			_, _ = fmt.Fprintf(b, "**Benign considerations:** %s\n\n", mdProse(strings.Join(g.BenignConsiderations, "; ")))
 		} else {
-			_, _ = fmt.Fprintf(b, "  Why review: %s\n  Remediation: %s\n", g.Explanation, g.Remediation)
+			_, _ = fmt.Fprintf(b, "  Why review: %s\n  Remediation: %s\n", prettyLiteral(g.Explanation), prettyLiteral(g.Remediation))
 		}
 	}
 
@@ -34,7 +33,7 @@ func writeRuleGuidance(b *strings.Builder, g *Guidance, signals []string, markdo
 		if markdown {
 			_, _ = fmt.Fprintf(b, "Context hint: %s (not an exemption).\n\n", mdCode(s))
 		} else {
-			_, _ = fmt.Fprintf(b, "  Context hint: %s (not an exemption)\n", s)
+			_, _ = fmt.Fprintf(b, "  Context hint: %s (not an exemption)\n", prettyLiteral(s))
 		}
 	}
 }

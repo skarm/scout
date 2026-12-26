@@ -619,11 +619,6 @@ func (p *plugin) reference(component, kind, status, reason, target string, s *re
 		reason = "component_graph_budget_exceeded"
 	}
 
-	if len(p.b.r.References) >= p.b.r.Limits.References {
-		p.issue(issuePluginReferenceLimit, "", report.OutcomePartial)
-		return
-	}
-
 	encoded, file := "", ""
 	if s != nil {
 		encoded = fmt.Sprintf("%s:%d:%d", s.Path, s.ByteStart, s.ByteEnd)
@@ -633,6 +628,11 @@ func (p *plugin) reference(component, kind, status, reason, target string, s *re
 	id := identity("reference-v1", p.id, component, kind, status, reason, target, encoded)
 	// Exact repeats may arise from a default config also explicitly declared.
 	if p.b.references[id] {
+		return
+	}
+
+	if len(p.b.r.References) >= p.b.r.Limits.References {
+		p.issue(issuePluginReferenceLimit, "", report.OutcomePartial)
 		return
 	}
 

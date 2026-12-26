@@ -22,7 +22,7 @@ func stageKnowledgeBinary(ctx context.Context, path, workspace string) (string, 
 		return "", "", err
 	}
 
-	absolute, err := filepath.Abs(path)
+	absolute, err := rootfs.Absolute(path)
 	if err != nil {
 		return "", "", err
 	}

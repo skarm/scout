@@ -1,6 +1,7 @@
 package jsonconfig_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -47,5 +48,19 @@ func TestJSONCRejectsInvalidAndDuplicateDeclarations(t *testing.T) {
 				t.Fatalf("accepted invalid JSONC %q", input)
 			}
 		})
+	}
+}
+
+func TestCommentsAndBOMByteLimit(t *testing.T) {
+	const prefix = "\ufeff/* ok */"
+	input := prefix + strings.Repeat(" ", jsonconfig.MaxBytes-len(prefix)-2) + "{}"
+	n, err := jsonconfig.ParseWithCommentsAndBOM(t.Context(), input)
+	if err != nil || n.Span.Start != len(input)-2 || n.Span.End != len(input) {
+		t.Fatalf("wrong BOM-adjusted span at byte limit: %v, %v", n, err)
+	}
+
+	var failure *jsonconfig.Error
+	if n, err := jsonconfig.ParseWithCommentsAndBOM(t.Context(), input+" "); n != nil || !errors.As(err, &failure) || failure.Code != "byte_limit" {
+		t.Fatalf("accepted oversized input or wrong error: %v, %v", n, err)
 	}
 }

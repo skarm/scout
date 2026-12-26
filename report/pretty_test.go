@@ -3,6 +3,7 @@ package report_test
 import (
 	"bytes"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -84,5 +85,44 @@ func TestPrettyReportStylesOnlyRendererText(t *testing.T) {
 	sgr := regexp.MustCompile("\x1b\\[[0-9;]*m")
 	if !bytes.Equal(sgr.ReplaceAll(colored.Bytes(), nil), plain.Bytes()) || strings.ContainsRune(plain.String(), '\x1b') {
 		t.Fatal("terminal styling changed the report content or retained a source control character")
+	}
+}
+
+func TestPrettyFindingsSummaryCountsUnknownSeverity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		levels []report.Severity
+		want   string
+	}{
+		{"empty", nil, "0 findings"},
+		{"unknown", []report.Severity{"unexpected\n"}, "1 finding with unknown severity"},
+		{
+			"mixed",
+			[]report.Severity{"", report.Info, report.Medium, report.High, "unexpected", report.Low, report.Critical},
+			"1 critical finding, 1 high finding, 1 medium finding, 1 low finding, 1 info finding, 2 findings with unknown severity",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runFixture()
+			a := &run.Targets[0].Analysis
+			a.Findings = nil
+			for i, level := range tc.levels {
+				a.Findings = append(a.Findings, report.Finding{ID: strconv.Itoa(i), Severity: level})
+			}
+
+			run = resealHumanRun(t, run)
+			prepared, err := report.Prepare(report.NewDocument(run, report.Evaluation{RunDigest: run.Digest, Decision: report.Review}))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var out bytes.Buffer
+			if err := prepared.WritePretty(&out, false, 1); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), " · "+tc.want+" · exit code 1") {
+				t.Errorf("expected %q in %s", tc.want, &out)
+			}
+		})
 	}
 }

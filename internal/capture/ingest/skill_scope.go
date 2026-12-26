@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	maxExclusionPatterns = 32
+	// MaxExclusionPatterns bounds the globs for one skill.
+	MaxExclusionPatterns = 32
 	maxExclusionBytes    = 256
 )
 
@@ -29,7 +30,7 @@ type SkillExclusions struct {
 }
 
 func CompileSkillExclusions(patterns []string) (SkillExclusions, error) {
-	if len(patterns) == 0 || len(patterns) > maxExclusionPatterns {
+	if len(patterns) == 0 || len(patterns) > MaxExclusionPatterns {
 		return SkillExclusions{}, errors.New("expected 1..32 skill exclusion patterns")
 	}
 

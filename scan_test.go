@@ -2,19 +2,92 @@
 package scout
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/skarm/scout/fetch"
 	"github.com/skarm/scout/internal/buildinfo"
 	"github.com/skarm/scout/osv"
 	"github.com/skarm/scout/policy"
 	"github.com/skarm/scout/report"
 	"github.com/skarm/scout/review"
 )
+
+type testReadFunc func(context.Context, []byte) (int, error)
+
+func (f testReadFunc) ReadContext(ctx context.Context, p []byte) (int, error) {
+	return f(ctx, p)
+}
+
+type nilSafeReader struct{}
+
+func (*nilSafeReader) ReadContext(_ context.Context, p []byte) (int, error) {
+	return copy(p, "ok"), io.EOF
+}
+
+func TestReaderFailuresStayWithTheirTarget(t *testing.T) {
+	s := testScanner(t, basicOptions())
+	for _, tc := range []struct {
+		name   string
+		target Target
+	}{
+		{"nil pointer", Reader("bad.txt", (*bytes.Reader)(nil))},
+		{"negative count", ReaderContext("bad.txt", testReadFunc(func(context.Context, []byte) (int, error) {
+			return -1, io.EOF
+		}))},
+		{"excess count", ReaderContext("bad.txt", testReadFunc(func(_ context.Context, p []byte) (int, error) {
+			return len(p) + 1, io.EOF
+		}))},
+		{"panic", ReaderContext("bad.txt", testReadFunc(func(context.Context, []byte) (int, error) {
+			panic("PRIVATE_STREAM_ERROR")
+		}))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run, err := s.ScanMany(t.Context(), []Target{tc.target, ReaderContext("ok.txt", (*nilSafeReader)(nil))})
+			if !errors.Is(err, ErrIncomplete) || run.State != report.RunIncomplete || len(run.Targets) != 2 ||
+				run.Targets[0].State != report.RunFailed || run.Targets[1].State != report.RunComplete {
+				t.Fatalf("unexpected stream failure: state=%s error=%v", run.State, err)
+			}
+			if sealErr := report.ValidateSealedRun(run); sealErr != nil {
+				t.Fatal(sealErr)
+			}
+			raw, encErr := json.Marshal(run)
+			if encErr != nil || bytes.Contains(raw, []byte("PRIVATE_STREAM_ERROR")) || strings.Contains(err.Error(), "PRIVATE_STREAM_ERROR") {
+				t.Error("unsafe stream failure report")
+			}
+		})
+	}
+}
+
+func TestReaderPanicDuringCancellationRetainsPrefix(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const prefix = "content"
+	first := true
+	input := testReadFunc(func(_ context.Context, p []byte) (int, error) {
+		if first {
+			first = false
+			return copy(p, prefix), nil
+		}
+		cancel()
+		panic("cancelled stream")
+	})
+	run, err := testScanner(t, basicOptions()).Scan(ctx, ReaderContext("input.txt", input))
+	if !errors.Is(err, context.Canceled) || run.State != report.RunCancelled || len(run.Targets) != 1 {
+		t.Fatalf("cancelled stream: state=%s error=%v", run.State, err)
+	}
+	artifact := run.Targets[0].Analysis.Artifact
+	if artifact.InventoryComplete || len(artifact.Files) != 1 || artifact.Files[0].Size != int64(len(prefix)) {
+		t.Fatal("lost partial stream evidence")
+	}
+}
 
 func TestVersionUsesScoutBuildMetadata(t *testing.T) {
 	previous := buildVersionOverride
@@ -27,6 +100,31 @@ func TestVersionUsesScoutBuildMetadata(t *testing.T) {
 	buildVersionOverride = "linker-version"
 	if got := Version(); got != buildVersionOverride {
 		t.Fatalf("version = %q, want linker override %q", got, buildVersionOverride)
+	}
+}
+
+func TestScannerOwnsServiceOptions(t *testing.T) {
+	auth, err := fetch.NewGitCredentials("https://example.com", "user", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	original := *auth
+	download := fetch.DefaultOptions()
+	download.Enabled, download.GitAuth = true, auth
+	vulnerabilities := osv.DefaultOptions()
+	vulnerabilities.Enabled, vulnerabilities.Snapshot = true, &osv.Snapshot{}
+	o := basicOptions()
+	o.Download, o.Vulnerabilities = &download, &vulnerabilities
+	s := testScanner(t, o)
+
+	*auth = fetch.GitCredentials{}
+	if got := s.options.Download.GitAuth; got == nil || *got != original {
+		t.Error("replacing caller credentials changed the scanner")
+	}
+
+	if got := s.options.Vulnerabilities.Snapshot; got == nil || got == vulnerabilities.Snapshot {
+		t.Error("scanner did not retain an independent snapshot handle")
 	}
 }
 
@@ -173,7 +271,12 @@ func TestRepositoryTargetContract(t *testing.T) {
 		t.Fatal(target, err)
 	}
 	for _, tc := range []struct{ path, scope, project string }{
-		{"", "", ""}, {root, "unknown", ""}, {"https://example.invalid/repo", "full", ""}, {root, "activation", "a/b"}, {root, "full", strings.Repeat("x", 129)},
+		{"", "", ""},
+		{root, "unknown", ""},
+		{"https://example.invalid/repo", "full", ""},
+		{root, "activation", "a/b"},
+		{root, "full", strings.Repeat("x", 129)},
+		{root, "full", "\xff"},
 	} {
 		if _, err := RepositoryPath(tc.path, RepositoryOptions{Scope: tc.scope, ProjectID: tc.project}); err == nil {
 			t.Errorf("accepted %+v", tc)

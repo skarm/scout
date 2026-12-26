@@ -59,7 +59,7 @@ func collectPythonTOML(ctx context.Context, doc document.File, out *report.Depen
 }
 
 func (c *tomlCollector) add(pkg, version, kind string, n *jsonconfig.Node, info declaration) {
-	if c.ctx.Err() != nil || n == nil || !appendDecl(c.out, c.doc, &c.unit, report.EcosystemPyPI, normalizePyPIName(pkg), version, kind, n.Span, info) {
+	if c.ctx.Err() != nil || n == nil || !appendDecl(c.out, c.doc, &c.unit, report.EcosystemPyPI, pkg, version, kind, n.Span, info) {
 		c.partial = true
 	}
 }
@@ -359,25 +359,31 @@ func (c *tomlCollector) lock(root *jsonconfig.Node, name string) {
 	}
 }
 
+// PythonLockRegistry returns an explicit registry only when no other
+// selector in the same source table competes with it.
+func PythonLockRegistry(source *jsonconfig.Node) (string, bool) {
+	for _, key := range []string{"url", "git", "path", "directory", "editable", "virtual"} {
+		if source.Get(key) != nil {
+			return "", false
+		}
+	}
+
+	return source.Get("registry").Text()
+}
+
 func pythonRegistrySource(source *jsonconfig.Node, name string) bool {
-	registry := true
 	if name == uvLockName {
-		_, registry = source.Get("registry").Text()
-	} else if source != nil {
-		kind, _ := source.Get("type").Text()
-		registry = kind == "legacy" || kind == "index"
+		address, ok := PythonLockRegistry(source)
+
+		return ok && publicPythonRegistry(address)
 	}
 
-	if source != nil {
-		address, _ := source.Get("registry").Text()
-		if address == "" {
-			address, _ = source.Get("url").Text()
-		}
-
-		if !publicPythonRegistry(address) {
-			registry = false
-		}
+	if source == nil {
+		return true
 	}
 
-	return registry
+	kind, _ := source.Get("type").Text()
+	address, _ := source.Get("url").Text()
+
+	return source.Get("registry") == nil && (kind == "legacy" || kind == "index") && publicPythonRegistry(address)
 }

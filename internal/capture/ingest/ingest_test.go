@@ -315,6 +315,15 @@ func makeZIPWithMethod(t testing.TB, method uint16, members ...member) []byte {
 	return b.Bytes()
 }
 
+func TestGitTreeFailurePreservesPartialInventory(t *testing.T) {
+	tree := makeZIPWithMethod(t, zip.Store, member{name: "a.txt", content: "first"}, member{name: "dir/", mode: os.ModeDir | 0o755})
+	snapshot, err := ingest.ReadGitTree(t.Context(), tree, report.DefaultCaptureLimits())
+	files := snapshot.Files()
+	if err == nil || snapshot.Complete() || snapshot.Metadata().InventoryComplete || len(files) != 1 || files[0].Content() != "first" {
+		t.Fatalf("partial Git capture: %+v, %v", snapshot.Metadata(), err)
+	}
+}
+
 func TestGitTreeUsesRepositoryPathsAndFileBudgets(t *testing.T) {
 	tree := makeZIPWithMethod(t, zip.Store,
 		member{name: "skills/demo/SKILL.md", content: "instructions"},

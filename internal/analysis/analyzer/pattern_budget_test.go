@@ -451,3 +451,30 @@ func TestPatternCancellationRetainsAcceptedDecodedScalarFinding(t *testing.T) {
 		}
 	}
 }
+
+func TestDisabledTrustValueBoundary(t *testing.T) {
+	const flag = "--disable-content-trust"
+	for suffix, want := range map[string]bool{
+		"": false, "=fals": false, "=false": true, "=FALSE;next": true,
+		"=False)": true, "=falseX": false, "=falſe": false, "=false界": false,
+	} {
+		if got := disabledTrustExempt(flag+suffix, 0, len(flag)); got != want {
+			t.Errorf("suffix %q: got %t, want %t", suffix, got, want)
+		}
+	}
+}
+
+func BenchmarkDisabledTrustRepeated(b *testing.B) {
+	const flag = "--disable-content-trust"
+	const entry = flag + "=FALSE "
+	text := strings.Repeat(entry, 256)
+	b.SetBytes(int64(len(text)))
+	b.ReportAllocs()
+	for b.Loop() {
+		for start := 0; start < len(text); start += len(entry) {
+			if !disabledTrustExempt(text, start, start+len(flag)) {
+				b.Fatal("missed exemption")
+			}
+		}
+	}
+}

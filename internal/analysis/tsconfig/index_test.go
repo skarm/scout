@@ -2,6 +2,7 @@ package tsconfig_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/skarm/scout/internal/analysis/document"
@@ -9,6 +10,39 @@ import (
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/report"
 )
+
+func TestInheritedPatternGapUsesDeclaringConfig(t *testing.T) {
+	const (
+		pattern = `"../app/src/{a,b}.ts"`
+		base    = `{"compilerOptions":{"rootDir":"../app/src","outDir":"../app/dist"},"files":["../app/src/b.ts"],"include":[` + pattern + `]}`
+		child   = `{"extends":"../configs/base.json"}`
+	)
+	docs := make([]document.File, 0, 5)
+	for name, text := range map[string]string{
+		"configs/base.json": base, "app/tsconfig.json": child, "app/package.json": "{}",
+		"app/src/a.ts": "export const a=1", "app/src/b.ts": "export const b=2",
+	} {
+		docs = append(docs, document.Prepare(t.Context(), artifact.NewFile(name, []byte(text), false)))
+	}
+	addr := document.CapturedAddresses(docs, report.ExtractionReport{})
+	var a report.Assessment
+	x := tsconfig.Build(t.Context(), docs, addr, &a)
+	x.SourceCandidates(addr["app/package.json"], "dist/a.js", "main", 0, 1)
+	start := strings.Index(base, pattern)
+	want := report.AnalysisGap{Area: "resolution", Check: "tsconfig", Path: "configs/base.json", Reason: "unsupported_project_pattern", Start: start, End: start + len(pattern)}
+	if len(a.Gaps) != 1 || a.Gaps[0] != want || len(a.SourceCandidates) != 0 {
+		t.Fatalf("gaps %+v, want %+v, candidates %d", a.Gaps, want, len(a.SourceCandidates))
+	}
+	// Explicit files still resolve, but their dependent project remains incomplete.
+	x.SourceCandidates(addr["app/package.json"], "dist/b.js", "bin", 0, 1)
+	if len(a.SourceCandidates) != 1 || a.SourceCandidates[0].Source != "app/src/b.ts" {
+		t.Fatalf("candidates %+v", a.SourceCandidates)
+	}
+	project := a.SourceCandidates[0].Project
+	if project == nil || !project.Unresolved || len(project.Inputs) != 2 || !project.Inputs[1].Unresolved || project.Inputs[1].Path != "app/tsconfig.json" {
+		t.Fatalf("dependent project lost unresolved pattern: %+v", project)
+	}
+}
 
 func TestInheritedMapping(t *testing.T) {
 	docs := make([]document.File, 0, 4)

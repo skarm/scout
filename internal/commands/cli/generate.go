@@ -11,7 +11,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/skarm/scout/internal/capture/envsnapshot"
+	"github.com/skarm/scout/internal/capture/external"
+	"github.com/skarm/scout/internal/capture/ingest"
 	configfile "github.com/skarm/scout/internal/commands/config"
+	"github.com/skarm/scout/internal/discovery"
 )
 
 func generateCLI(ctx context.Context, name string, out, diag io.Writer) int {
@@ -58,6 +62,24 @@ func writeSchema(out io.Writer, v any) int {
 
 type object = map[string]any
 
+// A repeatable option must fit both the flag parser and its consumer.
+func repeatLimit(name string) int {
+	switch name {
+	case flagKind, flagIncludePath, flagExcludePath:
+		return min(maxTargetMappings, discovery.MaxFilterValues)
+	case flagProject:
+		return min(maxTargetMappings, discovery.MaxProjects)
+	case flagRoot:
+		return min(maxTargetMappings, envsnapshot.MaxRoots)
+	case flagExternalOrigin:
+		return min(maxTargetMappings, external.MaxOrigins)
+	case flagExclude:
+		return min(maxTargetMappings, ingest.MaxExclusionPatterns)
+	default:
+		return maxTargetMappings
+	}
+}
+
 func (o option) schema() object {
 	p := object{"type": o.kind}
 	if len(o.choices) > 0 {
@@ -81,7 +103,7 @@ func (o option) schema() object {
 	}
 
 	if o.repeat {
-		p = object{"type": "array", "items": p, "minItems": 1, "maxItems": maxTargetMappings}
+		p = object{"type": "array", "items": p, "minItems": 1, "maxItems": repeatLimit(o.name)}
 	}
 
 	p["description"] = o.usage

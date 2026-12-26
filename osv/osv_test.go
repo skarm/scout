@@ -74,7 +74,7 @@ func TestOSVPaginationDedupAndUnresolved(t *testing.T) {
 }
 
 func TestMalformedAndUnavailableAreNotClean(t *testing.T) {
-	for _, body := range []string{`{"results":[]}`, `{"results":[{"vulns":null}]}`, `{"results":[{"vulns":[{"id":"bad\nsecret"}]}]}`, `{"results":[{}],"results":[{}]}`} {
+	for _, body := range []string{`{"error":"unavailable","results":[{}]}`, `{"ERROR":"unavailable","results":[{}]}`, `{"results":[]}`, `{"results":[{"vulns":null}]}`, `{"results":[{"vulns":[{"id":"bad\nsecret"}]}]}`, `{"results":[{}],"results":[{}]}`} {
 		t.Run(body, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -300,10 +300,11 @@ func TestExportPreservesCompletedCoordinatesAndFirstAdvisoryAssociation(t *testi
 	large := report.VulnerabilityReport{QueriedAt: analysis.QueriedAt}
 	for i := range 2000 {
 		large.Queries = append(large.Queries, report.VulnerabilityQuery{
-			Status:    "completed",
-			Ecosystem: "npm",
-			Name:      strings.Repeat("n", 200) + strconv.Itoa(i),
-			Version:   "1.2.3",
+			DependencyID: strconv.Itoa(i),
+			Status:       "completed",
+			Ecosystem:    "npm",
+			Name:         strings.Repeat("n", 200) + strconv.Itoa(i),
+			Version:      "1.2.3",
 		})
 	}
 	if _, err := Export(large); err == nil {
@@ -1241,5 +1242,42 @@ func TestResultLimitKeepsCachedDetailsWithoutCompletingQuery(t *testing.T) {
 		if err != nil || len(r.Matches) != 1 || r.Queries[0].Status != statusResultLimit || r.Completeness != report.Partial || (r.Matches[0].Severity == report.Critical) != hasDetail {
 			t.Fatalf("detail=%v, result=%+v, error=%v", hasDetail, r, err)
 		}
+	}
+}
+
+func TestExportRequiresUnambiguousAdvisoryDependencies(t *testing.T) {
+	for _, classified := range []bool{false, true} {
+		t.Run(fmt.Sprintf("classified=%t", classified), func(t *testing.T) {
+			r := report.VulnerabilityReport{
+				Enabled: true, ClassifiedCache: classified, DatabaseSHA256: strings.Repeat("a", 64),
+				QueriedAt: "2026-10-28T00:00:00Z", Completeness: report.Partial,
+				Queries: []report.VulnerabilityQuery{
+					{DependencyID: "dep", Ecosystem: "npm", Name: "sample", Version: "1.2.3", Status: report.OutcomeCached},
+					{DependencyID: "partial", Ecosystem: "npm", Name: "other", Version: "1.0.0", Status: statusRequestLimit},
+				},
+				Matches: []report.Vulnerability{
+					{ID: "GHSA-found", DependencyIDs: []string{"dep", "dep"}},
+					{ID: "GHSA-partial", DependencyIDs: []string{"partial"}},
+				},
+			}
+
+			c, err := Export(r)
+			if err != nil || len(c.Records) != 1 || len(c.Records[0].Vulnerabilities) != 1 || c.Records[0].Vulnerabilities[0].ID != "GHSA-found" {
+				t.Fatalf("lost completed answer or exported incomplete evidence: %+v, %v", c, err)
+			}
+			for _, ids := range [][]string{nil, {""}, {"missing"}, {"dep", "missing"}} {
+				r.Matches[0].DependencyIDs = ids
+				if _, err := Export(r); err == nil {
+					t.Errorf("export accepted broken associations %q", ids)
+				}
+			}
+
+			r.Matches[0].DependencyIDs = []string{"dep"}
+			r.Queries[1].DependencyID = "dep"
+			r.Matches = r.Matches[:1]
+			if _, err := Export(r); err == nil {
+				t.Error("export accepted one dependency ID for two coordinates")
+			}
+		})
 	}
 }

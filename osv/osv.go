@@ -354,6 +354,10 @@ func Export(r report.VulnerabilityReport) (Cache, error) {
 		return Cache{}, errors.New("report has no query time")
 	}
 
+	if err := validateExportAssociations(r); err != nil {
+		return Cache{}, err
+	}
+
 	c := Cache{Version: 1, QueriedAt: at, Records: []Record{}}
 	if r.ClassifiedCache {
 		c.Version = 2
@@ -831,6 +835,34 @@ func collectMatches(groups []*queryGroup, r *report.VulnerabilityReport) {
 	})
 }
 
+// A detached match must not silently become a negative cache answer.
+// Include incomplete queries here even though their results are not exported.
+func validateExportAssociations(r report.VulnerabilityReport) error {
+	coordinates := make(map[string]coordinateKey, len(r.Queries))
+	for _, q := range r.Queries {
+		k := key(q.Ecosystem, q.Name, q.Version)
+		if previous, ok := coordinates[q.DependencyID]; ok && previous != k {
+			return errors.New("ambiguous dependency coordinates")
+		}
+
+		coordinates[q.DependencyID] = k
+	}
+
+	for _, match := range r.Matches {
+		if len(match.DependencyIDs) == 0 {
+			return errors.New("advisory has no dependency")
+		}
+
+		for _, id := range match.DependencyIDs {
+			if _, ok := coordinates[id]; id == "" || !ok {
+				return errors.New("advisory references an unknown dependency")
+			}
+		}
+	}
+
+	return nil
+}
+
 func exportRecords(r report.VulnerabilityReport) []Record {
 	byDependency := map[string][]ID{}
 
@@ -894,7 +926,7 @@ type coordinateKey struct {
 func key(e, n, v string) coordinateKey { return coordinateKey{e, n, v} }
 
 func validateResponseShape(root *jsonconfig.Node, count int) error {
-	if root == nil || root.Kind != jsonconfig.KindObject || fieldAliases(root, fieldResults) {
+	if root == nil || root.Kind != jsonconfig.KindObject || root.Get(fieldError) != nil || fieldAliases(root, fieldResults, fieldError) {
 		return errors.New("invalid response")
 	}
 

@@ -53,6 +53,7 @@ func (p *plugin) claudeProjectMCP(e *entry, projects *jsonconfig.Node) {
 		return
 	}
 
+	activation := p.settingsActivation()
 	for i, project := range projects.Members {
 		if !p.b.step() {
 			return
@@ -60,8 +61,8 @@ func (p *plugin) claudeProjectMCP(e *entry, projects *jsonconfig.Node) {
 
 		if project.Value.Get(fieldMCPServers) != nil {
 			s := ref(e, project.Value.Span)
-			id := p.component(report.ComponentMCPConfig, e, activationUnknown, basisSettings, s, "project-mcp:"+strconv.Itoa(i))
-			p.servers(e, project.Value, report.ComponentMCPConfig, id, activationUnknown)
+			id := p.component(report.ComponentMCPConfig, e, activation, basisSettings, s, "project-mcp:"+strconv.Itoa(i))
+			p.servers(e, project.Value, report.ComponentMCPConfig, id, activation)
 		}
 	}
 }

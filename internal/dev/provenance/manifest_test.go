@@ -43,6 +43,7 @@ func TestGenerateVerifyAndSourceMutation(t *testing.T) {
 	for path, source := range files {
 		write(path, []byte(source))
 	}
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(root, "absent", "index"))
 	for _, args := range [][]string{
 		{"init", "-q"},
 		{"add", "."},
@@ -50,6 +51,10 @@ func TestGenerateVerifyAndSourceMutation(t *testing.T) {
 	} {
 		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Dir = root
+		cmd.Env = []string{
+			"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"),
+			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
+		}
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git fixture: %v: %s", err, output)
 		}
@@ -102,6 +107,7 @@ func TestGenerateVerifyAndSourceMutation(t *testing.T) {
 		Releasecheck: "release.json",
 		Comparison:   "comparison.json",
 	}
+	t.Setenv("GIT_DIR", filepath.Join(root, "unrelated.git"))
 	m, err := Generate(t.Context(), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +172,21 @@ func TestGenerateVerifyAndSourceMutation(t *testing.T) {
 	if err := Verify(context.Background(), root, m, Verification{Version: "other", InputMode: InputFile}); err == nil {
 		t.Fatal("foreign receipt accepted")
 	}
+
+	for _, path := range []string{"before.jsonl", "after.jsonl", "input.jsonl"} {
+		write(path, nil)
+	}
+
+	empty, err := Compare(t.Context(), root, "before.jsonl", "after.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	encode("comparison.json", empty)
+	encode("summary.json", summary{})
+	if _, err := Generate(t.Context(), opts); err == nil {
+		t.Fatal("generated a receipt with no measurements")
+	}
 }
 
 func TestRecordedVerificationNeedsEvidenceButNoSourceCheckout(t *testing.T) {
@@ -225,6 +246,12 @@ func TestVerificationBindsAccountingAndArtifactBytes(t *testing.T) {
 		}},
 		{name: "release-invalid-json", change: func(t *testing.T, f *verificationArtifacts) {
 			f.manifest.Releasecheck = f.writeBytes(t, "release.json", []byte(`{"passed":true`))
+		}},
+		{name: "release-ambiguous", change: func(t *testing.T, f *verificationArtifacts) {
+			f.manifest.Releasecheck = f.writeBytes(t, "release.json", []byte(`{"passed":false,"Passed":true,"selftest":{"passed":true,"version":"acceptance-fixture"}}`))
+		}},
+		{name: "summary-ambiguous", change: func(t *testing.T, f *verificationArtifacts) {
+			f.manifest.SummaryArtifact = f.writeBytes(t, "summary.json", []byte(`{"inputs":2,"inputs":1,"complete":1}`))
 		}},
 		{name: "comparison-unavailable", change: func(t *testing.T, f *verificationArtifacts) {
 			if err := os.Remove(filepath.Join(f.root, "comparison.json")); err != nil {

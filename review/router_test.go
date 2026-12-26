@@ -52,7 +52,7 @@ func TestExplicitModeRoutingWithoutFallback(t *testing.T) {
 	if e != nil || a != 1 {
 		t.Fatal(e)
 	}
-	for _, raw := range []string{`{"mode":"tool_execution"}`, `{"mode":"discovery","mode":"intent"}`} {
+	for _, raw := range []string{`{"mode":"tool_execution"}`, `{"mode":"discovery","MODE":"intent"}`, `{"mode":"discovery","mode":"intent"}`} {
 		if _, e := r.Complete(context.Background(), []byte(raw)); e == nil {
 			t.Fatal("invalid route accepted")
 		}
@@ -97,4 +97,26 @@ func (p routedProvider) Complete(context.Context, []byte) (review.Completion, er
 		return review.Completion{}, errors.New("fixture failure")
 	}
 	return review.Completion{Model: p.name}, nil
+}
+
+func TestRouterRetainsValidatedRouteIdentities(t *testing.T) {
+	provider := &routedProvider{name: "first"}
+	r, err := review.NewRouter(provider, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.name = "second"
+	if got := r.Routes()["discovery"].Model; got != "first" {
+		t.Fatalf("changed route identity without changing router digest: %s", got)
+	}
+}
+
+func TestRouterRejectsTypedNilProvider(t *testing.T) {
+	var missing *review.HTTPProvider
+	if _, err := review.NewRouter(missing, nil); err == nil {
+		t.Fatal("accepted missing default provider")
+	}
+	if _, err := review.NewRouter(routedProvider{name: "default"}, map[string]review.Provider{"intent": missing}); err == nil {
+		t.Fatal("accepted missing override")
+	}
 }

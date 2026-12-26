@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skarm/scout/baseline"
 	"github.com/skarm/scout/report"
@@ -328,8 +329,12 @@ func (o Options) normalized() (Options, error) {
 		o.ID = "strict-v1"
 	}
 
-	if len(o.ID) > maxPolicyIDBytes || o.FailAt.Rank() < 0 {
+	if len(o.ID) > maxPolicyIDBytes || !utf8.ValidString(o.ID) || o.FailAt.Rank() < 0 {
 		return Options{}, errors.New("invalid policy ID or blocking threshold")
+	}
+
+	if !utf8.ValidString(o.RepositoryPack) {
+		return Options{}, errors.New("invalid UTF-8 in repository pack")
 	}
 
 	if o.ApprovedSnapshotSHA256 != "" && !validPolicyDigest(report.SHA256DigestPrefix+o.ApprovedSnapshotSHA256) {

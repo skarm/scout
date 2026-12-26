@@ -32,6 +32,7 @@ func TestLibraryAllowlistIsExact(t *testing.T) {
 		{os: "darwin", lib: "/System/Library/Frameworks/Security.framework/Versions/A/Security", allowed: true},
 		{os: "windows", lib: "libc.so.6", allowed: false},
 		{os: "windows", lib: "KERNEL32.dll", allowed: true},
+		{os: "windows", lib: "\u212aERNEL32.dll", allowed: false},
 		{os: "windows", lib: "bcrypt.dll", allowed: true},
 		{os: "windows", lib: "BCryptPrimitives.dll", allowed: true},
 		{os: "windows", lib: "api-ms-win-core-synch-l1-2-0.dll", allowed: true},

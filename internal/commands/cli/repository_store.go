@@ -16,6 +16,7 @@ import (
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/distribution/attestation"
 	"github.com/skarm/scout/internal/distribution/repopack"
+	"github.com/skarm/scout/internal/textmatch"
 )
 
 const (
@@ -56,17 +57,49 @@ func readPackStore(path string, inputs []string) (packStore, error) {
 		return s, errors.New("invalid or missing operator package store")
 	}
 
-	maxVersion := 0
-	for _, e := range s.Events {
-		maxVersion = max(maxVersion, e.Version)
-	}
-
-	last := s.Events[len(s.Events)-1]
-	if s.Highest != maxVersion || last.Version != s.Current.Version || last.SHA256 != s.Current.SHA256 || last.Key != s.Current.Key {
+	if !s.consistentHistory() {
 		return s, errors.New("inconsistent package history")
 	}
 
 	return s, nil
+}
+
+// Replay the same version transitions as advance. A rollback restores the
+// preceding signed package without lowering the historical maximum.
+func (s *packStore) consistentHistory() bool {
+	var (
+		previous, current activationEvent
+		highest           int
+	)
+
+	for _, e := range s.Events {
+		if e.When <= 0 || !textmatch.LowerHex(e.SHA256, 2*sha256.Size) || !textmatch.LowerHex(e.Key, 2*sha256.Size) {
+			return false
+		}
+
+		switch e.Operation {
+		case "activate", "update":
+			if e.Version <= highest {
+				return false
+			}
+
+			highest = e.Version
+		case "rollback":
+			if e.Version >= current.Version || e.Version != previous.Version || e.SHA256 != previous.SHA256 || e.Key != previous.Key {
+				return false
+			}
+		default:
+			return false
+		}
+
+		previous, current = current, e
+	}
+
+	return highest == s.Highest && current.matches(s.Current) && previous.matches(s.Previous)
+}
+
+func (e activationEvent) matches(p storedPack) bool {
+	return e.Version == p.Version && e.SHA256 == p.SHA256 && e.Key == p.Key
 }
 
 func (p *packSelection) selected(s storedPack) ([]byte, error) {

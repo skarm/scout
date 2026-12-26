@@ -154,7 +154,7 @@ func (a *Assessment) NeedsReview() bool {
 	return a.OmittedReview > 0
 }
 
-func writeAssessment(b *strings.Builder, a *Assessment) {
+func writeAssessment(b *strings.Builder, a *Assessment, literal func(string) string) {
 	if a == nil {
 		return
 	}
@@ -162,11 +162,16 @@ func writeAssessment(b *strings.Builder, a *Assessment) {
 	if len(a.Gaps) > 0 || a.Omitted > 0 {
 		_, _ = fmt.Fprintf(b, "Unresolved analysis obligations: %d (%d details omitted)\n", len(a.Gaps)+a.Omitted, a.Omitted+max(0, len(a.Gaps)-10))
 		for _, g := range a.Gaps[:min(len(a.Gaps), 10)] {
-			_, _ = fmt.Fprintf(b, "  %q %q %q [%d,%d)\n", g.Area, g.Reason, mdCode(g.Path), g.Start, g.End)
+			_, _ = fmt.Fprintf(b, "  %s %s %s [%d,%d)\n", literal(g.Area), literal(g.Reason), literal(g.Path), g.Start, g.End)
 		}
 	}
 
 	if len(a.Disabled) > 0 {
-		_, _ = fmt.Fprintf(b, "Unselected checks: %q\n", a.Disabled)
+		checks := make([]string, len(a.Disabled))
+		for i, id := range a.Disabled {
+			checks[i] = literal(id)
+		}
+
+		_, _ = fmt.Fprintf(b, "Unselected checks: %s\n", checks)
 	}
 }

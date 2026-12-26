@@ -119,6 +119,10 @@ func TestParsedPythonPackageSourceFormats(t *testing.T) {
 			text:  "[[package]]\nname = 'a'\nsource = { registry = 'https://pypi.org/simple' }\n",
 			count: 0,
 		},
+		{name: "uv-also-git", path: "uv.lock", text: "[[package]]\nname = 'a'\nsource = { registry='https://pypi.org/simple',git='https://private.invalid/repo' }\n", count: 1},
+		{name: "uv-also-url", path: "uv.lock", text: "[[package]]\nname = 'a'\nsource = { registry='https://pypi.org/simple',url='https://private.invalid/simple' }\n", count: 1},
+		{name: "poetry-also-registry", path: "poetry.lock", text: "[[package]]\nname = 'a'\nsource = { registry='https://pypi.org/simple',url='https://private.invalid/simple' }\n", count: 1},
+		{name: "poetry-default", path: "poetry.lock", text: "[[package]]\nname = 'a'\nsource = { type='legacy',url='https://pypi.org/simple' }\n", count: 0},
 		{name: "uv-no-source", path: "uv.lock", text: "[[package]]\nname = 'a'\n", count: 0},
 		{
 			name:  "poetry-url",

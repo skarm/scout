@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -125,4 +126,38 @@ func TestCollectionPreservesDownloadResponseBudget(t *testing.T) {
 func collectionFixture(content string) evaluation.CollectionManifest {
 	hash := sha256.Sum256([]byte(content))
 	return evaluation.CollectionManifest{Schema: "scout.corpus-sources/v1", Kind: "external_unreviewed_corpus", Sources: []evaluation.Source{{ID: "fixture", Origin: "fixture:source", Revision: "fixture-revision", License: "MIT", LabelReview: "Pending independent review; synthetic test fixture only."}}, Cases: []evaluation.CollectionCase{{ID: "fixture", Category: "docs", Label: "ambiguous", SourceID: "fixture", Split: "holdout", Files: []evaluation.CollectionFile{{Path: "SKILL.md", Local: "source.md", SHA256: hex.EncodeToString(hash[:])}}}}}
+}
+
+func TestCollectionResolvesLocalTraversalInOrder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix path traversal semantics")
+	}
+
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "actual", "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("actual/child", filepath.Join(root, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	const content = "pinned source"
+
+	path := filepath.Join(root, "actual", "source.md")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, local := range []string{"link/../source.md", root + "/link/../source.md"} {
+		manifest := collectionFixture(content)
+		manifest.Cases[0].Files[0].Local = local
+		_, inputs, err := evaluation.Collect(t.Context(), manifest, root, fetch.DefaultOptions())
+		if err != nil || len(inputs) != 1 || inputs[0] != want {
+			t.Fatalf("collect %q: inputs=%v, err=%v", local, inputs, err)
+		}
+	}
 }

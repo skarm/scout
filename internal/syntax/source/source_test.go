@@ -207,7 +207,8 @@ func TestIndexCoordinatesAcrossLongUnicodeLines(t *testing.T) {
 }
 
 func TestSparseIndexBoundaries(t *testing.T) {
-	text := strings.Repeat("α\r\n", 200) + "end"
+	// Every 256 four-byte lines land exactly on a 1024-byte checkpoint.
+	text := strings.Repeat("α\r\n", 768) + "end"
 	index := source.NewIndex(text)
 	for offset := 0; offset <= len(text); offset++ {
 		if offset < len(text) && !utf8.RuneStart(text[offset]) {

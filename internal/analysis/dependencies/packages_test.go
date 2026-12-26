@@ -244,6 +244,69 @@ func pipfileDeclarations(text string) report.DependencyReport {
 	return dependencies.Collect(ctx, docs)
 }
 
+func TestRequirementCommentsPreserveSpecAndEvidence(t *testing.T) {
+	digest := func(line string) string {
+		t.Helper()
+		file := artifact.NewFile("requirements.txt", []byte("\ufeff"+line+"\r\n"), false)
+		got := dependencies.Collect(t.Context(), document.PrepareAll(t.Context(), []artifact.File{file}))
+		if len(got.Manifests) != 1 || got.Manifests[0].ParserVersion != "3" {
+			t.Fatalf("unexpected requirements parser: %+v", got.Manifests)
+		}
+		if len(got.Declarations) != 1 || got.Declarations[0].DeclarationSHA256 == "" {
+			t.Fatalf("missing declaration for %q: %+v", line, got)
+		}
+		ref := got.Declarations[0].Source
+		if ref.ByteStart != len("\ufeff") || ref.ByteEnd != len(file.Content()) {
+			t.Fatalf("lost physical span for %q: %+v", line, ref)
+		}
+		return got.Declarations[0].DeclarationSHA256
+	}
+
+	const exact = "sample==1.2.3"
+	if digest(exact) != digest(exact+" # note; @ other") {
+		t.Error("comment changed exact declaration")
+	}
+	if digest(exact+"#suffix") == digest(exact+"#other") {
+		t.Error("attached suffix lost from specification")
+	}
+	const direct = "sample @ https://example.invalid/a#sha256=abc"
+	if digest(direct) != digest(direct+"\t# note") || digest(direct) == digest(direct+"d") {
+		t.Error("comment and URL fragment not distinguished")
+	}
+}
+
+func TestRequirementContinuationIsNotADeclaration(t *testing.T) {
+	for _, prefix := range []string{
+		"-i https://pypi.org/simple # note\\\n",
+		"other==1 # note\\\r\n",
+		"other==1 # note\\\rmore\\\r",
+		"other\\\n",
+	} {
+		file := artifact.NewFile("requirements.txt", []byte(prefix+"sample==1.2.3\n"), false)
+		got := dependencies.Collect(t.Context(), document.PrepareAll(t.Context(), []artifact.File{file}))
+		if len(got.Manifests) != 1 || got.Manifests[0].Status != report.OutcomePartial || len(got.Declarations) != 0 {
+			t.Errorf("continuation %q: %+v", prefix, got)
+		}
+	}
+}
+
+func TestRequirementLinesPreserveActiveSourceEvidence(t *testing.T) {
+	const prefix = "other==1 # note\\\n--index-url ignored\\\n--find-links ignored\n\\\n"
+	const flag = "-i https://private.invalid/simple"
+	for span, line := range dependencies.RequirementLines(prefix + flag + "\n") {
+		if span.Start == len(prefix) {
+			if line != flag || span.End != len(prefix)+len(flag)+1 {
+				t.Fatalf("active flag %q at %+v", line, span)
+			}
+			return
+		}
+		if strings.Contains(line, "ignored") {
+			t.Fatalf("comment exposed a source flag: %q", line)
+		}
+	}
+	t.Fatal("lost active source flag")
+}
+
 func TestRequirementsSourcesConstrainPublicAdvisories(t *testing.T) {
 	config := scantest.DefaultConfig()
 	options := osv.DefaultOptions()
@@ -265,6 +328,15 @@ func TestRequirementsSourcesConstrainPublicAdvisories(t *testing.T) {
 		exact      bool
 	}{
 		{"no override", "sample==1.2.3\n", true},
+		{"inline comment", "sample==1.2.3 # note; @ other\n", true},
+		{"tab comment", "sample==1.2.3\t# note\n", true},
+		{"nonbreaking space comment", "sample==1.2.3\u00a0# note\n", true},
+		{"attached hash", "sample==1.2.3#suffix\n", false},
+		{"continued comment hides reset", "-i https://private.invalid/simple\nother==1 # note\\\n-i https://pypi.org/simple\nsample==1.2.3\n", false},
+		{"full line comment", "  # note\\\nsample==1.2.3\n", true},
+		{"continued hash", "other==1 \\\n --hash=sha256:abc\nsample==1.2.3\n", true},
+		{"continued option prefix", "\\\n-i https://private.invalid/simple\nsample==1.2.3\n", false},
+		{"continued index line", "-i https://pypi.org/simple # note\\\nignored\nsample==1.2.3\n", false},
 		{"comment", "# --index-url https://private.invalid/simple\nsample==1.2.3\n", true},
 		{"public", "--index-url https://pypi.org/simple\nsample==1.2.3\n", true},
 		{"public extra", "--extra-index-url=https://pypi.org/simple/\nsample==1.2.3\n", true},
@@ -402,6 +474,24 @@ func TestLocalIntegrity(t *testing.T) {
 		r := dependencies.Collect(t.Context(), docs)
 		if len(r.Declarations) != 1 || r.Declarations[0].IntegrityStatus != tc.status {
 			t.Fatalf("%+v", r)
+		}
+	}
+}
+
+func TestInvalidPythonNamesDoNotBecomeAdvisoryCoordinates(t *testing.T) {
+	for _, tc := range []struct{ name, text string }{
+		{"requirements.txt", "sample-==1.0\nGood_Name==1.0\n"},
+		{"Pipfile.lock", `{"default":{"group/sample":{"version":"==1.0"},"Good_Name":{"version":"==1.0"}}}`},
+		{"Pipfile.lock", `{"default":{"Kit":{"version":"==2.0"},"Good_Name":{"version":"==1.0"}}}`},
+	} {
+		docs := document.PrepareAll(t.Context(), []artifact.File{artifact.NewFile(tc.name, []byte(tc.text), false)})
+		got := dependencies.Collect(t.Context(), docs)
+		if len(got.Manifests) != 1 || got.Manifests[0].Status != report.OutcomePartial || len(got.Declarations) != 1 || got.Declarations[0].Module != "good-name" {
+			t.Fatalf("%s: expected partial inventory with only good-name, got %+v", tc.name, got)
+		}
+		good := got.Declarations[0]
+		if good.DeclaredVersion != "1.0" || !strings.Contains(tc.text[good.Source.ByteStart:good.Source.ByteEnd], "==1.0") {
+			t.Errorf("%s: lost valid declaration evidence: %+v", tc.name, good)
 		}
 	}
 }

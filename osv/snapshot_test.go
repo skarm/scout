@@ -304,3 +304,77 @@ func TestSnapshotCancellationDuringLastMember(t *testing.T) {
 		t.Fatalf("snapshot returned=%t, error=%v", db != nil, err)
 	}
 }
+
+func TestSnapshotShortReadPreservesEvidenceWithoutCertifyingCoverage(t *testing.T) {
+	const entry = `{"id":"NPM-test","affected":[{"package":{"ecosystem":"npm","name":"a"},"versions":["1.0.0"]}]}`
+	archive := snapshotZIP(t, "NPM-test", entry)
+	size := archive.Size
+	deps := report.DependencyReport{Declarations: []report.Dependency{
+		snapshotDependency("a", report.EcosystemNPM, "a", "1.0.0"),
+	}}
+	var digest string
+	for _, tc := range []struct {
+		size   int64
+		want   report.Completeness
+		status string
+	}{
+		{size, report.Complete, report.OutcomeSnapshot},
+		{size + 1, report.Partial, "snapshot_incomplete"},
+	} {
+		archive.Size = tc.size
+		db, err := osv.LoadSnapshot(t.Context(), map[string]osv.SnapshotArchive{report.EcosystemNPM: archive})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := osv.DefaultOptions()
+		o.Enabled, o.Snapshot = true, db
+		r, err := osv.Check(t.Context(), deps, o, time.Now())
+		if err != nil || len(r.Snapshots) != 1 || len(r.Queries) != 1 || len(r.Matches) != 1 || r.Matches[0].ID != "NPM-test" {
+			t.Fatalf("lost snapshot evidence: %+v, %v", r, err)
+		}
+		s := r.Snapshots[0]
+		if s.Bytes != size || s.Complete != (tc.want == report.Complete) || r.Completeness != tc.want || r.Queries[0].Status != tc.status {
+			t.Fatalf("declared %d, actual %d: snapshot=%+v result=%s status=%s", tc.size, size, s, r.Completeness, r.Queries[0].Status)
+		}
+		if s.SHA256 == "" || digest != "" && s.SHA256 != digest {
+			t.Fatal("snapshot digest changed for identical bytes")
+		}
+		digest = s.SHA256
+	}
+
+	archive.Reader = bytes.NewReader(nil)
+	if db, err := osv.LoadSnapshot(t.Context(), map[string]osv.SnapshotArchive{report.EcosystemNPM: archive}); db != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("empty snapshot returned=%t, error=%v", db != nil, err)
+	}
+}
+
+func TestOnlineDetailsRequireUnambiguousCompatibleRevision(t *testing.T) {
+	const modified = "2026-10-28T00:00:00Z"
+	for _, tc := range []struct {
+		name, detail, want string
+	}{
+		{"same instant", `{"id":"OSV-demo","modified":"2026-10-28T01:00:00+01:00","summary":"ok"}`, "ok"},
+		{"different revision", `{"id":"OSV-demo","modified":"2026-10-29T00:00:00Z","summary":"other"}`, ""},
+		{"ambiguous", `{"id":"OSV-demo","summary":"first","summary":"second"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/querybatch" {
+					_, _ = io.WriteString(w, `{"results":[{"vulns":[{"id":"OSV-demo","modified":"`+modified+`"}]}]}`)
+					return
+				}
+				_, _ = io.WriteString(w, tc.detail)
+			}))
+			defer server.Close()
+			o := osv.DefaultOptions()
+			o.Enabled, o.AllowNetwork, o.AllowLoopback = true, true, true
+			o.Endpoint = server.URL + "/v1/querybatch"
+			got, err := osv.Check(t.Context(), report.DependencyReport{Declarations: []report.Dependency{
+				snapshotDependency("first", report.EcosystemNPM, "example", "1.0.0"),
+			}}, o, time.Now())
+			if err != nil || len(got.Matches) != 1 || got.Matches[0].ID != "OSV-demo" || got.Matches[0].DatabaseModified != modified || got.Matches[0].Summary != tc.want {
+				t.Fatalf("unexpected advisory metadata: %+v, %v", got.Matches, err)
+			}
+		})
+	}
+}

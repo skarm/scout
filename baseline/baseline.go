@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/report"
@@ -161,7 +162,8 @@ func knownFields(node *jsonconfig.Node, fields ...string) bool {
 	}
 
 	for _, member := range node.Members {
-		if !slices.Contains(fields, member.Key) {
+		// A null scalar would silently become a zero value, removing optional restrictions.
+		if member.Value.Kind == jsonconfig.KindNull || !slices.Contains(fields, member.Key) {
 			return false
 		}
 	}
@@ -266,9 +268,16 @@ func Apply(r report.Analysis, d Document, now time.Time, allowGlobs bool) (Resul
 	used := make([]bool, len(d.Entries))
 	index := indexApprovals(d.Entries, now, &out)
 
+	// Suppressions identify an occurrence by target and finding ID. A
+	// repeated ID within this target cannot be attributed unambiguously.
+	occurrences := make(map[string]int, len(r.Findings))
+	for _, f := range r.Findings {
+		occurrences[f.ID]++
+	}
+
 	for _, f := range r.Findings {
 		found := index.find(d.Entries, f, Fingerprint(r, f))
-		if found < 0 {
+		if found < 0 || occurrences[f.ID] != 1 {
 			active = append(active, f)
 			continue
 		}
@@ -320,11 +329,15 @@ func validateHeader(d Document) error {
 		return errors.New("invalid baseline header or entry limit")
 	}
 
+	if !utf8.ValidString(d.EngineVersion) || !utf8.ValidString(d.Profile) {
+		return errors.New("invalid UTF-8 in baseline identity")
+	}
+
 	return nil
 }
 
 func validateEntry(e Entry) error {
-	if strings.TrimSpace(e.Reason) == "" || len(e.Reason) > maxReasonBytes {
+	if len(e.Reason) > maxReasonBytes || !utf8.ValidString(e.Reason) || strings.TrimSpace(e.Reason) == "" {
 		return fmt.Errorf("baseline reason required (1..%d bytes)", maxReasonBytes)
 	}
 
@@ -356,7 +369,7 @@ func validateGlob(e Entry) error {
 	}
 
 	for _, g := range []string{e.RuleID, e.PathGlob, e.MessageGlob} {
-		if _, err := path.Match(g, ""); err != nil {
+		if _, err := path.Match(g, ""); err != nil || !utf8.ValidString(g) {
 			return errors.New("invalid baseline glob")
 		}
 	}

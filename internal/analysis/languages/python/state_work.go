@@ -62,7 +62,7 @@ func (w *pyWalker) handlerOrigins(value pyValue) pyValue {
 		return pyValue{}
 	}
 
-	return pyHandlerOriginsWithin(value, 0, map[*pyInstance]bool{}, w.stateWork())
+	return pyHandlerOriginsWithin(value, 0, new(visitDepths[*pyInstance]), w.stateWork())
 }
 
 // These callers own a new call/definition scope and do not evaluate or publish
@@ -97,6 +97,7 @@ func (w *pyWalker) forkState(original *pyState) *pyState {
 }
 
 type pyMerge struct {
+	depths visitDepths[pyMeaning]
 	values map[pyValuePair]pyValue
 	work   *pyStateWork
 }

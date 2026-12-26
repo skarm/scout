@@ -74,7 +74,8 @@ func validateModule(ctx context.Context, f *modfile.File) error {
 		return &Error{Code: codeInvalidModulePath}
 	}
 
-	if len(f.Require)+len(f.Replace)+len(f.Exclude)+len(f.Retract) > maxDirectives {
+	directives := len(f.Require) + len(f.Replace) + len(f.Exclude) + len(f.Retract) + len(f.Tool) + len(f.Ignore) + len(f.Godebug)
+	if directives > maxDirectives {
 		return &Error{Code: codeNodeLimit}
 	}
 

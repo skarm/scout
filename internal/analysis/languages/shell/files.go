@@ -214,7 +214,7 @@ func (a *shellWalk) copyFile(s *shellState, args []shellValue, move bool) {
 	}
 }
 
-func (a *shellWalk) fileExecution(c *shellsyntax.Command, s *shellState, name string, args []shellValue) {
+func (a *shellWalk) fileExecution(c *shellsyntax.Command, s *shellState, name string, head shellValue, args []shellValue) {
 	var file shellValue
 
 	switch name {
@@ -229,14 +229,7 @@ func (a *shellWalk) fileExecution(c *shellsyntax.Command, s *shellState, name st
 			file = args[0]
 		}
 	default:
-		// The invocation basename is a candidate; retain the original path.
-		for _, w := range c.Words {
-			v := a.word(w, s)
-			if v.known && path.Base(v.text) == name {
-				file = v
-				break
-			}
-		}
+		file = head
 	}
 
 	if origin := s.fileOrigin(file); origin != nil {

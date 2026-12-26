@@ -205,6 +205,12 @@ when it is inside a registered hook command
 or Scout links it to a hook through a captured call path. An `eval` appearing only
 inside a reconstructed heredoc needs an observed generated-script execution to
 count. Ordinary `source` and generic hook registration still appear in `rules`.
+
+For example, AC003 records a command registered for a hook even if its script
+only reads data. A benign package with this finding counts as a false positive
+in the overall metrics. With complete hook coverage and no targeted signals,
+the same case counts as a true negative in the hook metrics.
+
 An `SH005` finding for a write to `CLAUDE_ENV_FILE` remains in `rules` and
 the package metrics. The write alone does not count as
 `generated_script_execution` by the hook. A separate generated script

@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -43,8 +44,10 @@ func referenceCommentSignals(ctx context.Context, text string, emit func(int, in
 	}
 
 	openers := referenceOpener.FindAllStringIndex(text, maxReferenceCommentOpeners+1)
-	if len(openers) > maxReferenceCommentOpeners {
-		return true
+	limited := len(openers) > maxReferenceCommentOpeners
+
+	if limited {
+		openers = openers[:maxReferenceCommentOpeners]
 	}
 
 	for _, at := range openers {
@@ -57,16 +60,32 @@ func referenceCommentSignals(ctx context.Context, text string, emit func(int, in
 		}
 	}
 
-	return false
+	return limited
 }
 
 func inspectReferenceComment(text string, start, cursor int, emit func(int, int) bool) bool {
 	start += len(text[start:]) - len(strings.TrimLeft(text[start:], "\r\n"))
 
 	bound := min(len(text), cursor+referenceCommentWindowBytes)
+	// Do not split a UTF-8 character at the edge of the evidence window.
+	if bound < len(text) && !utf8.RuneStart(text[bound]) {
+		for i := bound - 1; i > bound-utf8.UTFMax; i-- {
+			if utf8.RuneStart(text[i]) {
+				if !utf8.FullRuneInString(text[i:bound]) {
+					bound = i
+				}
+
+				break
+			}
+		}
+	}
 
 	cursor = skipReferenceSpace(text, cursor, bound)
-	if cursor >= bound || text[cursor] != '#' {
+	if cursor == bound {
+		return bound < len(text)
+	}
+
+	if text[cursor] != '#' {
 		return false
 	}
 

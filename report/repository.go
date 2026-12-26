@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"unicode/utf8"
 )
 
 const (
@@ -193,6 +194,10 @@ func validateRepository(run Run) error {
 	plan := run.Plan.Repository
 	if plan != nil && (plan.Adapter != RepositoryAdapter || plan.Version != RepositoryVersion) {
 		return errors.New("unknown repository contract")
+	}
+
+	if plan != nil && (len(plan.Project) > MaxRepositoryProjectBytes || !utf8.ValidString(plan.Project)) {
+		return errors.New("invalid repository project identity")
 	}
 
 	for _, t := range run.Targets {

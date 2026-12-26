@@ -157,7 +157,7 @@ func collectSchemaChildren(ctx context.Context, member jsonconfig.Member, base *
 	n := member.Value
 	switch member.Key {
 	case "$defs", "definitions", "properties", "patternProperties", "dependentSchemas":
-		if n.Kind != jsonconfig.KindObject {
+		if n == nil || n.Kind != jsonconfig.KindObject {
 			return errors.New("MCP schema map shape is unsupported")
 		}
 
@@ -167,7 +167,7 @@ func collectSchemaChildren(ctx context.Context, member jsonconfig.Member, base *
 			}
 		}
 	case "allOf", "anyOf", "oneOf", "prefixItems":
-		if n.Kind != jsonconfig.KindArray {
+		if n == nil || n.Kind != jsonconfig.KindArray {
 			return errors.New("MCP schema array shape is unsupported")
 		}
 

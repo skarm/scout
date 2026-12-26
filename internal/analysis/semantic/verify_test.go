@@ -2,7 +2,6 @@ package semantic_test
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -237,7 +236,7 @@ func TestProposalModeRejectsStaticNamespaceAndWrongProtocol(t *testing.T) {
 		t.Fatal(code)
 	}
 	// The protocol version is mirrored by the actual HTTP JSON Schema.
-	b, _ := json.Marshal(review.ResponseSchema())
+	b := encoded(t, review.ResponseSchema())
 	if !strings.Contains(string(b), `"enum":["`+review.ProtocolVersion+`"]`) {
 		t.Fatal("old HTTP schema")
 	}

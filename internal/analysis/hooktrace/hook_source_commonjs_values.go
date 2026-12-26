@@ -152,21 +152,28 @@ func nodeHookJoin(base, suffix string) string {
 		return ""
 	}
 
+	// The base comes from path.Dir or a previous join. Check traversal
+	// before path.Join cleans away any attempt to climb above the root.
+	depth := strings.Count(strings.TrimPrefix(base, "/"), "/")
+	if base != "/" {
+		depth++
+	}
+
 	for part := range strings.SplitSeq(suffix, "/") {
 		switch part {
 		case "", ".":
 		case "..":
-			if base == "/" {
+			if depth == 0 {
 				return ""
 			}
 
-			base = path.Dir(base)
+			depth--
 		default:
-			base = path.Join(base, part)
+			depth++
 		}
 	}
 
-	return base
+	return path.Join(base, suffix)
 }
 
 func (w *nodeHookWalk) moduleMember(m nodeHookModule, n *scriptsyntax.Node, bindings nodeHookBindings, module, name string) bool {
@@ -210,7 +217,7 @@ func (w *nodeHookWalk) pathReturn(m nodeHookModule, callee nodeHookValue, arg no
 		}
 
 		if n.Kind == scriptsyntax.KindLexicalDeclaration && m.text(n.Child(scriptsyntax.FieldKind)) == "const" {
-			w.declare(m, n, bindings, depth)
+			w.declare(m, n, bindings, depth, nil)
 			continue
 		}
 

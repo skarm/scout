@@ -387,3 +387,113 @@ func TestBindingBranchIsolation(t *testing.T) {
 		t.Fatal("failed copy changed parent or left branch active")
 	}
 }
+
+func TestLocalDeclarationsStopOnBindingCopyFailure(t *testing.T) {
+	tree, err := shellsyntax.ParseDeclarations(t.Context(), "local first=1 second=2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"declaration", "loop"} {
+		t.Run(mode, func(t *testing.T) {
+			work := &analysisbudget.Sequence{Context: t.Context(), Limit: 8}
+			parent := hookSourceState{work: work, locals: map[string]hookSourceLocal{}, explicitBash: true}
+			parent.bindValue("first", "old", true)
+			state := parent.clone()
+			work.Limit = work.Used()
+			if mode == "loop" {
+				effects := hookLoopEffects{writes: []string{"first"}, locals: []string{"second"}}
+				effects.forgetWrites(&state)
+			} else {
+				walk := hookSourceWalk{trace: &Tracer{work: work}}
+				walk.bindLocals(tree.Statements[0].Commands[0], &state)
+			}
+			if !work.Stopped() || !state.traceBlocked || state.locals != nil || parent.vars["first"] != "old" || len(parent.locals) != 0 {
+				t.Fatal("a refused binding copy must block the child and preserve the parent")
+			}
+		})
+	}
+}
+
+func TestLocalBudgetCountsDistinctBindings(t *testing.T) {
+	work := &analysisbudget.Sequence{Context: t.Context(), Limit: 4096}
+	walk := hookSourceWalk{trace: &Tracer{work: work}}
+	state := hookSourceState{work: work, locals: map[string]hookSourceLocal{}, explicitBash: true}
+	for i := range maxHookLocals {
+		state.locals[fmt.Sprintf("local%d", i)] = hookSourceLocal{}
+	}
+
+	state.bindValue("local0", "previous", true)
+
+	parse := func(text string) *shellsyntax.File {
+		t.Helper()
+
+		tree, err := shellsyntax.ParseDeclarations(t.Context(), text)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return tree
+	}
+
+	cmd := parse("local local0=new").Statements[0].Commands[0]
+	if !walk.bindLocals(cmd, &state) || state.vars["local0"] != "new" || len(state.locals) != maxHookLocals {
+		t.Error("existing local could not be replaced at capacity")
+	}
+
+	if !walk.hookReadLoopWrites(parse("local local0"), &hookLoopEffects{}, state, "") {
+		t.Error("loop lost a local redeclared at capacity")
+	}
+
+	before := state.vars["local0"]
+	cmd = parse("local local0=lost extra=1").Statements[0].Commands[0]
+	if walk.bindLocals(cmd, &state) || state.vars["local0"] != before || len(state.locals) != maxHookLocals {
+		t.Error("overflow should not publish partial assignments")
+	}
+
+	delete(state.locals, "local1")
+	if !walk.hookReadLoopWrites(parse("local fresh\nlocal fresh"), &hookLoopEffects{}, state, "") {
+		t.Error("loop counted a repeated declaration twice")
+	}
+
+	if walk.hookReadLoopWrites(parse("local fresh\nlocal extra"), &hookLoopEffects{}, state, "") {
+		t.Error("loop exceeded the binding budget")
+	}
+}
+
+func TestLocalJoinBudget(t *testing.T) {
+	work := &analysisbudget.Sequence{Context: t.Context(), Limit: 4096}
+	left := hookSourceState{work: work, locals: map[string]hookSourceLocal{}}
+	right := hookSourceState{work: work, locals: map[string]hookSourceLocal{}}
+	for i := range maxHookLocals {
+		left.locals[fmt.Sprintf("local%d", i)] = hookSourceLocal{}
+	}
+
+	right.locals["local0"] = hookSourceLocal{}
+	if joined := left.clone().join(right.clone()); joined.lookupUnknown || len(joined.locals) != maxHookLocals || joined.locals["local0"].maybe {
+		t.Fatal("join rejected a shared binding at capacity")
+	}
+
+	right.locals["extra"] = hookSourceLocal{}
+	for _, joined := range []hookSourceState{left.clone().join(right.clone()), right.clone().join(left.clone())} {
+		if !joined.lookupUnknown || joined.locals != nil {
+			t.Errorf("join retained %d locals after overflow", len(joined.locals))
+		}
+	}
+}
+
+func TestDiagnosticLimitCountsDistinctGaps(t *testing.T) {
+	limits := 0
+	trace := New(&analysisbudget.Sequence{}, report.ShellHookRoot{}, 1, func() { limits++ })
+	walk := hookSourceWalk{trace: trace}
+	first := report.SourceRef{Path: "one.sh"}
+	walk.gap(first, "missing", "not captured")
+	walk.gap(first, "missing", "not captured")
+	if gaps := trace.Sources().Diagnostics; limits != 0 || len(gaps) != 1 || gaps[0].Path != first.Path {
+		t.Fatalf("duplicate gap: limits=%d diagnostics=%+v", limits, gaps)
+	}
+
+	walk.gap(report.SourceRef{Path: "two.sh"}, "missing", "not captured")
+	if gaps := trace.Sources().Diagnostics; limits != 1 || len(gaps) != 1 || gaps[0].Path != first.Path {
+		t.Fatalf("distinct gap: limits=%d diagnostics=%+v", limits, gaps)
+	}
+}

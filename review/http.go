@@ -128,10 +128,10 @@ type chatChoice struct {
 	} `json:"message"`
 }
 
-// NewHTTP validates an explicit endpoint and creates a bounded Chat
-// Completions transport without sending a request.
 const maxHTTPStatusCode = 599
 
+// NewHTTP validates an explicit endpoint and creates a bounded Chat
+// Completions transport without sending a request.
 func NewHTTP(o HTTPOptions) (*HTTPProvider, error) {
 	u, err := validateHTTPOptions(o)
 	if err != nil {
@@ -151,7 +151,7 @@ func ErrorCode(err error) string {
 		return "timeout"
 	}
 
-	if e, ok := errors.AsType[*TransportError](err); ok {
+	if e, ok := errors.AsType[*TransportError](err); ok && e != nil {
 		switch e.Code {
 		case codeHTTPStatus:
 			if e.Status >= http.StatusContinue && e.Status <= maxHTTPStatusCode {
@@ -336,7 +336,7 @@ func validateHTTPOptions(o HTTPOptions) (*url.URL, error) {
 		return nil, transportError(err.Error())
 	}
 
-	if len(o.Endpoint) > maxProviderEndpointBytes || !credentialBytes(o.APIKey, 0) {
+	if len(o.Endpoint) > maxProviderEndpointBytes || !validHeaderCredential(o.APIKey) {
 		return nil, transportError(codeInvalidEndpointOrAuthentication)
 	}
 

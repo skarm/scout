@@ -108,7 +108,7 @@ func validateResponseHeaders(resp *http.Response, maxBytes int) error {
 	}
 
 	media, _, err := mime.ParseMediaType(resp.Header.Get(netpolicy.HeaderContentType))
-	if err != nil || media != netpolicy.JSONMediaType {
+	if len(resp.Header.Values(netpolicy.HeaderContentType)) != 1 || err != nil || media != netpolicy.JSONMediaType {
 		return transportError(codeContentType)
 	}
 

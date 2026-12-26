@@ -55,3 +55,31 @@ func TestRepositoryRecordRejectsMalformedDeclarationDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalBindsBothCurrentRecords(t *testing.T) {
+	var d report.Document
+	d.Run.Plan.Repository = &report.RepositoryPlan{Adapter: report.RepositoryAdapter, Scope: "full", Project: "fixture"}
+	d.Run.Targets = []report.TargetResult{{}}
+	d.Run.State = report.RunComplete
+	d.Evaluation.Decision = report.Allow
+	d.Evaluation.Reasons = []string{"policy_allowed"}
+	candidate := repostate.Candidate(d)
+	approved, err := candidate.Approve(candidate.Digest, candidate)
+	if err != nil || !approved.Approved || approved.Digest == candidate.Digest {
+		t.Fatalf("unchanged candidate should produce a distinct approval: %v", err)
+	}
+
+	changed := candidate
+	changed.Project = "other"
+	if _, err := changed.Approve(candidate.Digest, candidate); err == nil {
+		t.Error("approved a modified stored record")
+	}
+	if _, err := candidate.Approve(candidate.Digest, changed); err == nil {
+		t.Error("approved despite a modified fresh record")
+	}
+
+	candidate.Digest = ""
+	if _, err := candidate.Approve("", candidate); err == nil {
+		t.Error("approved without a digest")
+	}
+}

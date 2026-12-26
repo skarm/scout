@@ -426,7 +426,7 @@ func (p *plugin) linkTracedHook(e *entry, h *jsonconfig.Node, event, matcher, id
 
 		if file {
 			for _, traced := range paths {
-				if target := p.ns.entries[traced.Target]; len(traced.Steps) == 1 && target != nil {
+				if target := p.ns.byPath[traced.Target]; len(traced.Steps) == 1 && target != nil {
 					p.capturedHandler(id, target, activation, s)
 					p.reference(id, referenceKindRuntime, report.ReferenceUnresolved, report.ReferenceReasonRuntimeNotMaterialized, "", s)
 
@@ -481,15 +481,27 @@ func (p *plugin) hookPrompt(e *entry, h *jsonconfig.Node, id, activation string,
 	p.reference(id, referenceKindHookBehavior, report.ReferenceUnresolved, reasonSemanticOrToolResolutionUnavailable, "", s)
 }
 
+// A captured settings file does not establish activation for the selected
+// host, but an inactive profile also rules out its settings.
+func (p *plugin) settingsActivation() string {
+	if p.activation == activationInactiveForProfile {
+		return activationInactiveForProfile
+	}
+
+	return activationUnknown
+}
+
 func (p *plugin) settings(e *entry, n *jsonconfig.Node, parent string) {
 	state := p.b.hooks[e.Meta.Path]
 	if state.Uncertain {
 		p.issue(issuePluginHookDisableUnverified, e.Meta.Path, report.OutcomePartial)
 	}
 
+	activation := p.settingsActivation()
+
 	off := state.Disabled
 	if n.Get(fieldHooks) != nil && !off {
-		p.hooks(e, n, parent, activationUnknown)
+		p.hooks(e, n, parent, activation)
 	}
 
 	for key := range strings.FieldsSeq("apiKeyHelper awsAuthRefresh awsCredentialExport gcpAuthRefresh otelHeadersHelper statusLine fileSuggestion") {
@@ -503,9 +515,9 @@ func (p *plugin) settings(e *entry, n *jsonconfig.Node, parent string) {
 			continue
 		}
 
-		id := p.component(componentSettingsCommand, e, activationUnknown, basisSettings, ref(e, value.Span), key)
-		p.b.edge(parent, id, relationRegisters, basisSettings, activationUnknown, ref(e, value.Span))
-		p.settingsCommand(e, value, id)
+		id := p.component(componentSettingsCommand, e, activation, basisSettings, ref(e, value.Span), key)
+		p.b.edge(parent, id, relationRegisters, basisSettings, activation, ref(e, value.Span))
+		p.settingsCommand(e, value, id, activation)
 	}
 }
 
@@ -530,14 +542,14 @@ func settingsCommandValue(value *jsonconfig.Node, key string, off bool) (*jsonco
 	return value, true
 }
 
-func (p *plugin) settingsCommand(e *entry, value *jsonconfig.Node, id string) {
+func (p *plugin) settingsCommand(e *entry, value *jsonconfig.Node, id, activation string) {
 	if text, ok := value.Text(); ok {
-		p.command(id, text, nil, false, ref(e, value.Span), activationUnknown, false)
+		p.command(id, text, nil, false, ref(e, value.Span), activation, false)
 	} else if value.Kind == jsonconfig.KindArray && len(value.Elements) > 0 {
 		words, valid := stringValues(value)
 
 		if valid {
-			p.command(id, words[0], words[1:], true, ref(e, value.Span), activationUnknown, false)
+			p.command(id, words[0], words[1:], true, ref(e, value.Span), activation, false)
 		} else {
 			p.issue(issuePluginSettingsCommandInvalid, e.Meta.Path, formatInvalid)
 		}

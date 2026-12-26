@@ -9,9 +9,11 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/skarm/scout/fetch"
+	"github.com/skarm/scout/internal/artifactpath"
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/netpolicy"
 	"github.com/skarm/scout/internal/syntax/filetype"
@@ -19,6 +21,7 @@ import (
 )
 
 const (
+	externalDirectory       = ".scout-external"
 	statusLimit             = "limit"
 	statusDenied            = "denied"
 	statusNamespaceConflict = "namespace_conflict"
@@ -26,10 +29,11 @@ const (
 )
 
 const (
-	maxExternalDepth      = 8
-	maxExternalRequests   = 64
-	maxExternalBytes      = 32 << 20
-	maxExternalOrigins    = 32
+	maxExternalDepth    = 8
+	maxExternalRequests = 64
+	maxExternalBytes    = 32 << 20
+	// MaxOrigins bounds the number of allowed external origins.
+	MaxOrigins            = 32
 	maxExternalURLBytes   = 2048
 	maxFileReferences     = 512
 	maxReferenceInventory = 4096
@@ -58,7 +62,8 @@ type traversal struct {
 	skipped               []report.File
 	diagnostics           []report.Diagnostic
 	queue                 []queued
-	names                 map[string]bool
+	names                 artifactpath.Namespace
+	namespaceConflict     bool
 	allowed               map[string]bool
 	seen                  map[string]string
 	rootBytes, downloaded int64
@@ -69,7 +74,7 @@ func (o Options) Validate(loopback bool) error {
 	if o.MaxDepth < 1 || o.MaxDepth > maxExternalDepth ||
 		o.MaxRequests < 1 || o.MaxRequests > maxExternalRequests ||
 		o.MaxBytes < 1 || o.MaxBytes > maxExternalBytes ||
-		len(o.AllowedOrigins) < 1 || len(o.AllowedOrigins) > maxExternalOrigins {
+		len(o.AllowedOrigins) < 1 || len(o.AllowedOrigins) > MaxOrigins {
 		return errors.New("invalid external traversal limits")
 	}
 
@@ -118,8 +123,20 @@ func Expand(ctx context.Context, snapshot artifact.Snapshot, o Options, download
 		})
 	}
 
+	// Published files can populate previously empty directories. Failed or
+	// denied references leave the original directory inventory unchanged.
+	empty := snapshot.EmptyDirectories()
+	if len(empty) > 0 && len(t.seen) > 0 {
+		populated := map[string]bool{externalDirectory: true}
+		for _, name := range t.seen {
+			populated[path.Dir(name)] = true
+		}
+
+		empty = slices.DeleteFunc(empty, func(dir string) bool { return populated[dir] })
+	}
+
 	result := artifact.New(snapshot.Metadata().SourceKind+"+external", t.files, t.skipped, t.diagnostics, snapshot.Complete() && closure.Complete).
-		WithEntriesVisited(t.entries)
+		WithEntriesVisited(t.entries).WithEmptyDirectories(empty)
 
 	return result, closure, ctx.Err()
 }
@@ -134,17 +151,21 @@ func newTraversal(ctx context.Context, snapshot artifact.Snapshot, o Options, do
 		files:       snapshot.Files(),
 		entries:     snapshot.EntriesVisited(),
 		diagnostics: snapshot.Diagnostics(),
-		names:       map[string]bool{},
 		allowed:     map[string]bool{},
 		seen:        map[string]string{},
 	}
 	for _, f := range snapshot.Metadata().Files {
-		t.names[f.Path] = true
+		t.reserve(f.Path, false)
+
 		if f.Status != report.CaptureCaptured {
 			t.skipped = append(t.skipped, f)
 		} else {
 			t.rootBytes += f.Size
 		}
+	}
+
+	for _, directory := range snapshot.EmptyDirectories() {
+		t.reserve(directory, true)
 	}
 
 	for _, file := range t.files {
@@ -157,6 +178,17 @@ func newTraversal(ctx context.Context, snapshot artifact.Snapshot, o Options, do
 	}
 
 	return t
+}
+
+// Only paths under the generated directory can collide with downloaded files.
+func (t *traversal) reserve(name string, directory bool) {
+	first, _, _ := strings.Cut(name, "/")
+	if !strings.EqualFold(first, externalDirectory) || t.namespaceConflict {
+		return
+	}
+
+	t.namespaceConflict = artifactpath.Validate(name, t.limits.MaxPathBytes, t.limits.MaxDepth) != nil ||
+		t.names.Add(name, directory) != nil
 }
 
 func (t *traversal) inspect(item queued) {
@@ -255,13 +287,13 @@ func (t *traversal) follow(raw string, u *url.URL, depth int, ref *report.Extern
 }
 
 func (t *traversal) publish(raw string, payload fetch.Payload, ref *report.ExternalReference) {
-	name := fmt.Sprintf(".scout-external/%s/%s", ref.URLSHA256, payload.Name)
+	name := fmt.Sprintf("%s/%s/%s", externalDirectory, ref.URLSHA256, payload.Name)
 	if len(name) > t.limits.MaxPathBytes || strings.Count(name, "/")+1 > t.limits.MaxDepth {
 		ref.Status = statusLimit
 		return
 	}
 
-	if t.names[name] {
+	if t.namespaceConflict || artifactpath.Validate(name, t.limits.MaxPathBytes, t.limits.MaxDepth) != nil || t.names.Add(name, false) != nil {
 		ref.Status = statusNamespaceConflict
 		return
 	}
@@ -270,7 +302,6 @@ func (t *traversal) publish(raw string, payload fetch.Payload, ref *report.Exter
 	t.files = append(t.files, file)
 	t.entries++
 	t.queue = append(t.queue, queued{file: file, depth: ref.Depth})
-	t.names[name] = true
 	t.seen[raw] = name
 	ref.Path = name
 	ref.BytesSHA256 = file.Metadata().SHA256

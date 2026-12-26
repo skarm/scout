@@ -220,8 +220,8 @@ func TestArchivePluginNamespaces(t *testing.T) {
 	for _, e := range r.Components.Edges {
 		if e.Relation == "invokes" {
 			count++
-			if parents[nodes[e.From]] != parents[nodes[e.To]] {
-				t.Fatal("cross-archive reference")
+			if from, to := parents[nodes[e.From]], parents[nodes[e.To]]; from == "" || from != to {
+				t.Fatalf("unresolved or cross-archive reference %q -> %q", from, to)
 			}
 		}
 	}
@@ -314,7 +314,7 @@ func TestPluginConcurrentDeterminism(t *testing.T) {
 	if err != nil && !errors.Is(err, scantest.ErrIncomplete) {
 		t.Fatal(err)
 	}
-	expected, _ := json.Marshal(first)
+	expected := marshalScanJSON(t, first)
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() {
@@ -323,7 +323,11 @@ func TestPluginConcurrentDeterminism(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			got, _ := json.Marshal(r)
+			got, marshalErr := json.Marshal(r)
+			if marshalErr != nil {
+				t.Error(marshalErr)
+				return
+			}
 			if !bytes.Equal(got, expected) {
 				t.Error("cross-scan state or nondeterminism")
 			}
@@ -404,7 +408,7 @@ func TestRegistryFactsReachReportWithoutSourceValues(t *testing.T) {
 			t.Fatal("unavailable digest promoted into a threat claim", f)
 		}
 	}
-	data, _ := json.Marshal(r.Findings)
+	data := marshalScanJSON(t, r.Findings)
 	if bytes.Contains(data, []byte("SENTINEL_PRIVATE")) {
 		t.Fatal("registry source value leaked")
 	}

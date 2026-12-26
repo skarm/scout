@@ -61,6 +61,13 @@ func TestReferencePublicationKeepsBudgetAndTargetGuarantees(t *testing.T) {
 		t.Fatal(b.r.References)
 	}
 	b.r.Limits.References = 2
+	p.reference("component", "handler", "resolved", "captured", "target", source)
+	for _, issue := range b.r.Issues {
+		if issue.Code == "plugin_reference_limit" {
+			t.Fatal("duplicate reference consumed capacity", issue)
+		}
+	}
+
 	p.reference("component", "remote", "unresolved", "external", "", source)
 	if len(b.r.References) != 2 {
 		t.Fatal("reference cap exceeded")
@@ -90,5 +97,15 @@ func TestDiscoveryBudgetIsSharedAcrossPasses(t *testing.T) {
 	b.standaloneSkills()
 	if len(b.r.Components) != 0 || len(b.r.Issues) != 1 || b.r.Issues[0].Code != "harness_operation_limit" || b.r.Issues[0].Status != report.OutcomePartial {
 		t.Fatalf("discovery must stop once and report partial coverage: %+v", b.r)
+	}
+}
+
+func TestContainerCollectionChargesSortedPrefix(t *testing.T) {
+	ns := namespaces([]report.File{{Path: "c"}, {Path: "b"}, {Path: "a"}}, nil, report.ExtractionReport{})[0]
+	b := builder{containerRoots: map[string]bool{"b": true}}
+	b.work.Context = t.Context()
+	b.work.Limit = 2
+	if !b.containerCollection(ns) || b.work.Stopped() || b.work.Used() != 2 {
+		t.Fatalf("unexpected container budget: %+v", b.work)
 	}
 }

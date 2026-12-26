@@ -23,7 +23,8 @@ const (
 	maxEntries     = 100000
 	maxDepth       = 32
 	maxBytes       = 64 << 20
-	maxProjects    = 32
+	// MaxProjects bounds the number of selected project directories.
+	MaxProjects = 32
 )
 
 const discoverySchema = "scout.environment/v1"
@@ -145,7 +146,7 @@ func Discover(ctx context.Context, options Options) (Snapshot, error) {
 	agents := selectedAgents(options.Agent)
 	if ctx == nil || options.Home == "" || len(agents) == 0 ||
 		options.MaxEntries < 1 || options.MaxEntries > maxEntries || options.MaxDepth < 1 || options.MaxDepth > maxDepth ||
-		options.MaxBytes < 1 || options.MaxBytes > maxBytes || len(options.Projects) > maxProjects {
+		options.MaxBytes < 1 || options.MaxBytes > maxBytes || len(options.Projects) > MaxProjects {
 		return Snapshot{}, errors.New("invalid discovery options")
 	}
 

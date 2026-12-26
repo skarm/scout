@@ -11,6 +11,7 @@ import (
 	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/internal/syntax/frontend"
 	"github.com/skarm/scout/internal/syntax/language"
+	"github.com/skarm/scout/internal/syntax/parse"
 	"github.com/skarm/scout/internal/syntax/scriptsyntax"
 	"github.com/skarm/scout/internal/syntax/source"
 	"github.com/skarm/scout/report"
@@ -258,5 +259,57 @@ func TestFormattedDestinationRequiresFixedAuthority(t *testing.T) {
 		if got := templateOrigin(tc.source); got != tc.origin {
 			t.Errorf("%s resolved as %q", tc.source, got)
 		}
+	}
+}
+
+func TestScriptLogicalResultsDoNotConcatenate(t *testing.T) {
+	for _, lang := range []string{language.JavaScript, language.TypeScript} {
+		for _, op := range []string{"&&", "||", "??"} {
+			origin := &report.SourceRef{Path: "sample.txt"}
+			env := map[string]bundleValue{"value": {known: true, text: "a", remote: origin}}
+			v := evaluateScriptExpression(t, lang, "value "+op+" 'b'", env)
+			if v.remote != origin || v.known && v.text != "a" && v.text != "b" {
+				t.Errorf("%s %s: text=%q, origin=%v", lang, op, v.text, v.remote)
+			}
+			for _, right := range []string{"'a'", "value", "('a'+'')"} {
+				if same := evaluateScriptExpression(t, lang, "value "+op+" "+right, env); !same.known || same.text != "a" {
+					t.Errorf("%s %s %s: lost common operand text", lang, op, right)
+				}
+			}
+			env["x"] = bundleValue{known: true, text: "first"}
+			evaluateScriptExpression(t, lang, "flag "+op+" (x='second')", env)
+			if env["x"].known {
+				t.Errorf("%s %s: conditional write fixed x to %q", lang, op, env["x"].text)
+			}
+			evaluateScriptExpression(t, lang, "(x='before') "+op+" value", env)
+			if !env["x"].known || env["x"].text != "before" {
+				t.Errorf("%s %s: lost unconditional left write", lang, op)
+			}
+		}
+	}
+}
+
+func TestSurfaceArchiveLoopWithoutPythonEffects(t *testing.T) {
+	registry, err := parse.WithFrontends(frontend.Options{Python: true, Timeout: frontend.DefaultOptions().Timeout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const code = `def unpack(archive, dest):
+    for member in archive.infolist():
+        target = dest + member.filename
+        if not target.startswith(dest):
+            raise ValueError()
+    archive.extractall(dest)
+`
+	docs := document.PrepareAllWithRegistry(t.Context(), []artifact.File{artifact.NewFile("sample.py", []byte(code), false)}, registry)
+	units := docs[0].Units()
+	if len(units) != 1 || units[0].Status != report.UnitParsedLimited {
+		t.Fatal("Python source was not prepared")
+	}
+	if tree, ok := units[0].Tree.(parse.PythonTree); !ok || tree.Root == nil {
+		t.Fatal("missing parsed Python tree")
+	}
+	if surface := CollectSurface(t.Context(), docs, report.ExtractionReport{}, 10000, false); !surface.Complete {
+		t.Fatal("surface collection stopped during archive loop analysis")
 	}
 }

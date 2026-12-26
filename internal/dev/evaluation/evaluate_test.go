@@ -391,3 +391,9 @@ func TestIncompleteRateIncludesAmbiguousCases(t *testing.T) {
 		t.Fatalf("metrics: %+v", m)
 	}
 }
+
+func TestEmptyHookScenarioReportIsIncomplete(t *testing.T) {
+	if (evaluation.HookScenarioReport{}).Complete() {
+		t.Fatal("empty hook scenario report marked complete")
+	}
+}

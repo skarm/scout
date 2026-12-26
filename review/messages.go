@@ -204,7 +204,7 @@ func (o MessagesOptions) validateCredentials() error {
 		return nil
 	}
 
-	if o.APIKey != "" || !validAWSRegion(o.Region) || !(len(o.AccessKeyID) >= 8 && textmatch.Token(o.AccessKeyID, maxAWSAccessKeyIDBytes, "")) || !credentialBytes(o.SecretAccessKey, 8) || !credentialBytes(o.SessionToken, 0) {
+	if o.APIKey != "" || !validAWSRegion(o.Region) || !(len(o.AccessKeyID) >= 8 && textmatch.Token(o.AccessKeyID, maxAWSAccessKeyIDBytes, "")) || !credentialBytes(o.SecretAccessKey, 8) || !validHeaderCredential(o.SessionToken) {
 		return transportError(codeInvalidBedrockAuth)
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -116,4 +117,24 @@ func FuzzGoMod(f *testing.F) {
 			t.Fatalf("formatting after reparse = %q, %v; want %q, nil", again, err, formatted)
 		}
 	})
+}
+
+func TestRepeatedDirectivesShareNodeBudget(t *testing.T) {
+	var module strings.Builder
+	module.WriteString("module example.com/skill\n")
+	for i := range 4095 {
+		fmt.Fprintf(&module, "require example.com/dep%d v1.0.0\n", i)
+	}
+
+	for _, directive := range []string{"tool example.com/tool\n", "ignore ./generated\n", "godebug default=go1.23\n"} {
+		input := module.String() + directive
+		if _, err := modconfig.Parse(t.Context(), input); err != nil {
+			t.Fatalf("rejected 4096 directives ending with %q: %v", directive, err)
+		}
+
+		var failure *modconfig.Error
+		if file, err := modconfig.Parse(t.Context(), input+"require example.com/last v1.0.0\n"); file != nil || !errors.As(err, &failure) || failure.Code != "node_limit" {
+			t.Errorf("4097 directives including %q: parsed=%t error=%v", directive, file != nil, err)
+		}
+	}
 }

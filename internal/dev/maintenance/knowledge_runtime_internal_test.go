@@ -4,9 +4,66 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+type fixtureIOProbe struct {
+	*httptest.ResponseRecorder
+	t           *testing.T
+	reviewer    *fixtureReviewer
+	read, wrote bool
+	nextCase    bool
+}
+
+func (p *fixtureIOProbe) checkUnlocked() {
+	p.t.Helper()
+	if !p.reviewer.mu.TryLock() {
+		p.t.Error("fixture mutex held during HTTP I/O")
+		return
+	}
+	p.reviewer.mu.Unlock()
+}
+
+func (p *fixtureIOProbe) Read([]byte) (int, error) {
+	p.read = true
+	p.checkUnlocked()
+	if p.nextCase {
+		p.reviewer.generation++
+	}
+	return 0, io.ErrUnexpectedEOF
+}
+
+func (p *fixtureIOProbe) Write(data []byte) (int, error) {
+	p.wrote = true
+	p.checkUnlocked()
+	return p.ResponseRecorder.Write(data)
+}
+
+func TestFixtureHTTPDoesNotHoldCaseLockDuringIO(t *testing.T) {
+	reviewer := &fixtureReviewer{}
+	probe := &fixtureIOProbe{ResponseRecorder: httptest.NewRecorder(), t: t, reviewer: reviewer}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", probe)
+	req.ContentLength = 1
+	reviewer.serve(probe, req)
+	if !probe.read || !probe.wrote || probe.Code != http.StatusInternalServerError || reviewer.err == nil {
+		t.Fatal("incomplete body must produce a recorded protocol failure")
+	}
+
+	reviewer.err = nil
+	probe = &fixtureIOProbe{ResponseRecorder: httptest.NewRecorder(), t: t, reviewer: reviewer, nextCase: true}
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", probe)
+	req.ContentLength = 1
+	reviewer.serve(probe, req)
+	if !probe.read || !probe.wrote || probe.Code != http.StatusConflict || reviewer.err != nil {
+		t.Fatal("late request affected the next case")
+	}
+}
 
 func TestCLIOutputEnforcesByteLimit(t *testing.T) {
 	for _, tc := range []struct {
@@ -119,5 +176,38 @@ func TestUnselectedPythonControlRemainsInapplicable(t *testing.T) {
 	}
 	if _, _, err := checkStaticKnowledge(input, knowledgeCase{StaticExpected: "R1"}); err == nil {
 		t.Fatal("unrelated static expectation was waived")
+	}
+}
+
+func TestBenignCaseRequiresScriptedReview(t *testing.T) {
+	reviewer := &fixtureReviewer{}
+	tc := knowledgeCase{Label: "benign"}
+	if err := reviewer.validateCase(object{}, object{}, tc); err == nil {
+		t.Fatal("benign case passed without a review")
+	}
+}
+
+func TestKnowledgeBinaryPreservesParentTraversal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix path traversal semantics")
+	}
+
+	root := t.TempDir()
+	child := filepath.Join(root, "actual", "child")
+	if err := os.MkdirAll(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(child, filepath.Join(root, "alias")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for name, content := range map[string]string{"actual/scout": "selected", "scout": "other"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, sum, err := stageKnowledgeBinary(t.Context(), root+"/alias/../scout", t.TempDir())
+	if err != nil || sum != digest([]byte("selected")) {
+		t.Fatalf("wrong staged bytes: %s %v", sum, err)
 	}
 }

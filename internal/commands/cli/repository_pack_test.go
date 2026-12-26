@@ -143,7 +143,14 @@ func TestRepositoryPackAdministration(t *testing.T) {
 		bytes.Replace(raw, []byte("scout.repository-pack-store/v1"), []byte("unknown"), 1),
 		bytes.Replace(raw, []byte(`"current":{`), []byte(`"current":{"unknown":true,`), 1),
 		bytes.Replace(raw, []byte(`"audit":[{`), []byte(`"audit":[{"unknown":true,`), 1),
+		bytes.Replace(raw, []byte(`"operation":"activate"`), []byte(`"operation":"unknown"`), 1),
+		bytes.Replace(raw, []byte(`"operation":"rollback"`), []byte(`"operation":"update"`), 1),
+		bytes.Replace(raw, []byte(`"operation":"rollback","version":1`), []byte(`"operation":"rollback","version":2`), 1),
+		bytes.Replace(raw, []byte(`"version":1`), []byte(`"version":2`), 1), // previous pack
 	} {
+		if bytes.Equal(raw, invalid) {
+			t.Fatal("fixture did not change")
+		}
 		writeOperatorFixture(t, store, invalid)
 		if len(get("audit", three, 2)) != 0 {
 			t.Fatal("published audit for invalid store")

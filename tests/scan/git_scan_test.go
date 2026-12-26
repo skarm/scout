@@ -21,11 +21,16 @@ func TestRemoteGitScanUsesTreeBudgetAndConfiguredDepth(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	// A caller running tests from a Git hook can have a separate index.
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(root, "missing", "index"))
 	gitCommand := func(args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), git, args...)
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+		cmd.Env = []string{
+			"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"),
+			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
+		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)

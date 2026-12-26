@@ -11,7 +11,7 @@ import (
 
 func TestScriptLintSuppressionsInGitDiff(t *testing.T) {
 	dir := t.TempDir()
-	t.Chdir(dir)
+	enterGitFixture(t, dir)
 	gitTest(t, "init", "--quiet")
 	gitTest(t, "config", "user.name", "Scout fixture")
 	gitTest(t, "config", "user.email", "scout@example.invalid")

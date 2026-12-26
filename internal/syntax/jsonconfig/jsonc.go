@@ -9,18 +9,18 @@ import (
 // ParseJSONC accepts comments and trailing commas while retaining byte offsets
 // and the same duplicate-key, depth and node limits as strict JSON.
 func ParseJSONC(ctx context.Context, text string) (*Node, error) {
-	return parseCommentedJSON(ctx, text, true)
+	return parseCommentedJSON(ctx, text, true, false)
 }
 
 // ParseWithComments accepts comments and otherwise applies the strict JSON grammar.
 func ParseWithComments(ctx context.Context, text string) (*Node, error) {
-	return parseCommentedJSON(ctx, text, false)
+	return parseCommentedJSON(ctx, text, false, false)
 }
 
 // ParseWithCommentsAndBOM also accepts an initial UTF-8 BOM. Masking the
 // marker preserves original byte offsets.
 func ParseWithCommentsAndBOM(ctx context.Context, text string) (*Node, error) {
-	return ParseWithComments(ctx, maskJSONBOM(text))
+	return parseCommentedJSON(ctx, text, false, true)
 }
 
 func maskJSONBOM(text string) string {
@@ -31,7 +31,7 @@ func maskJSONBOM(text string) string {
 	return text
 }
 
-func parseCommentedJSON(ctx context.Context, text string, trailingCommas bool) (*Node, error) {
+func parseCommentedJSON(ctx context.Context, text string, trailingCommas, bom bool) (*Node, error) {
 	if ctx == nil {
 		return nil, &Error{Code: codeNilContext}
 	}
@@ -46,6 +46,10 @@ func parseCommentedJSON(ctx context.Context, text string, trailingCommas bool) (
 
 	if !utf8.ValidString(text) {
 		return nil, &Error{Code: codeInvalidUnicode}
+	}
+
+	if bom {
+		text = maskJSONBOM(text)
 	}
 
 	return Parse(ctx, MaskComments(text, trailingCommas))

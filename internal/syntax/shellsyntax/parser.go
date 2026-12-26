@@ -191,11 +191,12 @@ func (p *parser) list(kind listKind) (*File, error) {
 }
 
 func (p *parser) listEnd(end string, kind listKind) error {
-	if end == tokenEOF {
-		if len(p.pending) > 0 {
-			return p.fail(codeMissingHeredoc)
-		}
+	// A child parser cannot leave a heredoc for its parent to consume.
+	if len(p.pending) > 0 {
+		return p.fail(codeMissingHeredoc)
+	}
 
+	if end == tokenEOF {
 		switch kind {
 		case caseArmList:
 			return p.fail(codeUnclosedCase)

@@ -61,6 +61,8 @@ func TestGateRejectsInvalidConfiguration(t *testing.T) {
 	for _, options := range []policy.Options{
 		{},
 		{FailAt: "invented"},
+		{ID: "\xff", FailAt: report.High},
+		{RepositoryPack: "\xff", FailAt: report.High},
 		{ID: strings.Repeat("x", 129), FailAt: report.High},
 		{FailAt: report.High, Approvals: &baseline.Document{}},
 	} {
@@ -483,5 +485,21 @@ func TestMaterialObligationRequiresReviewEvenForSelectedScope(t *testing.T) {
 	a.Missing(report.AnalysisGap{Area: "data_flow", Reason: "unresolved_operation", Review: true})
 	if got := gate.Evaluate(sealGateRun(t, run), gateTime()); got.Decision != report.Review {
 		t.Fatalf("material gap allowed: %+v", got)
+	}
+}
+
+func TestGateKeepsAmbiguousApprovalsActive(t *testing.T) {
+	run := gateRun(t, report.High)
+	doc := gateApprovals(t, run, true)
+	gate := newGate(t, policy.Options{FailAt: report.High, Approvals: &doc})
+	a := &run.Targets[0].Analysis
+	a.Findings = append(a.Findings, a.Findings[0])
+	run = sealGateRun(t, run)
+	evaluation := gate.Evaluate(run, gateTime())
+	if evaluation.Decision != report.Block || len(evaluation.Suppressed) != 0 {
+		t.Errorf("ambiguous approval applied: %+v", evaluation)
+	}
+	if _, err := report.Prepare(report.NewDocument(run, evaluation)); err != nil {
+		t.Errorf("unpublishable decision: %v", err)
 	}
 }

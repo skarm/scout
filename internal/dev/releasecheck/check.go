@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/skarm/scout/internal/nativecontract"
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
+	"github.com/skarm/scout/internal/textmatch"
 )
 
 const (
@@ -116,7 +118,12 @@ func openBinary(path string) (*os.File, error) {
 
 func AllowedSystemLibrary(goos, lib string) bool {
 	if goos == "windows" {
-		switch strings.ToLower(lib) {
+		name, ascii := textmatch.FoldASCII(lib)
+		if !ascii {
+			return false
+		}
+
+		switch name {
 		// Exact system API-set contracts imported by the pinned UCRT64 build.
 		case "api-ms-win-core-synch-l1-2-0.dll", "api-ms-win-crt-convert-l1-1-0.dll",
 			"api-ms-win-crt-environment-l1-1-0.dll", "api-ms-win-crt-filesystem-l1-1-0.dll",
@@ -574,6 +581,10 @@ func decodeSelftest(raw []byte) (nativecontract.Report, string) {
 	var extra any
 	if dec.Decode(&extra) != io.EOF {
 		return test, "trailing_selftest_output"
+	}
+
+	if jsonconfig.ValidateSavedJSON(raw) != nil {
+		return test, "invalid_selftest_report"
 	}
 
 	return test, ""

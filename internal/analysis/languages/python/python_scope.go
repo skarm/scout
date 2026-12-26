@@ -177,9 +177,14 @@ func storeAttribute(base pyValue, name string, v pyValue, s *pyState, statement 
 
 func (w *pyWalker) storeSubscript(target *frontend.Node, base, index, v pyValue, statement *frontend.Node) {
 	if mapping := base.mapping(); mapping != nil {
-		if key, ok := reflectionKey(index, target.Child(frontend.Slice)); ok && len(mapping.entries) < maxDictionaryEntries {
+		if key, ok := reflectionKey(index, target.Child(frontend.Slice)); ok {
+			if _, present := mapping.entries[key]; !present && len(mapping.entries) >= maxDictionaryEntries {
+				w.limited = true
+				return
+			}
+
 			mapping.entries[key] = transformed(v, statement)
-		} else if !ok && len(mapping.entries) < maxDictionaryEntries && v.meaning == nil {
+		} else if len(mapping.entries) < maxDictionaryEntries && v.meaning == nil {
 			// A dynamic string key may overwrite any existing entry. Keep the
 			// union of possible origins and invalidate exact identities.
 			for k, previous := range mapping.entries {
@@ -462,27 +467,21 @@ func mergePyWithin(a, b *pyState, memo *pyMerge) *pyState {
 	r := a.cloneWithin(memo.work)
 
 	r.blockedBuiltins = a.blockedBuiltins || b.blockedBuiltins
-	for k, x := range a.names {
-		if !memo.work.step() {
+	for _, k := range sortedPyKeys(a.names, memo.work) {
+		if memo.work.failed() {
 			return r
 		}
 
-		y, ok := b.names[k]
-		if !ok {
-			y = pyValue{}
-		}
-
-		z := mergePyValueMemo(x, y, 0, memo)
-		r.names[k] = z
+		r.names[k] = mergePyValueMemo(a.names[k], b.names[k], 0, memo)
 	}
 
-	for k, y := range b.names {
-		if !memo.work.step() {
+	for _, k := range sortedPyKeys(b.names, memo.work) {
+		if memo.work.failed() {
 			return r
 		}
 
-		if _, ok := r.names[k]; !ok {
-			r.names[k] = mergePyValueMemo(pyValue{}, y, 0, memo)
+		if _, ok := a.names[k]; !ok {
+			r.names[k] = mergePyValueMemo(pyValue{}, b.names[k], 0, memo)
 		}
 	}
 

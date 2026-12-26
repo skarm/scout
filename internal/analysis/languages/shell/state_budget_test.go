@@ -181,3 +181,54 @@ func TestSourceScopeLimitRetainsEarlierDeclaration(t *testing.T) {
 		}
 	}
 }
+
+func TestFullShellBindingsAllowReplacement(t *testing.T) {
+	for _, key := range []string{"v0", "extra"} {
+		tree, err := shellsyntax.Parse(t.Context(), key+"=new")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		command := tree.Statements[0].Commands[0]
+		for _, mode := range []string{"source", "generated", "temporary", "alias"} {
+			t.Run(mode+"/"+key, func(t *testing.T) {
+				limit := MaxShellBindings
+				if mode == "source" {
+					limit = maxSourceVariables
+				}
+
+				scope := scriptScope{variables: map[string]string{}, aliases: map[string]bool{}}
+				for i := range limit {
+					name := fmt.Sprintf("v%d", i)
+					scope.variables[name], scope.aliases[name] = "old", true
+				}
+
+				switch mode {
+				case "source":
+					w := shellSourceWalker{ctx: t.Context(), variables: scope.variables}
+					w.sourceAssignments(command, 0, func(string, string, bool, source.Span) {})
+				case "generated":
+					scope.bind(command, true, false)
+				case "temporary":
+					scope.applyFunctionAssignments(command.Assignments)
+				case "alias":
+					scope.rememberAlias(key)
+					if scope.aliasUnsafe != (key == "extra") || len(scope.aliases) != limit || scope.aliases["extra"] {
+						t.Fatalf("unsafe=%t aliases=%d", scope.aliasUnsafe, len(scope.aliases))
+					}
+
+					return
+				}
+
+				want := "new"
+				if key == "extra" {
+					want = "old"
+				}
+
+				if scope.variables["v0"] != want || len(scope.variables) != limit {
+					t.Fatalf("v0=%q count=%d, want %q and %d", scope.variables["v0"], len(scope.variables), want, limit)
+				}
+			})
+		}
+	}
+}

@@ -108,17 +108,15 @@ func pyScalarTruth(v frontend.Value) uint8 {
 	}
 }
 
-func pyHandlerOrigins(v pyValue, depth int, seen map[*pyInstance]bool) pyValue {
+func pyHandlerOrigins(v pyValue, depth int, seen *visitDepths[*pyInstance]) pyValue {
 	return pyHandlerOriginsWithin(v, depth, seen, nil)
 }
 
-func pyHandlerOriginsWithin(v pyValue, depth int, seen map[*pyInstance]bool, work *pyStateWork) pyValue {
+func pyHandlerOriginsWithin(v pyValue, depth int, seen *visitDepths[*pyInstance], work *pyStateWork) pyValue {
 	out := joinPy(v)
-	if depth > maxHandlerOriginDepth || v.instance() == nil || seen[v.instance()] {
+	if depth > maxHandlerOriginDepth || v.instance() == nil || !seen.admit(v.instance(), depth) {
 		return out
 	}
-
-	seen[v.instance()] = true
 
 	keys := sortedPyKeys(v.instance().fields, work)
 	if work.failed() {

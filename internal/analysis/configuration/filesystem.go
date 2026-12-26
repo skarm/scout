@@ -173,26 +173,26 @@ func (g *fsGraph) target(s *script, module, name string) (*script, *jsNode) {
 
 type frame struct {
 	caller            *frame
-	direct            []*jsNode
-	explicitCount     int
-	selfCall          bool
 	function          *jsNode
 	options           map[callbackBinding]callbackObject
-	recovery, cleanup []report.SourceRef
 	paramTypes        map[*jsNode]string
-	joining           bool
-	negated           []bool
-	conditions        []report.SourceRef
-	guards            []pathGuard
 	instances         map[*jsNode]*instance
 	instance          *instance
 	x                 *fsTrace
 	s                 *script
 	vars              map[string]string
-	via               []report.SourceRef
-	result            string
 	elements          map[callbackBinding]string
 	callbacks         map[callbackBinding]callback
+	result            string
+	direct            []*jsNode
+	recovery, cleanup []report.SourceRef
+	negated           []bool
+	conditions        []report.SourceRef
+	guards            []pathGuard
+	via               []report.SourceRef
+	explicitCount     int
+	selfCall          bool
+	joining           bool
 }
 
 func (x *fsTrace) call(s *script, fn *jsNode, args []string, via []report.SourceRef, parent, caller *frame, actual []*jsNode) string {
@@ -435,7 +435,7 @@ func (f *frame) eval(n *jsNode) string {
 		f.capturedWrite(n, n.Child("left"), v)
 		f.assign(n.Child("left"), v)
 
-		return ""
+		return v
 	}
 
 	value := ""
@@ -498,7 +498,7 @@ func (f *frame) invoke(n *jsNode) (out string) {
 	method := s.text(fn.Child("property"))
 
 	target, opts := s.callTargets(fn)
-	if opts.multiple(target) {
+	if opts.needsDispatch(fn, target) {
 		return f.invokeChoices(n, values, opts)
 	}
 
@@ -769,8 +769,8 @@ func (f *frame) member(n *jsNode) string {
 
 	v := f.eval(n.Child("object"))
 	if v == "*" {
-		if idx := n.Child("index"); idx != nil && idx.Kind == "string" {
-			return identifierHash(s.key(idx))
+		if idx := n.Child("index"); idx != nil {
+			return identifierHash(s.staticKey(idx))
 		}
 
 		return identifierHash(s.text(n.Child("property")))

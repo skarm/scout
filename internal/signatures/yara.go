@@ -360,7 +360,9 @@ func (s *signatureScan) prepareEngine(ctx context.Context) string {
 	s.engine, err = compileRules(ctx, s.rules)
 	if err != nil || s.engine == nil {
 		s.fatal = "invalid_rules"
-		if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			s.fatal = scanreport.OutcomeDeadline
+		} else if ctx.Err() != nil {
 			s.fatal = scanreport.OutcomeCancelled
 		}
 	}

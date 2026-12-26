@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/skarm/scout/internal/commands/cli"
+	"github.com/skarm/scout/policy"
 	"github.com/skarm/scout/report"
 )
 
@@ -364,9 +365,10 @@ func TestEnvironmentCheckpointMultipleRootTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkpoint := filepath.Join(base, "saved.json")
-	code, _ := runCheckpoint(t, checkpointArgs("create", checkpoint, "--root", "plugin="+plugin, "--root", "mcp="+mcp))
-	if code != 0 && code != 1 && code != 2 {
-		t.Fatal(code)
+	code, inspection := runCheckpoint(t, checkpointArgs("create", checkpoint, "--root", "plugin="+plugin, "--root", "mcp="+mcp))
+	doc := readCLIDocument(t, inspection)
+	if code != policy.Code(doc) || doc.Run.Environment == nil || len(doc.Run.Targets) != 2 {
+		t.Fatalf("joint inspection: exit %d, want %d, environment present=%t, targets=%d", code, policy.Code(doc), doc.Run.Environment != nil, len(doc.Run.Targets))
 	}
 	// JSON extraction can leave declared coverage gaps, but all selected bytes must be preserved.
 	if _, err := os.Stat(checkpoint); err != nil {

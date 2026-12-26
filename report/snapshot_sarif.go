@@ -163,6 +163,7 @@ func applySnapshotURIBase(item *run, path, kind string) {
 		for i := range *item.Results {
 			finding := &(*item.Results)[i]
 			setSnapshotURIBase(finding.Locations)
+			setSnapshotURIBase(finding.RelatedLocations)
 
 			for _, flow := range finding.CodeFlows {
 				for _, thread := range flow.ThreadFlows {

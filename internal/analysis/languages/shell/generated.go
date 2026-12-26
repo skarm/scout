@@ -580,7 +580,7 @@ func (s *scriptScope) bind(c *shellsyntax.Command, stable, preserve bool) {
 
 	for _, a := range c.Assignments {
 		value, known := sourceWord(a.Value, s.variables)
-		if known && staticScriptVariable(a.Name) && len(s.variables) < MaxShellBindings {
+		if known && staticScriptVariable(a.Name) && canBindVariable(s.variables, a.Name, MaxShellBindings) {
 			s.variables[a.Name] = value
 		} else {
 			delete(s.variables, a.Name)

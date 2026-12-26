@@ -77,3 +77,15 @@ func TestNativeOpenCodeJSONCPluginAndMCPSource(t *testing.T) {
 		t.Fatalf("unexpected OpenCode interpretation: %+v", g)
 	}
 }
+
+func TestNativeWorkspaceIncludesBothRootConfigs(t *testing.T) {
+	for host, hooks := range map[string]string{
+		report.HostCursor:     `{"version":1,"hooks":{"beforeShellExecution":[{"command":"echo hello"}]}}`,
+		report.HostCopilotCLI: `{"version":1,"hooks":{"preToolUse":[{"type":"command","bash":"echo hello"}]}}`,
+	} {
+		g := inspect(t, map[string]string{"hooks.json": hooks, "mcp.json": `{"mcpServers":{"local":{"command":"echo"}}}`}, host)
+		if !hasNode(g, report.ComponentHook, "hooks.json", "") || !hasNode(g, "mcp_server", "mcp.json", "") {
+			t.Errorf("%s missing root declaration: %+v", host, g.Components)
+		}
+	}
+}

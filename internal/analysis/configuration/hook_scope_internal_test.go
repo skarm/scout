@@ -57,3 +57,18 @@ func TestWholeHookScopeDoesNotPromoteFencedExamples(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectBothMCPServerWrappers(t *testing.T) {
+	const text = `{"mcpServers":{"first":{"url":"http://first.invalid"}},"mcp_servers":{"second":{"url":"http://second.invalid"}}}`
+	doc := document.Prepare(t.Context(), artifact.NewFile("custom.json", []byte(text), false))
+	result, err := (agentConfigCheck{id: ruleMC001}).Find(t.Context(), doc, 3)
+	if err != nil || result.Truncated || len(result.Matches) != 2 {
+		t.Fatalf("missing endpoint declaration: %+v %v", result, err)
+	}
+	for i, want := range []string{`"http://first.invalid"`, `"http://second.invalid"`} {
+		m := result.Matches[i]
+		if got := text[m.Start:m.End]; got != want {
+			t.Errorf("endpoint %d: got %q want %q", i, got, want)
+		}
+	}
+}

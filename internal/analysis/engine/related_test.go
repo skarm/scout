@@ -104,3 +104,48 @@ func TestRelatedEvidenceIdentityOrderAndReferenceLimit(t *testing.T) {
 		t.Fatalf("over-limit references partly accepted: %+v, %v", item, err)
 	}
 }
+
+func TestSignatureRelatedEvidenceRespectsTextBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, content, status string
+		complete              report.Completeness
+		related               int
+	}{
+		{"text", "café!", report.OutcomePartial, report.Partial, 1},
+		{"binary", "café!\x00", report.OutcomeCompleted, report.Complete, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := artifact.NewFile(tc.name, []byte(tc.content), false)
+			docs := map[string]document.File{tc.name: document.Prepare(t.Context(), file)}
+			index := map[string]int{tc.name: 0}
+			var r report.Analysis
+			r.Coverage.Files = []report.FileCoverage{{Path: tc.name}}
+			r.Signatures.Enabled = true
+			r.Signatures.Completeness = string(report.Complete)
+			r.Signatures.Outcomes = []report.SignatureOutcome{{
+				Path: tc.name, SHA256: file.Metadata().SHA256, Status: report.OutcomeCompleted,
+				Matches: []report.SignatureMatch{{
+					Rule: "example", Category: "unknown",
+					Spans: []report.SignatureSpan{{Start: 0, End: 3}, {Start: 3, End: 4}, {Start: 5, End: 6}},
+				}},
+			}}
+
+			collector := newFindingCollector(1)
+			applySignatures(&r, docs, collector, index)
+			collector.finish(&r, index)
+			if r.Signatures.Completeness != string(tc.complete) || r.Signatures.Outcomes[0].Status != tc.status ||
+				r.Coverage.Checks[0].Status != tc.status || r.Coverage.Files[0].Checks[0].Status != tc.status {
+				t.Errorf("incorrect signature coverage: %+v", r.Signatures)
+			}
+
+			if len(r.Findings) != 1 || r.Findings[0].Location.ByteStart != 0 || r.Findings[0].Location.ByteEnd != 3 {
+				t.Fatalf("primary match lost: %+v", r.Findings)
+			}
+
+			refs := r.Findings[0].RelatedEvidence
+			if len(refs) != tc.related || refs[len(refs)-1].SpanSHA256 != artifact.Hash([]byte("!")) {
+				t.Fatalf("unexpected related evidence: %+v", refs)
+			}
+		})
+	}
+}

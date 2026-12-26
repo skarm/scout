@@ -23,12 +23,11 @@ import (
 )
 
 func TestExternalSourcesUseTheSameScannerAndPreserveProvenance(t *testing.T) {
-	requests := 0
-	var address string
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
+		requests.Add(1)
 		if r.URL.Path == "/one.sql" {
-			if _, err := w.Write([]byte("-- next source " + address + "/two.sql\nSELECT 1;")); err != nil {
+			if _, err := w.Write([]byte("-- next source http://" + r.Host + "/two.sql\nSELECT 1;")); err != nil {
 				t.Error(err)
 			}
 			return
@@ -38,14 +37,13 @@ func TestExternalSourcesUseTheSameScannerAndPreserveProvenance(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	address = server.URL
 	opts := scout.DefaultOptions()
 	opts.Profile = scout.Custom
 	opts.Checks = &scout.Checks{}
 	external := scout.DefaultExternalOptions()
 	external.AllowedOrigins = []string{server.URL}
 	opts.External = &external
-	if _, err := scout.New(context.Background(), opts); err == nil || requests != 0 {
+	if _, err := scout.New(context.Background(), opts); err == nil || requests.Load() != 0 {
 		t.Fatal("external traversal did not require a download grant")
 	}
 	download := fetch.DefaultOptions()
@@ -63,8 +61,8 @@ func TestExternalSourcesUseTheSameScannerAndPreserveProvenance(t *testing.T) {
 		t.Fatalf("%+v %v", run, err)
 	}
 	a := run.Targets[0].Analysis
-	if requests != 2 || a.External == nil || !a.External.Complete || len(a.External.References) != 2 {
-		t.Fatalf("requests%d closure%+v", requests, a.External)
+	if requests.Load() != 2 || a.External == nil || !a.External.Complete || len(a.External.References) != 2 {
+		t.Fatalf("requests%d closure%+v", requests.Load(), a.External)
 	}
 	for _, ref := range a.External.References {
 		if ref.Source.SpanSHA256 == "" || ref.BytesSHA256 == "" || ref.Status != "captured" {
@@ -94,15 +92,28 @@ func TestExternalSourcesUseTheSameScannerAndPreserveProvenance(t *testing.T) {
 }
 
 func TestExternalRefusalsAndBudgetsCannotBecomeAllow(t *testing.T) {
-	requests := 0
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests++
+		requests.Add(1)
 		if _, err := w.Write([]byte("SELECT 1;")); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer server.Close()
-	for _, allowed := range []bool{false, true} {
+	gate, err := policy.New(policy.Options{FailAt: report.High})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		allowed  bool
+		requests int32
+		status   string
+	}{
+		{false, 0, "denied"},
+		{true, 1, report.OutcomeFailed},
+	} {
+		requests.Store(0)
 		opts := scout.DefaultOptions()
 		opts.Profile = scout.Custom
 		opts.Checks = &scout.Checks{}
@@ -111,7 +122,7 @@ func TestExternalRefusalsAndBudgetsCannotBecomeAllow(t *testing.T) {
 		download.AllowLoopback = true
 		opts.Download = &download
 		ext := scout.DefaultExternalOptions()
-		if allowed {
+		if tc.allowed {
 			ext.AllowedOrigins = []string{server.URL}
 			ext.MaxBytes = 4
 		}
@@ -124,11 +135,21 @@ func TestExternalRefusalsAndBudgetsCannotBecomeAllow(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Error(err)
 		}
-		if !errors.Is(err, scout.ErrIncomplete) || run.State == report.RunComplete || run.Targets[0].Analysis.External.Complete {
+		if !errors.Is(err, scout.ErrIncomplete) || run.State != report.RunIncomplete || len(run.Targets) != 1 {
 			t.Fatalf("unfinished traversal certified: %+v %v", run, err)
 		}
-		if !allowed && requests != 0 {
-			t.Fatal("source outside allowed origins was requested")
+
+		closure := run.Targets[0].Analysis.External
+		if requests.Load() != tc.requests || closure == nil || closure.Complete || len(closure.References) != 1 || closure.References[0].Status != tc.status {
+			t.Fatalf("allowed=%t: requests=%d closure=%+v", tc.allowed, requests.Load(), closure)
+		}
+
+		doc := report.NewDocument(run, gate.Evaluate(run, time.Now()))
+		if err := doc.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Evaluation.Decision == report.Allow || policy.Code(doc) != 2 {
+			t.Fatalf("allowed=%t: unexpected policy result %+v", tc.allowed, doc.Evaluation)
 		}
 	}
 }

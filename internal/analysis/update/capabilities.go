@@ -39,12 +39,13 @@ func (b *builder) capabilities(previous, candidate environment.Surface) {
 
 	// The first source line is the representative for repeated uses of the same
 	// capability and destination in a file. Line shifts alone are immaterial.
-	slices.SortFunc(candidate.Facts, func(a, c environment.SurfaceFact) int {
+	facts := slices.Clone(candidate.Facts)
+	slices.SortFunc(facts, func(a, c environment.SurfaceFact) int {
 		return cmp.Or(cmp.Compare(a.Source.Path, c.Source.Path), cmp.Compare(a.Source.ByteStart, c.Source.ByteStart),
 			cmp.Compare(a.Kind, c.Kind), cmp.Compare(a.Value, c.Value))
 	})
 
-	for _, fact := range candidate.Facts {
+	for _, fact := range facts {
 		if !b.step() {
 			return
 		}

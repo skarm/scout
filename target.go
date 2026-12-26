@@ -81,6 +81,7 @@ func SkillPath(path string, patterns ...string) (Target, error) {
 // Reader borrows a single-use reader. An offered ContextReader is preferred.
 // Otherwise cancellation is cooperative between Read calls: the caller must
 // ensure each Read returns. Use ReaderContext for blocking streams.
+// A read panic or invalid byte count fails capture for this target.
 func Reader(name string, input io.Reader) Target {
 	if input == nil {
 		return ReaderContext(name, nil)
@@ -94,6 +95,7 @@ func Reader(name string, input io.Reader) Target {
 }
 
 // ReaderContext borrows a single-use stream that participates in cancellation.
+// A read panic or invalid byte count fails capture for this target.
 func ReaderContext(name string, input ContextReader) Target {
 	return Target{kind: readerTarget, name: name, input: input}
 }

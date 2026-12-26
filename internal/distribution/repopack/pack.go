@@ -102,6 +102,10 @@ func Verify(ctx context.Context, data, key []byte, pin Pin, now time.Time) (Pack
 	subject := packSchema + "/" + pin.Publisher + "/" + strconv.Itoa(pin.Version)
 
 	result, err := attestation.Verify(ctx, key, s.Envelope, attestation.Artifact{Name: subject, SHA256: pin.SHA256})
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return Pack{}, err
+	}
+
 	if err != nil || !result.Verified {
 		return Pack{}, errors.New("repository package signature or subject mismatch")
 	}

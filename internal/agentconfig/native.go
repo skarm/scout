@@ -171,7 +171,7 @@ func HookRuns(host string, handler *jsonconfig.Node) []HookRun {
 	}
 
 	if direct := handler.Get("exec"); direct != nil {
-		if direct.String == "" || handler.Get("command") != nil || handler.Get("bash") != nil || handler.Get("powershell") != nil {
+		if direct.Kind != jsonconfig.KindString || direct.String == "" || handler.Get("command") != nil || handler.Get("bash") != nil || handler.Get("powershell") != nil {
 			return nil
 		}
 

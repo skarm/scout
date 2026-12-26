@@ -44,8 +44,10 @@ func pythonUnaliasedImport(n *frontend.Node, name string) bool {
 
 func pythonUTCDate(node *frontend.Node, offset bool, program string) bool {
 	if offset && node.Kind() == frontend.BinOp {
-		// Only built-in operands can participate in the operation.
-		return pythonUTCNow(node.Child(frontend.Left)) && pythonUTCDayOffset(node.Child(frontend.Right), program)
+		op := node.String(frontend.Op)
+
+		return (op == "+" || op == "-") && pythonUTCNow(node.Child(frontend.Left)) &&
+			pythonUTCDayOffset(node.Child(frontend.Right), program)
 	}
 
 	return pythonUTCNow(node)

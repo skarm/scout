@@ -3028,7 +3028,7 @@ with zipfile.ZipFile(target) as archive:
 			t.Fatal("invented member validation")
 		}
 	}
-	data, _ := json.Marshal(ops)
+	data := marshalScanJSON(t, ops)
 	if !command || !linked || strings.Contains(string(data), "private_") {
 		t.Fatalf("%s", data)
 	}
@@ -3103,7 +3103,7 @@ func TestRemoteCatalogBindingAndEvidence(t *testing.T) {
 	scanner := nativeScanner(t)
 	for i := range 4 {
 		a := scanNativeFiles(t, scanner, files).Targets[0].Analysis.Coverage.Assessment
-		data, _ := json.Marshal(a)
+		data := marshalScanJSON(t, a)
 		if strings.Contains(string(data), "private.invalid") || strings.Contains(string(data), "confidential") || len(a.RemoteServers) != 1 {
 			t.Fatalf("%s", data)
 		}
@@ -3159,8 +3159,25 @@ func TestCallbackAcrossModules(t *testing.T) {
 		"worker.ts": strings.Repeat(" ", 512) + `export function invoke(cb,p){cb(p)}`,
 	}
 	ops := scanNativeFiles(t, nativeScanner(t), files).Targets[0].Analysis.Coverage.Assessment.Registrations[0].FileAccess
-	if len(ops) == 0 || len(ops[0].Sources) != 1 {
-		t.Fatal(ops)
+	at := func(ref report.SourceRef, path, call string) bool {
+		start := strings.Index(files[path], call)
+		return start >= 0 && ref.Path == path && ref.ByteStart == start && ref.ByteEnd == start+len(call)
+	}
+	target := fmt.Sprintf("%x", sha256.Sum256([]byte("target")))
+	var direct, forwarded bool
+	for _, op := range ops {
+		if op.Operation != "readFile" || !at(op.Location, "app.ts", "fs.readFile(x)") || !slices.Equal(op.Sources, []string{target}) {
+			t.Fatal(op)
+		}
+		switch len(op.Via) {
+		case 1:
+			direct = at(op.Via[0], "app.ts", "run(target)")
+		case 2:
+			forwarded = at(op.Via[0], "app.ts", "invoke(read,target)") && at(op.Via[1], "worker.ts", "cb(p)")
+		}
+	}
+	if len(ops) != 2 || !direct || !forwarded {
+		t.Fatalf("expected direct and cross-module calls, got %+v", ops)
 	}
 }
 

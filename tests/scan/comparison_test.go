@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -240,7 +239,7 @@ func TestUpdateGoReplacementEvidence(t *testing.T) {
 	if a.ReplacementSource == nil || z.ReplacementSource == nil || a.ReplacementSource.SpanSHA256 == z.ReplacementSource.SpanSHA256 {
 		t.Fatal("missing replacement evidence")
 	}
-	data, _ := json.Marshal(r)
+	data := marshalScanJSON(t, r)
 	if bytes.Contains(data, []byte("hidden-old")) || bytes.Contains(data, []byte("hidden-new")) {
 		t.Fatal("replacement literal leaked")
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/skarm/scout/internal/syntax/jsonconfig"
+	"github.com/skarm/scout/internal/syntax/source"
 )
 
 func TestStrictJSON(t *testing.T) {
@@ -226,4 +227,20 @@ func (c *pollBudgetContext) Err() error {
 		c.cancel()
 	}
 	return c.Context.Err()
+}
+
+func TestStringViewRejectsTruncatedParent(t *testing.T) {
+	for _, input := range []string{`"plain"`, `"a\nb"`} {
+		node, err := jsonconfig.Parse(t.Context(), input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := source.NewView(input, []source.Span{{End: len(input) - 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := jsonconfig.StringView(view, node, 1); ok {
+			t.Errorf("accepted missing closing quote for %q", input)
+		}
+	}
 }

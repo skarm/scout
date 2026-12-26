@@ -73,7 +73,7 @@ func (out *prettyReport) write(doc Document, exitCode int) {
 	}
 
 	if env := run.Environment; env != nil {
-		_, _ = fmt.Fprintf(out, "\nEnvironment  %d relationship candidates · coverage %s\n", len(env.Observations), env.Completeness)
+		_, _ = fmt.Fprintf(out, "\nEnvironment  %d relationship candidates · coverage %s\n", len(env.Observations), prettyLiteral(string(env.Completeness)))
 	}
 
 	targets := humanTargets(run)
@@ -151,6 +151,7 @@ func prettyTargetsSummary(run Run) string {
 
 func prettyFindingsSummary(run Run) string {
 	counts := make(map[Severity]int)
+	unknown := 0
 
 	for _, target := range run.Targets {
 		if run.Operation == CompareOperation && target.Role != TargetRoleAfter {
@@ -158,6 +159,12 @@ func prettyFindingsSummary(run Run) string {
 		}
 
 		for _, finding := range target.Analysis.Findings {
+			if finding.Severity.Rank() < 0 {
+				unknown++
+
+				continue
+			}
+
 			counts[finding.Severity]++
 		}
 	}
@@ -173,6 +180,10 @@ func prettyFindingsSummary(run Run) string {
 		if count := counts[severity]; count > 0 {
 			parts = append(parts, prettyCount(count, string(severity)+" "+label))
 		}
+	}
+
+	if unknown > 0 {
+		parts = append(parts, prettyCount(unknown, label)+" with unknown severity")
 	}
 
 	if len(parts) == 0 {
@@ -258,7 +269,7 @@ func (out *prettyReport) targetFindings(analysis Analysis, approved map[string]s
 func (out *prettyReport) findings(prefix, filePath string, findings []Finding, guides map[string]*Guidance, approved map[string]struct{}) {
 	for i, finding := range findings {
 		branch, indent := prettyBranch(i == len(findings)-1)
-		severity := strings.ToUpper(string(finding.Severity))
+		severity := prettyLiteral(strings.ToUpper(string(finding.Severity)))
 
 		location := prettyLocation(finding.Location, filePath)
 		if filePath != "" && finding.Location.Coordinates != CoordinatesBytes {
@@ -356,14 +367,14 @@ func (out *prettyReport) coverageEntries(analysis Analysis, indent string) {
 
 	if advisory := analysis.Vulnerabilities; advisory.Enabled {
 		_, _ = fmt.Fprintf(out, "%sAdvisory lookup %s · matches: %d\n", bullet,
-			advisory.Completeness, len(advisory.Matches))
+			prettyLiteral(string(advisory.Completeness)), len(advisory.Matches))
 	} else {
 		_, _ = fmt.Fprintf(out, "%sCVE lookup disabled.\n", bullet)
 	}
 
 	if semantic := analysis.Semantic; semantic.Enabled {
 		_, _ = fmt.Fprintf(out, "%sSemantic review %s · %s\n", bullet,
-			semantic.Completeness, prettyCount(len(semantic.Proposals), "proposal"))
+			prettyLiteral(string(semantic.Completeness)), prettyCount(len(semantic.Proposals), "proposal"))
 	}
 }
 

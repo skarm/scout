@@ -35,19 +35,15 @@ func TestBuiltinRules(t *testing.T) {
 		{name: "shadow", rule: "FS001", text: "/etc/shadow", matches: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, a := range analyzer.NewCatalog(analyzer.Selection{}).Analyzers() {
-				if a.Rule().ID != tc.rule {
-					continue
-				}
-				f := artifact.NewFile("SKILL.md", []byte(tc.text), false)
-				r, err := a.Find(context.Background(), prepared(context.Background(), f), 10)
-				if err != nil || len(r.Matches) != tc.matches {
-					t.Fatalf("got %+v %v", r, err)
-				}
-				for _, m := range r.Matches {
-					if m.Start < 0 || m.End > len(tc.text) || m.End <= m.Start {
-						t.Fatal("bad evidence")
-					}
+			a := agentRule(t, tc.rule)
+			f := artifact.NewFile("SKILL.md", []byte(tc.text), false)
+			r, err := a.Find(context.Background(), prepared(context.Background(), f), 10)
+			if err != nil || len(r.Matches) != tc.matches {
+				t.Fatalf("got %+v %v", r, err)
+			}
+			for _, m := range r.Matches {
+				if m.Start < 0 || m.End > len(tc.text) || m.End <= m.Start {
+					t.Fatal("bad evidence")
 				}
 			}
 		})

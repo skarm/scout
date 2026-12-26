@@ -29,7 +29,11 @@ func TestStructuredAgentDeclarationsAreSourceBoundAndUntrusted(t *testing.T) {
 	if !seen["declared_tools"] || !seen["workflow_nodes"] {
 		t.Fatal(seen)
 	}
-	b, _ := json.Marshal(r)
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	if strings.Contains(string(b), "SENSITIVE_TOOL_NAME") {
 		t.Fatal("source declaration leaked into report")
 	}

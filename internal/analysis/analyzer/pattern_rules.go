@@ -65,6 +65,7 @@ var patternPolicies = map[string]patternPolicy{
 		supplementHint: textmatch.NewPatternFilter(adoptionStart.String()),
 		adapter:        func(a familyAnalyzer) Analyzer { return memoryAdoptionCheck{familyAnalyzer: a} },
 	},
+	ruleP4: {candidates: maxDensePatternCandidates},
 	ruleP6: {filter: promptPrecision}, rulePE3: {filter: credentialPrecision}, ruleSC7: {candidates: maxDensePatternCandidates},
 }
 

@@ -36,12 +36,7 @@ func ScannerRuntimeFiles(ctx context.Context, root string) ([]string, error) {
 		seen[filepath.ToSlash(file)] = true
 	}
 
-	base, err := filepath.Abs(root)
-	if err != nil {
-		return nil, err
-	}
-
-	base, err = filepath.EvalSymlinks(base)
+	base, err := projectRoot(root)
 	if err != nil {
 		return nil, err
 	}
@@ -79,12 +74,7 @@ func DeveloperRuntimeFiles(ctx context.Context, root string) ([]string, error) {
 }
 
 func runtimeFiles(ctx context.Context, root string, patterns ...string) ([]string, error) {
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return nil, err
-	}
-
-	root, err = filepath.EvalSymlinks(root)
+	root, err := projectRoot(root)
 	if err != nil {
 		return nil, err
 	}
@@ -146,10 +136,27 @@ func decodeRuntimeFiles(root string, data []byte) ([]string, error) {
 	return out, nil
 }
 
+// The explicit project root selects the repository, even when called from
+// a hook. Go list can also query Git for version control metadata.
+func projectEnvironment() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(key) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR",
+			"GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_GRAFT_FILE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE",
+			"GIT_NO_REPLACE_OBJECTS":
+			return true
+		default:
+			return false
+		}
+	})
+}
+
 func offlineEnvironment() []string {
 	env := make([]string, 0)
 
-	for _, v := range os.Environ() {
+	for _, v := range projectEnvironment() {
 		if !strings.HasPrefix(v, "GOPROXY=") && !strings.HasPrefix(v, "GOTOOLCHAIN=") && !strings.HasPrefix(v, "GOFLAGS=") {
 			env = append(env, v)
 		}
@@ -188,7 +195,7 @@ func runtimePackageFiles(root string, pkg listedPackage) ([]string, error) {
 		pkg.SFiles, pkg.SwigFiles, pkg.SwigCXXFiles, pkg.SysoFiles, pkg.IgnoredOtherFiles,
 	} {
 		for _, name := range names {
-			if strings.HasSuffix(name, "_test.go") {
+			if strings.HasSuffix(name, "_test.go") && !slices.Contains(pkg.EmbedFiles, name) {
 				continue
 			}
 

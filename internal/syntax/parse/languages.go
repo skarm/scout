@@ -12,7 +12,7 @@ import (
 	"github.com/skarm/scout/internal/syntax/sqlsyntax"
 )
 
-const scriptAdapterVersion = "1"
+const scriptAdapterVersion = "2"
 
 type (
 	scriptBackend struct {

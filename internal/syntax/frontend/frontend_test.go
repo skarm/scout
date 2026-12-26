@@ -389,8 +389,10 @@ func FuzzPythonLiteralProjection(f *testing.F) {
 func TestParserInputBudgetBeforeBackendSelection(t *testing.T) {
 	o := frontend.DefaultOptions()
 	o.Python = true
-	if _, e := frontend.Parse(context.Background(), o, "python", strings.Repeat("x", frontend.MaxBytes+1)); e == nil {
-		t.Fatal("input limit")
+	_, err := frontend.Parse(context.Background(), o, "python", strings.Repeat("x", frontend.MaxBytes+1))
+	var failure *frontend.Failure
+	if !errors.As(err, &failure) || failure.Category != frontend.CodeInputLimit {
+		t.Fatalf("want input limit before backend selection, got %v", err)
 	}
 }
 

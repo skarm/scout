@@ -311,7 +311,7 @@ func (p *gitHTTPBridge) forward(r *http.Request, suffix, mimeType string) ([]byt
 	}
 
 	actual, _, err := mime.ParseMediaType(resp.Header.Get(netpolicy.HeaderContentType))
-	if err != nil || actual != mimeType {
+	if len(resp.Header.Values(netpolicy.HeaderContentType)) != 1 || err != nil || actual != mimeType {
 		return nil, fail(codeGITSmartHTTPRequired)
 	}
 

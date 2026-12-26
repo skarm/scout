@@ -50,7 +50,7 @@ replace example.com/local => ../DO_NOT_OPEN
 			t.Fatal(d)
 		}
 	}
-	data, _ := json.Marshal(r)
+	data := marshalScanJSON(t, r)
 	if bytes.Contains(data, []byte("DO_NOT_OPEN")) {
 		t.Fatal("replacement path leaked as report source excerpt")
 	}
@@ -71,7 +71,7 @@ func TestOSVExactCacheIntegratesEvidenceAndPolicy(t *testing.T) {
 			Vulnerabilities: []osv.ID{{ID: "GHSA-fixture-only"}},
 		}},
 	}
-	c.Scanner.Vulnerabilities.Offline, _ = json.Marshal(cache)
+	c.Scanner.Vulnerabilities.Offline = marshalScanJSON(t, cache)
 	s, e := scantest.New(c, t)
 	if e != nil {
 		t.Fatal(e)
@@ -277,7 +277,7 @@ func TestAdvisoryCoverageCountsDeclarationsAndFiles(t *testing.T) {
 			}
 			o := osv.DefaultOptions()
 			o.Enabled = true
-			o.Offline, _ = json.Marshal(osv.Cache{Version: 2, QueriedAt: at, Records: []osv.Record{{Ecosystem: "PyPI", Name: "sample", Version: "1.2.3", Vulnerabilities: tc.advisories}}})
+			o.Offline = marshalScanJSON(t, osv.Cache{Version: 2, QueriedAt: at, Records: []osv.Record{{Ecosystem: "PyPI", Name: "sample", Version: "1.2.3", Vulnerabilities: tc.advisories}}})
 			config.Scanner.Vulnerabilities = &o
 			scanner, err := scantest.New(config, t)
 			if err != nil {
@@ -335,7 +335,7 @@ func TestCachedAdvisoriesParticipateInComparison(t *testing.T) {
 				config.Gate.Scope = policy.SelectedScope
 				o := osv.DefaultOptions()
 				o.Enabled = true
-				o.Offline, _ = json.Marshal(osv.Cache{Version: version, QueriedAt: at, Records: []osv.Record{
+				o.Offline = marshalScanJSON(t, osv.Cache{Version: version, QueriedAt: at, Records: []osv.Record{
 					{Ecosystem: "PyPI", Name: "sample", Version: "1.2.2", Vulnerabilities: []osv.ID{}},
 					{Ecosystem: "PyPI", Name: "sample", Version: "1.2.3", Vulnerabilities: []osv.ID{advisory}},
 				}})

@@ -123,7 +123,7 @@ func (t *tree) portableMCP(file string, version agentplugins.Version) {
 			return
 		}
 
-		if !agentplugins.ValidMCPServer(member.Value) {
+		if !version.ValidMCPServer(member.Value) {
 			t.b.issue(codeInvalidMCPConfig, t.absolute(file))
 			continue
 		}

@@ -89,11 +89,11 @@ func transparentGoCall(fun ast.Expr, imports goScope, formatting bool) bool {
 }
 
 func builtinGoConversion(fun ast.Expr, imports goScope) bool {
-	switch x := fun.(type) {
+	switch x := ast.Unparen(fun).(type) {
 	case *ast.Ident:
 		return imports.bindings.Lookup(x) == nil && x.Name == "string"
 	case *ast.ArrayType:
-		id, ok := x.Elt.(*ast.Ident)
+		id, ok := ast.Unparen(x.Elt).(*ast.Ident)
 		return x.Len == nil && ok && imports.bindings.Lookup(id) == nil && id.Name == "byte"
 	}
 
@@ -113,6 +113,8 @@ func goUntrackedOperands(e ast.Expr) []ast.Expr {
 	case *ast.TypeAssertExpr:
 		return []ast.Expr{x.X}
 	case *ast.UnaryExpr:
+		return []ast.Expr{x.X}
+	case *ast.StarExpr:
 		return []ast.Expr{x.X}
 	}
 

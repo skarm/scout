@@ -37,7 +37,7 @@ const (
 
 const (
 	// AdapterVersion identifies Scout's projection of embedded parser output.
-	AdapterVersion = "7"
+	AdapterVersion = "8"
 
 	MaxBytes  = 256 << 10
 	maxOutput = 2 << 20

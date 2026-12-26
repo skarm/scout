@@ -165,8 +165,8 @@ func terminal(w io.Writer, r Analysis, evaluation Evaluation) error {
 	var b strings.Builder
 
 	_, _ = fmt.Fprintf(&b, "Completeness: %s\nFiles: %d captured; derived objects: %d; analyzed objects: %d (%d text)\nFindings: %d (%s)\n",
-		r.Coverage.Completeness, r.Coverage.CapturedFiles, len(r.Extraction.Objects), r.Coverage.AnalyzedObjects, r.Coverage.TextFiles, len(r.Findings), severitySummary(r.Findings))
-	writeAssessment(&b, r.Coverage.Assessment)
+		prettyLiteral(string(r.Coverage.Completeness)), r.Coverage.CapturedFiles, len(r.Extraction.Objects), r.Coverage.AnalyzedObjects, r.Coverage.TextFiles, len(r.Findings), severitySummary(r.Findings))
+	writeAssessment(&b, r.Coverage.Assessment, strconv.QuoteToASCII)
 	writeTerminalFindings(&b, r, evaluation)
 	writeTerminalSemantic(&b, r)
 	writeVulnerabilityExtras(&b, r, strconv.QuoteToASCII)
@@ -176,7 +176,7 @@ func terminal(w io.Writer, r Analysis, evaluation Evaluation) error {
 
 	_, _ = fmt.Fprintf(&b, "\nInspection details\nscout %s\nProfile: %s\n", r.EngineVersion, r.Profile)
 	if r.Artifact.SnapshotSHA256 != "" {
-		_, _ = fmt.Fprintf(&b, "Snapshot: %s\n", r.Artifact.SnapshotSHA256)
+		_, _ = fmt.Fprintf(&b, "Snapshot: %s\n", prettyLiteral(r.Artifact.SnapshotSHA256))
 	}
 
 	if r.Inspection.Name != "" {
@@ -185,21 +185,21 @@ func terminal(w io.Writer, r Analysis, evaluation Evaluation) error {
 		writeInspectionChecks(&b, r.Inspection.Checks, false)
 	}
 
-	_, _ = fmt.Fprintf(&b, "Harness: %s\nPlugin interpretations: %d; components: %d\n", r.Components.RequestedHost, len(r.Components.Plugins), len(r.Components.Components))
+	_, _ = fmt.Fprintf(&b, "Harness: %s\nPlugin interpretations: %d; components: %d\n", prettyLiteral(r.Components.RequestedHost), len(r.Components.Plugins), len(r.Components.Components))
 
 	_, _ = fmt.Fprintf(&b, "Dependency declarations: %d (not a resolved install graph; see separate vulnerability lookup status)\n", len(r.Dependencies.Declarations))
 
 	if r.Source != nil {
-		_, _ = fmt.Fprintf(&b, "Remote input: %s; bytes SHA256=%s; expected checksum verified=%t\n", r.Source.Status, r.Source.BytesSHA256, r.Source.ExpectedChecksumVerified)
+		_, _ = fmt.Fprintf(&b, "Remote input: %s; bytes SHA256=%s; expected checksum verified=%t\n", prettyLiteral(r.Source.Status), prettyLiteral(r.Source.BytesSHA256), r.Source.ExpectedChecksumVerified)
 	}
 
-	_, _ = fmt.Fprintf(&b, "Validation instructions: %s; SHA256=%s\n", r.Knowledge.Version, r.Knowledge.SHA256)
+	_, _ = fmt.Fprintf(&b, "Validation instructions: %s; SHA256=%s\n", prettyLiteral(r.Knowledge.Version), prettyLiteral(r.Knowledge.SHA256))
 	writeExtras(&b, r, evaluation, false)
 
 	b.WriteString("\nLimits of this result:\n")
 
 	for _, s := range r.Limitations {
-		_, _ = fmt.Fprintf(&b, "  %s\n", s)
+		_, _ = fmt.Fprintf(&b, "  %s\n", prettyLiteral(s))
 	}
 
 	_, err := io.WriteString(w, b.String())
@@ -335,14 +335,14 @@ func writeTerminalSemantic(b *strings.Builder, r Analysis) {
 	if !r.Semantic.Enabled {
 		b.WriteString("Semantic review: disabled (no source upload)\n")
 	} else {
-		_, _ = fmt.Fprintf(b, "Semantic review: %s; planned=%d validated=%d; model proposals=%d; assessments=%d\n", r.Semantic.Completeness, len(r.Semantic.Tasks), r.Semantic.CompletedRequests, len(r.Semantic.Proposals), len(r.Semantic.Assessments))
+		_, _ = fmt.Fprintf(b, "Semantic review: %s; planned=%d validated=%d; model proposals=%d; assessments=%d\n", prettyLiteral(string(r.Semantic.Completeness)), len(r.Semantic.Tasks), r.Semantic.CompletedRequests, len(r.Semantic.Proposals), len(r.Semantic.Assessments))
 		_, _ = fmt.Fprintf(b, "Proposal verification: %d assessments; a second model pass is not independent proof\n", len(r.Semantic.ProposalAssessments))
 
 		for _, p := range r.Semantic.Proposals {
-			_, _ = fmt.Fprintf(b, "\n[MODEL PROPOSAL — review required] %s; suggested severity=%s\n", p.Reason, p.SuggestedSeverity)
+			_, _ = fmt.Fprintf(b, "\n[MODEL PROPOSAL — review required] %s; suggested severity=%s\n", prettyLiteral(p.Reason), prettyLiteral(string(p.SuggestedSeverity)))
 
 			if p.KnowledgeTopicID != "" {
-				_, _ = fmt.Fprintf(b, "  Knowledge topic: %s\n", p.KnowledgeTopicID)
+				_, _ = fmt.Fprintf(b, "  Knowledge topic: %s\n", prettyLiteral(p.KnowledgeTopicID))
 				writeRuleGuidance(b, p.Guidance, nil, false)
 			}
 
@@ -352,11 +352,11 @@ func writeTerminalSemantic(b *strings.Builder, r Analysis) {
 		}
 
 		for _, a := range r.Semantic.ProposalAssessments {
-			_, _ = fmt.Fprintf(b, "  Model assessment of proposal %s: %s (%s); original hypothesis retained\n", a.ProposalID, a.Verdict, a.Reason)
+			_, _ = fmt.Fprintf(b, "  Model assessment of proposal %s: %s (%s); original hypothesis retained\n", prettyLiteral(a.ProposalID), prettyLiteral(a.Verdict), prettyLiteral(a.Reason))
 		}
 
 		for _, a := range r.Semantic.Assessments {
-			_, _ = fmt.Fprintf(b, "  Model assessment of %s: %s (%s); static finding retained\n", a.FindingID, a.Verdict, a.Reason)
+			_, _ = fmt.Fprintf(b, "  Model assessment of %s: %s (%s); static finding retained\n", prettyLiteral(a.FindingID), prettyLiteral(a.Verdict), prettyLiteral(a.Reason))
 		}
 	}
 }
@@ -378,13 +378,13 @@ func writeTerminalFindings(b *strings.Builder, r Analysis, evaluation Evaluation
 
 	for _, f := range sortedFindings(r.Findings) {
 		if object, ok := provenance[f.Location.Path]; ok {
-			_, _ = fmt.Fprintf(b, "\nDerived object %s via %s from %s (offsets below refer to decoded bytes)\n", strconv.QuoteToASCII(object.MemberName), object.ExtractorID, strconv.QuoteToASCII(object.ParentPath))
+			_, _ = fmt.Fprintf(b, "\nDerived object %s via %s from %s (offsets below refer to decoded bytes)\n", strconv.QuoteToASCII(object.MemberName), prettyLiteral(object.ExtractorID), strconv.QuoteToASCII(object.ParentPath))
 		}
 
 		if f.Location.Coordinates == CoordinatesBytes {
-			_, _ = fmt.Fprintf(b, "\n[%s] %s %s bytes[%d:%d] (%s)\n  %s\n", f.Severity, f.RuleID, strconv.QuoteToASCII(f.Location.Path), f.Location.ByteStart, f.Location.ByteEnd, f.Location.Context, f.Message)
+			_, _ = fmt.Fprintf(b, "\n[%s] %s %s bytes[%d:%d] (%s)\n  %s\n", prettyLiteral(string(f.Severity)), prettyLiteral(f.RuleID), strconv.QuoteToASCII(f.Location.Path), f.Location.ByteStart, f.Location.ByteEnd, prettyLiteral(f.Location.Context), prettyLiteral(f.Message))
 		} else {
-			_, _ = fmt.Fprintf(b, "\n[%s] %s %s:%d:%d (%s)\n  %s\n", f.Severity, f.RuleID, strconv.QuoteToASCII(f.Location.Path), f.Location.StartLine, f.Location.StartColumn, f.Location.Context, f.Message)
+			_, _ = fmt.Fprintf(b, "\n[%s] %s %s:%d:%d (%s)\n  %s\n", prettyLiteral(string(f.Severity)), prettyLiteral(f.RuleID), strconv.QuoteToASCII(f.Location.Path), f.Location.StartLine, f.Location.StartColumn, prettyLiteral(f.Location.Context), prettyLiteral(f.Message))
 		}
 
 		if f.Location.HookEvent != "" {
@@ -398,7 +398,7 @@ func writeTerminalFindings(b *strings.Builder, r Analysis, evaluation Evaluation
 		}
 
 		for _, c := range f.Contexts {
-			_, _ = fmt.Fprintf(b, "  Component: %s host=%s relation=%s activation=%s\n", c.ComponentID, c.Host, c.Relation, c.Activation)
+			_, _ = fmt.Fprintf(b, "  Component: %s host=%s relation=%s activation=%s\n", prettyLiteral(c.ComponentID), prettyLiteral(c.Host), prettyLiteral(c.Relation), prettyLiteral(c.Activation))
 		}
 
 		for _, hook := range f.HookSources {
@@ -410,9 +410,9 @@ func writeTerminalFindings(b *strings.Builder, r Analysis, evaluation Evaluation
 
 		for _, step := range f.Trace {
 			if step.Location.Coordinates == CoordinatesBytes {
-				_, _ = fmt.Fprintf(b, "  %s: %s bytes[%d:%d]\n", step.Role, strconv.QuoteToASCII(step.Location.Path), step.Location.ByteStart, step.Location.ByteEnd)
+				_, _ = fmt.Fprintf(b, "  %s: %s bytes[%d:%d]\n", prettyLiteral(step.Role), strconv.QuoteToASCII(step.Location.Path), step.Location.ByteStart, step.Location.ByteEnd)
 			} else {
-				_, _ = fmt.Fprintf(b, "  %s: %s:%d:%d\n", step.Role, strconv.QuoteToASCII(step.Location.Path), step.Location.StartLine, step.Location.StartColumn)
+				_, _ = fmt.Fprintf(b, "  %s: %s:%d:%d\n", prettyLiteral(step.Role), strconv.QuoteToASCII(step.Location.Path), step.Location.StartLine, step.Location.StartColumn)
 			}
 		}
 	}
@@ -476,7 +476,7 @@ func sarifRegion(loc Location, file File) *region {
 		return nil
 	}
 
-	if file.Kind != FileKindText || (file.UTF8BOM && loc.ByteStart < len("\ufeff")) {
+	if loc.Coordinates == CoordinatesBytes || file.Kind != FileKindText || (file.UTF8BOM && loc.ByteStart < len("\ufeff")) {
 		return sarifByteRegion(loc.ByteStart, loc.ByteEnd-loc.ByteStart)
 	}
 

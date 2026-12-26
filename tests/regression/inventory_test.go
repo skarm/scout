@@ -141,15 +141,17 @@ func TestUpstreamAdjudicationAccountsForPreviousDeltas(t *testing.T) {
 	for _, f := range ledger.Runtime {
 		b, ok := historical[f.Path]
 		if !ok {
-			t.Fatal("historical source missing", f.Path)
+			t.Fatal("missing or duplicate historical source", f.Path)
 		}
 		sum := sha256.Sum256(b)
 		if hex.EncodeToString(sum[:]) != f.SHA256 {
 			t.Fatal("historical source checksum drift", f.Path)
 		}
+		delete(historical, f.Path)
 	}
 
 	seen, before, counts := map[string]bool{}, make([]string, 0), map[string]int{}
+	after := 0
 	for _, row := range ledger.Rows {
 		if len(row) != 15 {
 			t.Fatal("invalid ledger row")
@@ -159,6 +161,7 @@ func TestUpstreamAdjudicationAccountsForPreviousDeltas(t *testing.T) {
 		var bm, be, am, ae []string
 		var decisions [][]string
 		var inBefore bool
+		var replayError *string
 		for _, pair := range []struct {
 			at int
 			to any
@@ -174,6 +177,9 @@ func TestUpstreamAdjudicationAccountsForPreviousDeltas(t *testing.T) {
 		}, {
 			at: 13,
 			to: &inBefore,
+		}, {
+			at: 14,
+			to: &replayError,
 		}} {
 			if e := json.Unmarshal(row[pair.at], pair.to); e != nil {
 				t.Fatal(e)
@@ -185,6 +191,11 @@ func TestUpstreamAdjudicationAccountsForPreviousDeltas(t *testing.T) {
 		seen[id] = true
 		if inBefore {
 			before = append(before, id)
+		}
+		if len(am)+len(ae) > 0 || replayError != nil {
+			after++
+		} else if !inBefore {
+			t.Fatal("observation absent from both runs", id)
 		}
 		expected := map[string]bool{}
 		for _, r := range append(bm, am...) {
@@ -206,6 +217,9 @@ func TestUpstreamAdjudicationAccountsForPreviousDeltas(t *testing.T) {
 		if len(expected) > 0 {
 			t.Fatal("unaccounted delta", id)
 		}
+	}
+	if after != ledger.After {
+		t.Fatalf("after observations: counted %d, ledger reports %d", after, ledger.After)
 	}
 	sort.Strings(before)
 	sum := sha256.Sum256([]byte(strings.Join(before, "\n") + "\n"))

@@ -61,6 +61,34 @@ func TestTrustedNPMResolutionGrammar(t *testing.T) {
 	}
 }
 
+func TestUVRegistryRejectsConflictingSources(t *testing.T) {
+	for _, key := range []string{"url", "git", "path", "directory", "editable", "virtual"} {
+		source, err := jsonconfig.Parse(t.Context(), `{"registry":"https://pypi.org/simple","`+key+`":"other"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pythonRegistrySource(source, uvLockName) {
+			t.Errorf("conflicting %q source became a public coordinate", key)
+		}
+	}
+}
+
+func TestUVSourceNameCannotAliasPublicPackage(t *testing.T) {
+	for _, tc := range []struct {
+		key  string
+		want bool
+	}{{"Kit", false}, {"Kit", true}} {
+		root, err := jsonconfig.Parse(t.Context(), `{"tool":{"uv":{"sources":{"`+tc.key+`":{"index":"public"}},"index":[{"name":"public","url":"https://pypi.org/simple"},{"url":"https://private.invalid/simple","default":true}]}}}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := pyprojectSourcePolicy(t.Context(), root, nil)
+		if got := p.permits("kit"); got != tc.want {
+			t.Errorf("index override for %q applied to kit: %t", tc.key, got)
+		}
+	}
+}
+
 func TestPythonTOMLDeclarationsRetainIncompleteStates(t *testing.T) {
 	if !frontend.BackendFor("toml").Available {
 		t.Skip("TOML parser unavailable in this build")
@@ -117,7 +145,12 @@ func TestPythonTOMLDeclarationsRetainIncompleteStates(t *testing.T) {
 			complete: false,
 		},
 		{name: "uv.lock", text: "[[package]]\nname='requests'\nversion='2.32.3'\nsource={registry=''}\n", count: 1, complete: false, unresolved: true},
+		{name: "uv.lock", text: "[[package]]\nname='requests'\nversion='2.32.3'\nsource={registry='',url='https://pypi.org/simple'}\n", count: 1, unresolved: true},
+		{name: "uv.lock", text: "[[package]]\nname='requests'\nversion='2.32.3'\nsource={registry='https://pypi.org/simple',url='https://private.invalid/simple'}\n", count: 1, unresolved: true},
+		{name: "uv.lock", text: "[[package]]\nname='requests'\nversion='2.32.3'\nsource={registry='https://pypi.org/simple',git='https://private.invalid/repo'}\n", count: 1, unresolved: true},
+		{name: "poetry.lock", text: "[[package]]\nname='requests'\nversion='2.32.3'\nsource={type='legacy',url='https://private.invalid/simple',registry='https://pypi.org/simple'}\n", count: 1, unresolved: true},
 		{name: "uv.lock", text: "[[package]]\nversion='2.32.3'\n", count: 0, complete: false},
+		{name: "uv.lock", text: "[[package]]\nname='Kit'\nversion='1.0'\nsource={registry='https://pypi.org/simple'}\n", count: 0, complete: false},
 		{
 			name:     "poetry.lock",
 			text:     "[[package]]\nname='requests'\nversion='2.32.3'\nsource={type='legacy',url='https://pypi.org/simple/'}\n",

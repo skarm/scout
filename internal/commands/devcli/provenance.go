@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/skarm/scout"
+	"github.com/skarm/scout/internal/capture/rootfs"
 	"github.com/skarm/scout/internal/commands/output"
 	"github.com/skarm/scout/internal/dev/provenance"
 )
@@ -35,6 +36,12 @@ type provenanceInvocation struct {
 
 func provenanceCommand(ctx context.Context, args []string, out, diag io.Writer) int {
 	command, err := parseProvenance(args, diag)
+	if err != nil {
+		return failure(diag, err)
+	}
+
+	// Read evidence and publish relative outputs under the same resolved root.
+	command.options.Root, err = rootfs.Resolve(command.options.Root)
 	if err != nil {
 		return failure(diag, err)
 	}

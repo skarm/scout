@@ -55,7 +55,11 @@ func TestCollectManifestFieldsAndItemCompleteness(t *testing.T) {
 					t.Fatal(ref)
 				}
 			}
-			raw, _ := json.Marshal(r)
+			raw, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+
 			if strings.Contains(string(raw), "PRIVATE_SENTINEL") {
 				t.Fatal("literal leaked")
 			}

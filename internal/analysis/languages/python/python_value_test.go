@@ -79,6 +79,45 @@ func TestBranchMergeKeepsOneMeaningAndIndependentTaint(t *testing.T) {
 	}
 }
 
+func TestMergeMemoKeepsAliasOriginsSeparate(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		for _, sameShape := range []bool{false, true} {
+			container := pyValue{meaning: &pyMapping{}, truth: 2}
+			plain := literalValue("public", true, 2)
+			if sameShape {
+				plain = pyValue{meaning: &pyMapping{}, truth: 2}
+			}
+
+			observed := plain
+			observed.origins = []pyOrigin{{kind: "input", start: 1, end: 2}}
+			observed.truth = 0
+
+			for _, observedFirst := range []bool{false, true} {
+				memo := &pyMerge{values: map[pyValuePair]pyValue{}}
+				merge := func(value pyValue) pyValue {
+					if reverse {
+						return mergePyValueMemo(value, container, 0, memo)
+					}
+
+					return mergePyValueMemo(container, value, 0, memo)
+				}
+
+				var a, b pyValue
+				if observedFirst {
+					a, b = merge(observed), merge(plain)
+				} else {
+					b, a = merge(plain), merge(observed)
+				}
+
+				if len(a.origins) != 1 || a.origins[0].kind != "input" || a.truth != 0 ||
+					len(b.origins) != 0 || b.truth != 2 || a.mapping() != b.mapping() || (a.mapping() != nil) != sameShape {
+					t.Errorf("reverse=%t sameShape=%t observedFirst=%t: observed=%+v plain=%+v", reverse, sameShape, observedFirst, a, b)
+				}
+			}
+		}
+	}
+}
+
 func TestMappingBranchMergeRetainsCycleAndJoinsContentTaint(t *testing.T) {
 	a, b := &pyMapping{entries: map[string]pyValue{}}, &pyMapping{entries: map[string]pyValue{}}
 	x, y := pyValue{meaning: a}, pyValue{meaning: b}
@@ -321,21 +360,101 @@ func TestInvocationChargesDefaultScopeCopy(t *testing.T) {
 	state.objects.defaults[function] = map[string]pyValue{}
 	maps.Copy(state.objects.defaults[function], defaults)
 	state.objects.defaults[function]["parameter_0"] = pyValue{meaning: selected}
-	for _, quota := range []uint64{8, 4096} {
+	// Admit the invocation and parameter index, then stop midway through the defaults.
+	admission := uint64(1 + len(parameters))
+	partialCopy := admission + uint64(len(defaults)/2)
+	for _, quota := range []uint64{partialCopy, 4096} {
 		t.Run(strconv.FormatUint(quota, 10), func(t *testing.T) {
 			walk := semanticWalker(t)
 			walk.ctx = analysisbudget.WithLimit(t.Context(), quota)
 			value := walk.invoke(functionValue(function), nil, nil, nil, state, 0)
-			if quota == 8 {
+			if quota == partialCopy {
 				if !walk.truncated || !analysisbudget.Exhausted(walk.ctx) || value.meaning != nil {
 					t.Fatalf("defaults copy escaped quota: used=%d value=%+v truncated=%v", analysisbudget.Used(walk.ctx), value, walk.truncated)
 				}
-			} else if walk.err != nil || walk.truncated || value.mapping() != selected || analysisbudget.Used(walk.ctx) < 64 {
+			} else if walk.err != nil || walk.truncated || value.mapping() != selected || analysisbudget.Used(walk.ctx) < admission+uint64(len(defaults)) {
 				t.Fatalf("default alias/selection or work accounting changed: used=%d value=%+v err=%v", analysisbudget.Used(walk.ctx), value, walk.err)
 			}
 			if len(walk.frames) != 0 || len(walk.active) != 0 || len(state.names) != 0 || defaults["parameter_0"].symbol() != "ordinary" || selected.entries["value"].symbol() != "selected" {
 				t.Fatal("invocation changed defaults/outer scope or leaked an active frame")
 			}
 		})
+	}
+}
+
+func TestAliasDepthPreservesDirectCall(t *testing.T) {
+	for _, deepFirst := range []bool{false, true} {
+		for _, depth := range []int{0, 15, 16, 17, 32} {
+			t.Run(fmt.Sprintf("depth_%d/deep_first_%t", depth, deepFirst), func(t *testing.T) {
+				left := pyValue{meaning: &pyMapping{entries: map[string]pyValue{"run": namedValue("exec")}}}
+				left.mapping().entries["self"] = left
+				right := pyValue{meaning: &pyMapping{entries: map[string]pyValue{"run": namedValue("exec")}}}
+				right.mapping().entries["self"] = right
+				visits := 0
+				work := &pyStateWork{next: func() bool { visits++; return visits <= 128 }}
+				fork := pyFork{work: work, mappings: map[*pyMapping]*pyMapping{}}
+				memo := &pyMerge{work: work, values: map[pyValuePair]pyValue{}}
+				for _, operation := range []struct {
+					name  string
+					visit func(int) pyValue
+				}{
+					{"fork", func(d int) pyValue { return fork.value(left, d) }},
+					{"merge", func(d int) pyValue { return mergePyValueMemo(left, right, d, memo) }},
+				} {
+					var deep pyValue
+					if deepFirst {
+						deep = operation.visit(depth)
+					}
+					before := visits
+					direct := operation.visit(0)
+					if !deepFirst {
+						deep = operation.visit(depth)
+					}
+					m := direct.mapping()
+					if work.failed() || m == nil || m == left.mapping() || m.entries["self"].mapping() != m || deep.mapping() != nil && deep.mapping() != m {
+						t.Fatalf("%s lost a direct alias or cycle after %d visits", operation.name, visits)
+					}
+					if deepFirst && depth == maxStateForkDepth && operation.name == "fork" && visits-before <= 1 {
+						t.Fatal("repair did not charge for reprocessing entries")
+					}
+					assertMappingCall(t, direct)
+				}
+			})
+		}
+	}
+}
+
+func TestAliasRepairRespectsCyclesAndWork(t *testing.T) {
+	s := newPyState()
+	class := &pyClass{}
+	class.mro = []*pyClass{class}
+	function := &pyFunction{}
+	class.attrs = map[string]pyValue{"self": classValue(class), "run": namedValue("exec")}
+	function.defaults = map[string]pyValue{"self": functionValue(function), "run": namedValue("exec")}
+	for _, limit := range []int{14, 64} {
+		visits := 0
+		work := &pyStateWork{next: func() bool { visits++; return visits <= limit }}
+		fork := pyFork{work: work, objects: newPyState().objects, originalObjects: s.objects}
+		for _, depth := range []int{maxStateForkDepth, 0} {
+			fork.classAttributes(class, depth)
+			fork.functionDefaults(function, depth)
+		}
+		if limit == 14 {
+			if !work.failed() || visits != limit+1 {
+				t.Fatal("repeat traversal was not charged")
+			}
+			continue
+		}
+		attrs := fork.objects.classes[class]
+		defaults := fork.objects.defaults[function]
+		if work.failed() || attrs["self"].class() != class || defaults["self"].function() != function || attrs["run"].symbol() != "exec" || defaults["run"].symbol() != "exec" {
+			t.Fatal("cycle or direct access lost")
+		}
+		before := visits
+		fork.classAttributes(class, 0)
+		fork.functionDefaults(function, 0)
+		if visits != before+1 {
+			t.Fatal("equivalent paths should only check the MRO entry")
+		}
 	}
 }

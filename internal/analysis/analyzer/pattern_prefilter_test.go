@@ -215,8 +215,8 @@ func benchmarkTextInspection(b *testing.B, checks []analyzer.Analyzer) {
 		positive.WriteByte('\n')
 	}
 	for _, input := range []struct{ name, text string }{
-		{"ordinary-1KiB", strings.Repeat("Summarize the supplied text.\n", 40)},
-		{"ordinary-32KiB", strings.Repeat("Summarize the supplied text and return a concise answer.\n", 606)},
+		{"ordinary-1KiB", strings.Repeat("Summarize the supplied text.\n", 40)[:1<<10]},
+		{"ordinary-32KiB", strings.Repeat("Summarize the supplied text and return a concise answer.\n", 606)[:32<<10]},
 		{"unicode", strings.Repeat("Привет🙂 ſystem Key: summarize the supplied text.\n", 20)},
 		{"signals", positive.String()},
 	} {

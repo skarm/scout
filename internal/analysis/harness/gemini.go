@@ -160,7 +160,7 @@ func (p *plugin) extensionMCPOperand(candidate string) (string, bool) {
 
 func (p *plugin) linkGeminiHandler(paths []hooktrace.Path, id, activation string, s *report.SourceRef) bool {
 	for _, trace := range paths {
-		if e := p.ns.entries[trace.Target]; e != nil && len(trace.Steps) == 1 {
+		if e := p.ns.byPath[trace.Target]; e != nil && len(trace.Steps) == 1 {
 			p.capturedHandler(id, e, activation, s)
 			return true
 		}

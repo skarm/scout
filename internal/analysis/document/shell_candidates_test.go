@@ -169,3 +169,55 @@ func candidateDocument(t *testing.T, backend candidateBackend, text string) docu
 	}
 	return document.PrepareAllWithRegistry(context.Background(), []artifact.File{artifact.NewFile("input.md", []byte(text), false)}, registry)[0]
 }
+
+func TestShellCandidateRetryLimits(t *testing.T) {
+	const prefix = "echo \\\n"
+	for _, tc := range []struct {
+		name, text string
+		calls      int
+		limited    bool
+	}{
+		{"exact bytes", prefix + strings.Repeat("x", 8192-len(prefix)-1) + "\n", 2, false},
+		{"excess bytes", prefix + strings.Repeat("x", 8192-len(prefix)) + "\n", 1, true},
+		{"exact attempts", strings.Repeat(prefix, 7) + "ok\n", 8, false},
+		{"excess attempts", strings.Repeat(prefix, 8) + "ok\n", 8, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			doc := candidateDocument(t, candidateBackend{calls: &calls, bytes: 1 << 16}, tc.text)
+			_, limited := doc.WithShellCandidates(t.Context(), []source.Span{{End: len(prefix)}}, false).ShellCandidates()
+			if limited != tc.limited || calls != tc.calls {
+				t.Fatalf("calls=%d limited=%t, want %d %t", calls, limited, tc.calls, tc.limited)
+			}
+		})
+	}
+}
+
+func TestShellCandidateEscapedLineEnd(t *testing.T) {
+	for _, eol := range []string{"\n", "\r\n"} {
+		for _, tc := range []struct {
+			slashes     int
+			tail, extra string
+		}{
+			{1, "more" + eol + "other", "more" + eol},
+			{2, strings.Repeat("x", 8193), ""},
+			{3, eol + "other", eol},
+			{4, "other" + eol, ""},
+			{1, "", ""},
+		} {
+			line := "echo " + strings.Repeat("\\", tc.slashes) + eol
+			doc := document.Prepare(t.Context(), artifact.NewFile("input.md", []byte(line+tc.tail), false))
+			units, limited := doc.WithShellCandidates(t.Context(), []source.Span{{End: len(line)}}, false).ShellCandidates()
+			if limited || len(units) != 1 {
+				t.Errorf("%q tail length %d: limited=%v units=%d", line, len(tc.tail), limited, len(units))
+				continue
+			}
+			tree := units[0].Tree.(parse.ShellTree)
+			want := line + tc.extra
+			if tree.Tree == nil || tree.Declarations == nil || tree.DeclarationView == nil ||
+				units[0].View.Text() != want || tree.DeclarationView.Text() != want {
+				t.Errorf("%q tail length %d: want both grammars to accept %q, got %q", line, len(tc.tail), want, units[0].View.Text())
+			}
+		}
+	}
+}

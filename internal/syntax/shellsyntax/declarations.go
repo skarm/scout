@@ -70,12 +70,21 @@ func ParseDeclarations(ctx context.Context, text string) (*File, error) {
 		input = masked
 	}
 
+	if cause := ctx.Err(); cause != nil {
+		return nil, cause
+	}
+
 	if err != nil || tree == nil {
 		return nil, &Error{Code: codeUnsupportedDeclarationSyntax}
 	}
 
 	p := declarationProjection{ctx: ctx, text: text}
 	out := p.list(tree.Stmts, 0)
+
+	if failure, ok := errors.AsType[*Error](p.err); ok && failure.Code == codeUnsupportedDeclarationSyntax {
+		return nil, p.err
+	}
+
 	out.OmittedExecution = p.omittedExecution
 
 	return out, p.err
@@ -91,7 +100,11 @@ func (r contextReader) Read(p []byte) (int, error) {
 
 func (p *declarationProjection) step(depth int) bool {
 	p.nodes++
-	if p.err == nil && (depth > MaxDepth || p.nodes > MaxNodes || p.ctx.Err() != nil) {
+	if p.err == nil {
+		p.err = p.ctx.Err()
+	}
+
+	if p.err == nil && (depth > MaxDepth || p.nodes > MaxNodes) {
 		p.err = &Error{Code: codeDeclarationLimit}
 	}
 
@@ -123,6 +136,11 @@ func (p *declarationProjection) statement(s *syntax.Stmt, depth int) []*Statemen
 	p.projectCommand(c, s.Cmd, depth)
 
 	for _, r := range s.Redirs {
+		if p.err == nil && !validHeredocClose(p.text, r) {
+			p.err = &Error{Code: codeUnsupportedDeclarationSyntax}
+			return nil
+		}
+
 		c.Redirects = append(c.Redirects, p.projectRedirect(r, depth))
 	}
 
@@ -629,6 +647,23 @@ func sideEffectFreePart(kind string) bool {
 	default:
 		return false
 	}
+}
+
+// The declaration parser can mistake the suffix after an expansion for
+// a closing word. In that case even subsequent statements may be body data.
+func validHeredocClose(text string, r *syntax.Redirect) bool {
+	if !r.ClosePos.IsValid() {
+		return true
+	}
+
+	at := int(r.ClosePos.Offset())
+	if r.Op == syntax.DashHdoc {
+		for at > 0 && text[at-1] == '\t' {
+			at--
+		}
+	}
+
+	return at > 0 && text[at-1] == '\n'
 }
 
 func (p *declarationProjection) projectRedirect(r *syntax.Redirect, depth int) *Redirect {
@@ -1269,12 +1304,19 @@ func maskDollars(masked []byte, start, end int) {
 }
 
 func maskHeredocClosing(masked []byte, text string, wordEnd int, delim string, stripTabs bool) (string, bool) {
+	maskedDelimiter := strings.ReplaceAll(delim, "$", "_")
+
 	for at := strings.IndexByte(text[wordEnd:], '\n') + wordEnd + 1; at > wordEnd && at < len(text); {
 		end, next := shellLine(text, at, len(text))
 
 		value := strings.TrimSuffix(text[at:end], "\r")
 		if stripTabs {
 			value = strings.TrimLeft(value, "\t")
+		}
+
+		// An earlier copy of the masked delimiter would turn body data into commands.
+		if value == maskedDelimiter {
+			return "", false
 		}
 
 		if value == delim {

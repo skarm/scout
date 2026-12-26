@@ -313,3 +313,25 @@ func goResult(t testing.TB, rule, text string, budget int) check.Result {
 	t.Fatalf("unknown rule %s", rule)
 	return check.Result{}
 }
+
+func TestGoParenthesesAndCalleeEvaluation(t *testing.T) {
+	for _, tc := range []struct {
+		id, body string
+		want     int
+	}{
+		{"GO001", `(exec.Command)("sh")`, 1},
+		{"GO002", `(os.Open)("/etc/shadow")`, 1},
+		{"GO003", `(http.Post)("x","x",bytes.NewReader(([]byte)((os.Getenv)("TOKEN"))))`, 1},
+		{"GO004", `v,ok:=(os.LookupEnv("TOKEN"));_=ok;http.Get(v)`, 1},
+		{"GO004", `var v string;(v)=os.Getenv("TOKEN");http.Get(v)`, 1},
+		{"GO004", `v:=os.Getenv("TOKEN");mutate(&v).Consume(http.Get(v))`, 0},
+		{"GO005", `var q string;(q)="SELECT "+input;(db.Query)(q)`, 1},
+		{"GO006", `_=tls.Config{InsecureSkipVerify:(true)}`, 1},
+		{"GO006", `true:=false;_=tls.Config{InsecureSkipVerify:(true)}`, 0},
+	} {
+		text := `package p; import("os";"os/exec";"net/http";"bytes";"crypto/tls");func f(input string){` + tc.body + `}`
+		if r := goResult(t, tc.id, text, 8); r.Truncated || len(r.Matches) != tc.want {
+			t.Errorf("%s %s: got %+v, want %d", tc.id, tc.body, r, tc.want)
+		}
+	}
+}

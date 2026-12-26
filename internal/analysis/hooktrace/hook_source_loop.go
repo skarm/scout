@@ -491,6 +491,10 @@ func (effects hookLoopEffects) forgetWrites(state *hookSourceState) {
 		state.markDecimal(counter)
 	}
 
+	if state.traceBlocked {
+		return
+	}
+
 	// The loop may never declare a local. If it later assigns the name,
 	// returning from the function must allow for either scope.
 	for _, key := range effects.locals {
@@ -523,7 +527,7 @@ func (effects hookLoopEffects) forgetFoldedExports(state *hookSourceState) {
 }
 
 func (w *hookSourceWalk) hookReadLoopWrites(body *shellsyntax.File, effects *hookLoopEffects, state hookSourceState, root string) bool {
-	if !w.scanReadLoop(body, effects, state, root) || len(state.locals)+len(effects.locals) > maxHookLocals {
+	if !w.scanReadLoop(body, effects, state, root) || !hookLocalsFit(state.locals, effects.locals, func(name string) string { return name }) {
 		return false
 	}
 

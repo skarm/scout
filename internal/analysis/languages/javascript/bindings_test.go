@@ -61,6 +61,62 @@ func TestUnsupportedPatternsStillShadowGlobalBindings(t *testing.T) {
 	}
 }
 
+func TestFunctionDeclarationsShadowGlobalFetch(t *testing.T) {
+	const call = `fetch("url", {body:process.env.API_KEY});`
+	for _, rule := range javascript.Rules() {
+		if rule.Rule().ID != "JS003" {
+			continue
+		}
+
+		for _, tc := range []struct {
+			declaration string
+			want        int
+		}{
+			{`function fetch(){}`, 0},
+			{`function* fetch(){}`, 0},
+			{`export function fetch(){}`, 0},
+			{`export default function* fetch(){}`, 0},
+			{`export default function(){}`, 2},
+			{`export {fetch} from "./other.js";`, 2},
+		} {
+			for _, ext := range []string{"js", "ts"} {
+				text := call + "\n" + tc.declaration + "\n" + call
+				doc := scalarDocument(t, "input."+ext, text)
+				got, err := rule.Find(t.Context(), doc, 8)
+				if err != nil || got.Truncated || len(got.Matches) != tc.want {
+					t.Errorf("%s %s: got %+v, %v, want %d", ext, tc.declaration, got, err, tc.want)
+				}
+			}
+		}
+
+		return
+	}
+
+	t.Fatal("JS003 missing")
+}
+
+func TestNamedFunctionExpressionShadowsFetchLocally(t *testing.T) {
+	const call = `fetch("url", {body:process.env.API_KEY})`
+	for _, rule := range javascript.Rules() {
+		if rule.Rule().ID != "JS003" {
+			continue
+		}
+
+		for _, ext := range []string{"js", "ts"} {
+			for _, fn := range []string{"function", "function*"} {
+				text := "const local = " + fn + " fetch(){ " + call + "; }; " + call
+				doc := scalarDocument(t, "input."+ext, text)
+				got, err := rule.Find(t.Context(), doc, 8)
+				if err != nil || got.Truncated || len(got.Matches) != 1 || got.Matches[0].Start != strings.LastIndex(text, call) {
+					t.Errorf("%s %s: expected only outer fetch, got %+v, %v", ext, fn, got, err)
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("JS003 missing")
+}
+
 func TestPublicScannerDestructuredParametersAreLocal(t *testing.T) {
 	scanner, err := scout.New(t.Context(), scout.DefaultOptions())
 	if err != nil {

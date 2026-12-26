@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/skarm/scout"
@@ -18,6 +19,9 @@ import (
 )
 
 func main() {
+	// Let report publication handle EPIPE as an output failure.
+	signal.Ignore(syscall.SIGPIPE)
+
 	flags := flag.NewFlagSet("go-api", flag.ContinueOnError)
 
 	core := flags.Bool("core", false, "select built-in checks and patterns without optional native backends")

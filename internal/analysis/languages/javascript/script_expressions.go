@@ -55,6 +55,8 @@ func (w *scriptWalk) expression(n *scriptsyntax.Node, s *scriptScope, depth int,
 	case scriptsyntax.KindAssignmentExpression, scriptsyntax.KindAugmentedAssignmentExpression, scriptsyntax.KindUpdateExpression, scriptsyntax.KindUnaryExpression:
 		return w.scalarExpression(n, s, depth)
 
+	case scriptsyntax.KindSequenceExpression:
+		return w.sequence(n, s, depth, spread)
 	case scriptsyntax.KindBinaryExpression:
 		return w.binary(n, s, depth)
 	case scriptsyntax.KindTemplateString:
@@ -77,8 +79,28 @@ func (w *scriptWalk) expression(n *scriptsyntax.Node, s *scriptScope, depth int,
 	return w.composite(n, s, depth, spread)
 }
 
+// Evaluate every operand for effects. Only the last value is returned
+// and only that value can supply properties to an enclosing spread.
+func (w *scriptWalk) sequence(n *scriptsyntax.Node, s *scriptScope, depth int, spread bool) scriptValue {
+	var last *scriptsyntax.Node
+
+	for _, c := range n.Children {
+		if c.Kind == scriptsyntax.KindComma || c.Kind == scriptsyntax.KindComment {
+			continue
+		}
+
+		if last != nil {
+			w.expr(last, s, depth+1)
+		}
+
+		last = c
+	}
+
+	return w.expression(last, s, depth+1, spread)
+}
+
 func (w *scriptWalk) composite(n *scriptsyntax.Node, s *scriptScope, depth int, spread bool) scriptValue {
-	out := scriptValue{tlsAbsent: n.Kind == scriptsyntax.KindObject}
+	out := scriptValue{shellAbsent: n.Kind == scriptsyntax.KindObject, tlsAbsent: n.Kind == scriptsyntax.KindObject}
 
 	for _, c := range n.Children {
 		var v scriptValue
@@ -536,7 +558,10 @@ func (w *scriptWalk) updateObjectOptions(out *scriptValue, field *scriptsyntax.N
 	case scriptsyntax.KindShorthandPropertyIdentifier:
 		key = w.text(field)
 	case scriptsyntax.KindSpreadElement:
-		out.shell = false
+		if !value.shellAbsent && !value.primitive && !value.stringValue {
+			out.shellAbsent, out.shell = false, value.shell
+		}
+
 		if !value.tlsAbsent && !value.primitive && !value.stringValue {
 			out.tlsAbsent, out.tlsDisabled = false, value.tlsDisabled
 		}
@@ -549,7 +574,7 @@ func (w *scriptWalk) updateObjectOptions(out *scriptValue, field *scriptsyntax.N
 	if strings.HasPrefix(key, "[") && strings.HasSuffix(key, "]") {
 		decoded, ok := scriptLiteral(strings.TrimSpace(key[1 : len(key)-1]))
 		if !ok {
-			out.shell, out.tlsAbsent, out.tlsDisabled = false, false, nil
+			out.shellAbsent, out.shell, out.tlsAbsent, out.tlsDisabled = false, false, false, nil
 			return
 		}
 
@@ -560,6 +585,7 @@ func (w *scriptWalk) updateObjectOptions(out *scriptValue, field *scriptsyntax.N
 
 	switch key {
 	case "shell":
+		out.shellAbsent = false
 		out.shell = value.platformCondition || value.known && value.primitive && value.text == "true"
 	case "rejectUnauthorized":
 		out.tlsAbsent, out.tlsDisabled = false, nil

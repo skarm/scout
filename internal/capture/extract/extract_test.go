@@ -372,7 +372,11 @@ func TestDeterminismCancellationAndConcurrentIsolation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	expected, _ := json.Marshal(want.Report)
+	expected, err := json.Marshal(want.Report)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
@@ -381,7 +385,12 @@ func TestDeterminismCancellationAndConcurrentIsolation(t *testing.T) {
 				t.Error(e)
 				return
 			}
-			b, _ := json.Marshal(r.Report)
+			b, err := json.Marshal(r.Report)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+
 			if !bytes.Equal(b, expected) {
 				t.Error("shared mutable extraction state")
 			}

@@ -113,7 +113,7 @@ func (o Options) validate() error {
 	}
 
 	if o.HTTPToken != "" && !validHTTPToken(o.HTTPToken) {
-		return errors.New("HTTP bearer secret must contain 32..512 non-whitespace bytes")
+		return errors.New("HTTP bearer secret must contain 32..512 bytes without ASCII spaces or control characters")
 	}
 
 	return nil
@@ -143,5 +143,15 @@ func newSession() *session {
 }
 
 func validHTTPToken(token string) bool {
-	return len(token) >= minBearerBytes && len(token) <= maxBearerBytes && !strings.ContainsAny(token, "\r\n\t ")
+	if len(token) < minBearerBytes || len(token) > maxBearerBytes {
+		return false
+	}
+
+	for i := range len(token) {
+		if token[i] <= 0x20 || token[i] == 0x7f {
+			return false
+		}
+	}
+
+	return true
 }

@@ -32,6 +32,7 @@ func TestDefaultCallbackDispatch(t *testing.T) {
 		{"wrapper(...external)", true, false, true},
 		{"{const undefined=other;run(undefined)}", false, true, false},
 		{"changed()", true, true, false},
+		{"paramChange(undefined,external)", true, true, false},
 		{"shadowed()", false, true, false},
 		{"wrapper(undefined);wrapper(external)", true, false, true},
 		{"wrapper(external);wrapper(undefined)", true, false, true},
@@ -44,6 +45,7 @@ func TestDefaultCallbackDispatch(t *testing.T) {
  function other(){ fs.writeFileSync("output","text") }
  function run(cb=fallback){ cb() }
  function changed(cb=fallback){ if(flag)cb=other;cb() }
+ function paramChange(cb=fallback,x=(cb=other)){ cb() }
  function shadowed(cb=fallback){ { const cb=other;cb() } }
  function wrapper(cb?:()=>void){ run(cb) }
  function entry(){ `+tc.call+` }`)

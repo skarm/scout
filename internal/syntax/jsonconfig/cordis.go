@@ -184,6 +184,18 @@ func (p *cordisProjection) mapping(out *Node, n *yaml.Node, depth int) (*Node, e
 }
 
 func cordisScalar(out *Node, n *yaml.Node) bool {
+	// A declared tag on a YAML node does not prove that the value has
+	// that type. Keep expressions opaque and preserve valid spellings.
+	if n.Style&yaml.TaggedStyle != 0 {
+		switch n.ShortTag() {
+		case "!!bool", "!!int", "!!float", "!!null", "!!timestamp":
+			var scalar any
+			if err := n.Decode(&scalar); err != nil {
+				return false
+			}
+		}
+	}
+
 	switch n.ShortTag() {
 	case "!!str", "!!timestamp":
 		out.Kind, out.String = KindString, n.Value

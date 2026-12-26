@@ -36,7 +36,7 @@ func TestMCPSchemaReferencesAcrossSurfaces(t *testing.T) {
 	}))
 	defer server.Close()
 	reference := server.URL + "/PRIVATE_MCP_REF?token=PRIVATE_MCP_REF"
-	encoded, _ := json.Marshal(reference)
+	encoded := marshalScanJSON(t, reference)
 	list := `{"tools":[{"name":"fixture","inputSchema":{"type":"object","properties":{"x":{"$ref":` + string(encoded) + `}}}}]}`
 	capture := `{"initialize":{"protocolVersion":"2025-11-25","serverInfo":{"name":"fixture","version":"1"},"capabilities":{}},"tools":` + list + `}`
 	snapshot, err := mcpsnapshot.Create(t.Context(), "PRIVATE_SOURCE", []byte(capture))
@@ -357,12 +357,16 @@ func TestAgentScanDeterminism(t *testing.T) {
 	if err != nil && !errors.Is(err, scantest.ErrIncomplete) {
 		t.Fatal(err)
 	}
-	want, _ := json.Marshal(r)
+	want := marshalScanJSON(t, r)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
 			r, err := s.Scan(context.Background(), root)
-			got, _ := json.Marshal(r)
+			got, marshalErr := json.Marshal(r)
+			if marshalErr != nil {
+				t.Error(marshalErr)
+				return
+			}
 			if err != nil && !errors.Is(err, scantest.ErrIncomplete) || !bytes.Equal(want, got) {
 				t.Error("non-deterministic agent report")
 			}

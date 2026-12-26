@@ -2,6 +2,7 @@ package python //nolint:testpackage // Tests exercise private evaluator values a
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/skarm/scout/internal/syntax/frontend"
@@ -43,8 +44,14 @@ func TestCallCapturesCallableBeforeArgumentEffects(t *testing.T) {
 }
 
 func TestCallDispatchUsesEvaluatedMappingSymbol(t *testing.T) {
+	assertMappingCall(t, pyValue{meaning: &pyMapping{entries: map[string]pyValue{"run": namedValue("exec")}}})
+}
+
+func assertMappingCall(t *testing.T, actions pyValue) {
+	t.Helper()
+
 	w, state := semanticWalker(t), newPyState()
-	state.set("actions", pyValue{meaning: &pyMapping{entries: map[string]pyValue{"run": namedValue("exec")}}})
+	state.set("actions", actions)
 	function := semanticNode(t, frontend.Subscript,
 		frontend.ChildField(frontend.FieldValue, semanticName(t, "actions")),
 		frontend.ChildField(frontend.Slice, semanticNode(t, frontend.Constant, frontend.LiteralField(frontend.StringValue("run")))))
@@ -354,5 +361,60 @@ func TestFunctionDefaultMappingAliasesStayInsideFork(t *testing.T) {
 	selected.entries["value"] = namedValue("changed")
 	if child.names["config"].mapping().entries["value"].symbol() != "changed" || state.defaultsFor(function)["config"].mapping().entries["value"].symbol() != "original" {
 		t.Fatal("default mutation escaped its fork or lost its alias")
+	}
+}
+
+func TestFullMappingCanReplaceExistingKey(t *testing.T) {
+	w := semanticWalker(t)
+	m := &pyMapping{entries: map[string]pyValue{}}
+	for i := range maxDictionaryEntries {
+		m.entries[strconv.Itoa(i)] = namedValue("before")
+	}
+	at := semanticName(t, "target")
+	write := func(key string) {
+		w.storeSubscript(at, pyValue{meaning: m}, literalValue(key, true, 2), namedValue("after"), at)
+	}
+	write("0")
+	if w.limited || m.entries["0"].symbol() != "after" {
+		t.Fatal("replacement rejected at the size limit")
+	}
+	write("extra")
+	if !w.limited || len(m.entries) != maxDictionaryEntries {
+		t.Fatal("new key admitted above the limit")
+	}
+}
+
+func TestCallFrameLimit(t *testing.T) {
+	w := semanticWalker(t)
+	w.frames = make([]*pyFrame, maxCallFrames-1)
+	if !w.beginInvocation(&pyFunction{}) {
+		t.Fatal("rejected last permitted frame")
+	}
+	w.frames = append(w.frames, &pyFrame{})
+	if w.beginInvocation(&pyFunction{}) || !w.limited {
+		t.Fatal("admitted excess call frame")
+	}
+}
+
+func TestInvocationChargesParameterBinding(t *testing.T) {
+	state := newPyState()
+	params := make([]*frontend.Node, 32)
+	kw := map[string]pyValue{}
+	for i := range params {
+		key := "param" + strconv.Itoa(i)
+		params[i] = semanticNode(t, frontend.Arg, frontend.TextField(frontend.FieldArg, key))
+		kw[key] = namedValue("bound")
+	}
+	args := semanticNode(t, frontend.Arguments, frontend.NodesField(frontend.Args, params))
+	node := semanticNode(t, frontend.Lambda, frontend.ChildField(frontend.Args, args), frontend.ChildField(frontend.Body, semanticName(t, "param0")))
+	f := &pyFunction{node: node, lexical: state}
+	w := semanticWalker(t)
+	w.ops = maxPythonOperations - 8
+	if got := w.invoke(functionValue(f), nil, nil, kw, state, 0); got.meaning != nil || !w.truncated {
+		t.Fatal("unmetered argument binding")
+	}
+	w = semanticWalker(t)
+	if got := w.invoke(functionValue(f), nil, nil, kw, state, 0); got.symbol() != "bound" || w.limited || w.truncated {
+		t.Fatal("valid argument binding lost")
 	}
 }

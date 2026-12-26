@@ -246,9 +246,9 @@ func (b *pythonNormalizer) list(n *pythonSyntax, depth int) []*Node {
 func (b *pythonNormalizer) alias(n *pythonSyntax) *Node {
 	out := b.make(n, Alias)
 
-	name, asname := b.textOf(n), ""
+	name, asname := b.importName(n), ""
 	if n.Kind == pyKindAliasedImport {
-		name = b.textOf(n.field(pyFieldName))
+		name = b.importName(n.field(pyFieldName))
 		asname = b.textOf(n.field(pyFieldAlias))
 	}
 
@@ -270,6 +270,17 @@ func (b *pythonNormalizer) node(n *pythonSyntax, depth int) *Node {
 	projection, supported := pythonProjections[n.Kind]
 	if !supported {
 		return b.unsupportedNode(n, depth)
+	}
+
+	if len(n.Children) > 0 && n.Children[0].Kind == "async" {
+		switch projection.kind {
+		case FunctionDef:
+			projection.kind = AsyncFunctionDef
+		case With:
+			projection.kind = AsyncWith
+		case For:
+			projection.kind = AsyncFor
+		}
 	}
 
 	if projection.build != nil {

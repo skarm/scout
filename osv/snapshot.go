@@ -96,7 +96,7 @@ func LoadSnapshot(ctx context.Context, archives map[string]SnapshotArchive) (*Sn
 func loadEcosystem(ctx context.Context, ecosystem string, archive SnapshotArchive) (snapshotEcosystem, report.AdvisorySnapshot, error) {
 	out := snapshotEcosystem{packages: map[string][]snapshotMatch{}}
 
-	provenance := report.AdvisorySnapshot{Ecosystem: ecosystem, Bytes: archive.Size}
+	provenance := report.AdvisorySnapshot{Ecosystem: ecosystem}
 	if archive.Reader == nil || archive.Size <= 0 || archive.Size > MaxSnapshotBytes {
 		return out, provenance, errors.New("invalid OSV archive size")
 	}
@@ -104,20 +104,29 @@ func loadEcosystem(ctx context.Context, ecosystem string, archive SnapshotArchiv
 	reader := snapshotReader{ctx, archive.Reader}
 
 	hash := sha256.New()
-	if _, err := io.Copy(hash, io.NewSectionReader(reader, 0, archive.Size)); err != nil {
+
+	size, err := io.Copy(hash, io.NewSectionReader(reader, 0, archive.Size))
+	if err != nil {
 		return out, provenance, err
 	}
 
+	if size == 0 {
+		return out, provenance, io.ErrUnexpectedEOF
+	}
+
+	// Copy treats early EOF as success. A shorter archive may still yield
+	// valid matches, but only the bytes actually hashed have provenance.
+	provenance.Bytes = size
 	provenance.SHA256 = hex.EncodeToString(hash.Sum(nil))
 
 	// Official large ecosystems use ZIP64. Members are read in memory and never
 	// extracted to paths. Standard ZIP parsing also validates CRCs as we read.
-	tree, err := zip.NewReader(reader, archive.Size)
+	tree, err := zip.NewReader(reader, size)
 	if err != nil || len(tree.File) == 0 || len(tree.File) > maxSnapshotEntries {
 		return out, provenance, ctx.Err()
 	}
 
-	out.complete = true
+	out.complete = size == archive.Size
 	remaining, count := uint64(maxSnapshotExpanded), 0
 
 	seen := make(map[string]struct{}, len(tree.File))

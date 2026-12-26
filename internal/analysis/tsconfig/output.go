@@ -89,7 +89,7 @@ func (v options) directory(k, fallback string) string {
 			return ".."
 		}
 
-		return path.Join(v.origins[k], name)
+		return path.Join(path.Dir(v.origins[k].Name), name)
 	}
 
 	return fallback
@@ -103,8 +103,11 @@ func (x *Index) inProject(config location, v options, file string) bool {
 			continue
 		}
 
+		origin := v.origins[k]
+		dir := path.Dir(origin.Name)
+
 		for _, item := range list.Elements {
-			if !x.spend(config, item) {
+			if !x.spendAt(config, origin, item) {
 				return false
 			}
 
@@ -114,16 +117,16 @@ func (x *Index) inProject(config location, v options, file string) bool {
 			}
 
 			if k == "files" {
-				if file == path.Join(v.origins[k], raw) {
+				if file == path.Join(dir, raw) {
 					return true
 				}
 
 				continue
 			}
 
-			pattern := projectGlob(v.origins[k], raw)
+			pattern := projectGlob(dir, raw)
 			if !textmatch.SimpleGlob(pattern) {
-				x.gap(config, item, "unsupported_project_pattern")
+				x.gapAt(config, origin, item, "unsupported_project_pattern")
 				return false
 			}
 

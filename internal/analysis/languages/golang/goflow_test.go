@@ -74,9 +74,15 @@ func TestGoLocalFlow(t *testing.T) {
 			want: 1,
 		},
 		{name: "index-mutation", body: `token:=os.Getenv("API_TOKEN");_=token[mutate()];` + sink, want: 0},
+		{name: "lhs-index-mutation", body: `token:=os.Getenv("TOKEN");list[mutate(&token)],_=http.Get(token)`, want: 0},
+		{name: "lhs-index-preserves-binding", body: `token:=os.Getenv("TOKEN");list[0],_=http.Get(token)`, want: 1},
+		{name: "lhs-pointer-mutation", body: `token:=os.Getenv("TOKEN");*mutate(&token),_=http.Get(token)`, want: 0},
+		{name: "lhs-compound-index-once", body: `token:=os.Getenv("TOKEN");list[index(http.Get(token))]+=1`, want: 1},
 		{name: "slice-mutation", body: `token:=os.Getenv("API_TOKEN");_=token[0:mutate()];` + sink, want: 0},
 		{name: "assertion-mutation", body: `token:=os.Getenv("API_TOKEN");_=mutate().(string);` + sink, want: 0},
 		{name: "unary-mutation", body: `token:=os.Getenv("API_TOKEN");_=!mutate();` + sink, want: 0},
+		{name: "dereference-mutation", body: `token:=os.Getenv("API_TOKEN");_=*mutate(&token);` + sink, want: 0},
+		{name: "dereference-preserves-binding", body: `token:=os.Getenv("API_TOKEN");_=*(&token);` + sink, want: 1},
 		{name: "deferred-mutation", body: `token:=os.Getenv("API_TOKEN");defer mutate();` + sink, want: 0},
 		{name: "concurrent-mutation", body: `token:=os.Getenv("API_TOKEN");go mutate();` + sink, want: 0},
 		{name: "both-return", body: `token:=os.Getenv("API_TOKEN");if flag{return}else{return};` + sink, want: 0},
@@ -155,6 +161,28 @@ func TestGoLocalFlow(t *testing.T) {
 	shadow := `package p; import("os";"net/http";"strings");func f(os interface{Getenv(string)string}){token:=os.Getenv("TOKEN");` + sink + `}`
 	if len(goResult(t, "GO004", shadow, 10).Matches) != 0 {
 		t.Fatal("shadowed source")
+	}
+}
+
+func TestGoFlowBindingLimitAllowsOverwrite(t *testing.T) {
+	var setup strings.Builder
+	setup.WriteString(`package p; import("os";"net/http");func f(){token0:=os.Getenv("TOKEN");`)
+	for i := 1; i < golang.MaxGoFlowBindings; i++ {
+		fmt.Fprintf(&setup, "token%d:=token0;", i)
+	}
+
+	for _, tc := range []struct {
+		assignment string
+		truncated  bool
+		matches    int
+	}{
+		{`token0=os.Getenv("TOKEN")`, false, 1},
+		{`extra:=os.Getenv("TOKEN")`, true, 0},
+	} {
+		got := goResult(t, "GO004", setup.String()+tc.assignment+`;http.Get(token0)}`, 10)
+		if got.Truncated != tc.truncated || len(got.Matches) != tc.matches {
+			t.Errorf("%s: got %+v", tc.assignment, got)
+		}
 	}
 }
 
@@ -274,15 +302,9 @@ func TestQueryFormatConstants(t *testing.T) {
 		{"", "input", 1},
 	} {
 		text := `package p; import "fmt"; const cols="id"; func f(input string){` + tc.setup + `; db.Query(fmt.Sprintf("SELECT %s FROM books",` + tc.arg + `)) }`
-		doc := document.Prepare(t.Context(), artifact.NewFile("input.go", []byte(text), false))
-		for _, rule := range golang.Rules() {
-			if rule.Rule().ID != "GO005" {
-				continue
-			}
-			got, err := rule.Find(t.Context(), doc, 10)
-			if err != nil || len(got.Matches) != tc.want {
-				t.Errorf("%s: got %+v, %v", text, got, err)
-			}
+		got := goResult(t, "GO005", text, 10)
+		if got.Truncated || len(got.Matches) != tc.want {
+			t.Errorf("%s: got %+v, want %d", text, got, tc.want)
 		}
 	}
 }

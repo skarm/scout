@@ -14,7 +14,8 @@ import (
 
 func TestPRQualityReviewFindsWeakenedChecks(t *testing.T) {
 	dir := t.TempDir()
-	t.Chdir(dir)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(dir, "absent", "index"))
+	enterGitFixture(t, dir)
 
 	gitTest(t, "init", "--quiet")
 	gitTest(t, "config", "user.email", "pr-quality@example.invalid")
@@ -230,6 +231,9 @@ func TestNarrowedTestInvocations(t *testing.T) {
 	}{
 		{"go test ./...", "go test -short ./...", true},
 		{"go test ./...", "go test -short -short=false ./...", false},
+		{"go test ./...", "go test -short=F ./...", false},
+		{"go test ./...", "go test -c=False -n=FALSE ./...", false},
+		{"go test -race ./...", "go test -race=False ./...", true},
 		{"go test -run '^Test Foo$' ./...", `go test -run=^Test\ Foo$ ./...`, false},
 		{"go test ./...", "go test -list '.' ./...", true},
 		{"go test ./...", "go test -c ./...", true},
@@ -496,6 +500,24 @@ func save(t testing.TB) {
 	t.Helper()
 	gitTest(t, "add", "--all")
 	gitTest(t, "commit", "--quiet", "-m", "test revision")
+}
+
+func enterGitFixture(t testing.TB, dir string) {
+	t.Helper()
+	t.Chdir(dir)
+	// Both setup and reviewDiff run Git. Keep both in the private repository.
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(strings.ToUpper(key), "GIT_") {
+			continue
+		}
+		t.Setenv(key, "") // Restore the original value at cleanup.
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 }
 
 func gitTest(t testing.TB, args ...string) string {

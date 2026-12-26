@@ -63,7 +63,10 @@ func TestManifestUpdateSignalsRetainSourceAndPolicy(t *testing.T) {
 			if !found || string(r.Evaluation.Decision) != tc.decision {
 				t.Fatalf("%+v %+v", r.Run.Comparison.ManifestSignals, r.Evaluation)
 			}
-			b, _ := json.Marshal(r)
+			b, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if strings.Contains(string(b), "PRIVATE_SENTINEL") {
 				t.Fatal("parameter default leaked")
 			}
@@ -123,7 +126,11 @@ func TestSkillToolComparisonIgnoresStructuredExamples(t *testing.T) {
 				}
 			}
 			signals := r.Run.Comparison.ManifestSignals
-			if (len(signals) == 1 && signals[0].RuleID == "NV-RP1") != tc.expanded || (string(r.Evaluation.Decision) == "block") != tc.expanded {
+			want := 0
+			if tc.expanded {
+				want = 1
+			}
+			if len(signals) != want || (tc.expanded && signals[0].RuleID != "NV-RP1") || (string(r.Evaluation.Decision) == "block") != tc.expanded {
 				t.Fatalf("signals %v, decision %v", signals, r.Evaluation.Decision)
 			}
 		})

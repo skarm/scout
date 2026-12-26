@@ -50,6 +50,7 @@ type knowledgeCase struct {
 type fixtureReviewer struct {
 	mu                  sync.Mutex
 	current             knowledgeCase
+	generation          uint64
 	topics              map[string]object
 	prompts             map[string]string
 	calls, verification int
@@ -79,6 +80,10 @@ func checkKnowledgeRuntime(ctx context.Context, o options, w io.Writer) error {
 	var corpus struct{ Cases []knowledgeCase }
 	if err := readJSON(filepath.Join(o.root, "testdata/knowledge-runtime/cases.json"), &corpus); err != nil {
 		return err
+	}
+
+	if len(corpus.Cases) == 0 {
+		return errors.New("knowledge runtime requires at least one case")
 	}
 
 	workspace, err := os.MkdirTemp("", "scout-knowledge-binary-")
@@ -216,30 +221,47 @@ func invokeJSON(ctx context.Context, binary string, args ...string) (object, int
 
 func (s *fixtureReviewer) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	generation := s.generation
+	s.mu.Unlock()
 
-	body, err := s.answer(r)
-	if err != nil {
-		s.err = err
+	// A stalled request must neither block case transitions nor count
+	// towards a later case when its body eventually arrives.
+	body, request, err := decodeFixtureRequest(r)
 
-		http.Error(w, "fixture protocol check failed", http.StatusInternalServerError)
+	s.mu.Lock()
+	if s.generation != generation {
+		s.mu.Unlock()
+		http.Error(w, "fixture case changed", http.StatusConflict)
 
 		return
 	}
 
+	var response object
+	if err == nil {
+		response, err = s.answer(body, request)
+	}
+
+	if err != nil {
+		s.err = err
+		s.mu.Unlock()
+		http.Error(w, "fixture protocol check failed", http.StatusInternalServerError)
+
+		return
+	}
+	s.mu.Unlock()
+
 	w.Header().Set(netpolicy.HeaderContentType, netpolicy.JSONMediaType)
 
-	if err = json.NewEncoder(w).Encode(body); err != nil {
-		s.err = err
+	if err = json.NewEncoder(w).Encode(response); err != nil {
+		s.mu.Lock()
+		if s.generation == generation {
+			s.err = err
+		}
+		s.mu.Unlock()
 	}
 }
 
-func (s *fixtureReviewer) answer(r *http.Request) (object, error) {
-	body, request, err := decodeFixtureRequest(r)
-	if err != nil {
-		return nil, err
-	}
-
+func (s *fixtureReviewer) answer(body, request object) (object, error) {
 	mode, err := s.fixturePrompt(request, array(body["messages"]))
 	if err != nil {
 		return nil, err
@@ -344,7 +366,11 @@ func (s *fixtureReviewer) validateCase(static, semantic object, tc knowledgeCase
 
 	expected := tc.expectedProposals()
 
-	if number(sem["completed_requests"]) != len(array(sem["tasks"])) || len(array(sem["proposals"])) != expected || len(array(sem["proposal_assessments"])) != expected || s.verification != expected {
+	if !boolean(sem["enabled"]) || s.calls == 0 || s.calls != number(sem["completed_requests"]) || s.calls != len(array(sem["tasks"])) {
+		return errors.New("scripted review requests missing or incomplete")
+	}
+
+	if len(array(sem["proposals"])) != expected || len(array(sem["proposal_assessments"])) != expected || s.verification != expected {
 		return errors.New("fixture requests or assessments incomplete")
 	}
 
@@ -388,6 +414,7 @@ func checkKnowledgeCase(ctx context.Context, o options, binary, folder, endpoint
 	}
 
 	s.mu.Lock()
+	s.generation++
 	s.current, s.calls, s.verification, s.err = tc, 0, 0, nil
 	s.mu.Unlock()
 
@@ -660,7 +687,10 @@ func runKnowledgeCases(ctx context.Context, o options, binary string, reviewer *
 		}
 	}
 
-	server := &http.Server{Handler: http.HandlerFunc(reviewer.serve), ReadHeaderTimeout: knowledgeCallTimeout}
+	server := &http.Server{
+		Handler: http.HandlerFunc(reviewer.serve), ReadHeaderTimeout: knowledgeCallTimeout,
+		ReadTimeout: knowledgeCallTimeout, WriteTimeout: knowledgeCallTimeout,
+	}
 
 	done := make(chan struct{})
 	go func() {

@@ -120,14 +120,14 @@ func TestHandlerOriginsWalksCapturedFieldsWithoutFollowingCycles(t *testing.T) {
 	a.fields["next"] = instanceValue(b)
 	b.fields["previous"] = instanceValue(a)
 	b.fields["secret"] = pyValue{origins: []pyOrigin{{kind: "environment", start: 1, end: 2}}}
-	value := pyHandlerOrigins(instanceValue(a), 0, map[*pyInstance]bool{})
+	value := pyHandlerOrigins(instanceValue(a), 0, new(visitDepths[*pyInstance]))
 	if len(value.origins) != 1 || value.origins[0].kind != "environment" {
 		t.Fatal("captured handler credential lost")
 	}
-	if got := pyHandlerOrigins(instanceValue(a), 9, map[*pyInstance]bool{}); len(got.origins) != 0 {
+	if got := pyHandlerOrigins(instanceValue(a), 9, new(visitDepths[*pyInstance])); len(got.origins) != 0 {
 		t.Fatal("handler recursion limit ignored")
 	}
-	if got := pyHandlerOrigins(literalValue("plain", true, 2), 0, map[*pyInstance]bool{}); got.meaning != nil {
+	if got := pyHandlerOrigins(literalValue("plain", true, 2), 0, new(visitDepths[*pyInstance])); got.meaning != nil {
 		t.Fatal("handler inspection leaked unrelated value semantics")
 	}
 }

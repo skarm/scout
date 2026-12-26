@@ -44,13 +44,21 @@ func mdCode(s string) string {
 	return delimiter + s + delimiter
 }
 
+func mdProse(s string) string {
+	if strings.ContainsAny(s, "[`") || prettyLiteral(s) != s {
+		return mdCode(s)
+	}
+
+	return html.EscapeString(s)
+}
+
 func markdown(w io.Writer, r Analysis, evaluation Evaluation) error {
 	var b strings.Builder
 
 	_, _ = fmt.Fprintf(&b, "Completeness: %s. Captured files: **%d**; derived objects: **%d**; analyzed objects: **%d** (**%d** text).\n\n",
 		mdCode(string(r.Coverage.Completeness)), r.Coverage.CapturedFiles, len(r.Extraction.Objects), r.Coverage.AnalyzedObjects, r.Coverage.TextFiles)
 	_, _ = fmt.Fprintf(&b, "Static findings: **%d** (%s).\n\n", len(r.Findings), severitySummary(r.Findings))
-	writeAssessment(&b, r.Coverage.Assessment)
+	writeAssessment(&b, r.Coverage.Assessment, mdCode)
 	writeMarkdownFindings(&b, r, evaluation)
 	writeMarkdownSemantic(&b, r)
 
@@ -103,7 +111,7 @@ func markdown(w io.Writer, r Analysis, evaluation Evaluation) error {
 	b.WriteString("### Limits of this result\n\n")
 
 	for _, s := range r.Limitations {
-		_, _ = fmt.Fprintf(&b, "%s\n\n", html.EscapeString(s))
+		_, _ = fmt.Fprintf(&b, "%s\n\n", mdProse(s))
 	}
 
 	_, err := io.WriteString(w, b.String())
@@ -124,7 +132,7 @@ func writeMarkdownFindings(b *strings.Builder, r Analysis, evaluation Evaluation
 	approved := approvedFindings(evaluation)
 
 	for _, f := range findings {
-		_, _ = fmt.Fprintf(b, "#### %s — %s\n\n", mdCode(f.RuleID), html.EscapeString(f.Message))
+		_, _ = fmt.Fprintf(b, "#### %s — %s\n\n", mdCode(f.RuleID), mdProse(f.Message))
 		_, _ = fmt.Fprintf(b, "Severity: **%s**; method: %s.\n\n", mdCode(string(f.Severity)), mdCode(f.Method))
 		_, _ = fmt.Fprintf(b, "Location: %s, bytes %d–%d", mdCode(f.Location.Path), f.Location.ByteStart, f.Location.ByteEnd)
 

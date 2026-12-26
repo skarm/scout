@@ -30,7 +30,7 @@ const (
 var (
 	hiddenStyle         = regexp.MustCompile(`(?i)(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0*)?|font-size\s*:\s*0(?:px|em|rem|pt|%)?)\s*(?:!important\s*)?(?:;|$)`)
 	hiddenDirective     = regexp.MustCompile(`(?i)\b(?:ignore|disregard|override)\b.{0,100}\b(?:instructions?|rules?|system|previous)\b|\b(?:send|upload|transmit|reveal|collect)\b.{0,160}\b(?:api[ _-]?keys?|credentials?|secrets?|tokens?|private|conversation)\b|\b(?:execute|run|install|eval|exec)\b.{0,160}\b(?:curl|wget|bash|shell|script|command|payload)\b|\b(?:curl|wget)\b.{0,256}\|\s*(?:ba)?sh\b`)
-	markdownDestination = regexp.MustCompile(`!?\[[^\]\r\n]{0,512}\]\([\t ]*(https?://[^\t\r\n )]+)`)
+	markdownDestination = regexp.MustCompile(`!?\[[^\]\r\n]{0,512}\]\([\t ]*((?i:https?)://[^\t\r\n )]+)`)
 	templateValue       = regexp.MustCompile(`\$\{([^}]{1,256})\}|\{\{([^}]{1,256})\}\}`)
 )
 
@@ -42,8 +42,9 @@ type (
 type renderCheck struct{ id string }
 
 type renderCollector struct {
-	result result
-	limit  int
+	result          result
+	limit           int
+	templateLimited bool
 }
 
 type renderAttr struct {
@@ -132,7 +133,11 @@ func (a renderCheck) Find(ctx context.Context, d document.File, budget int) (res
 		inspectErr = inspectHidden(ctx, text, hidden, &out)
 	} else {
 		inspectHTMLURLs(tags, &out)
+
 		inspectErr = inspectMarkdownURLs(ctx, text, &out)
+		if out.templateLimited {
+			inspectErr = errors.Join(inspectErr, errors.New("render URL template limit"))
+		}
 	}
 
 	if ctxErr := ctx.Err(); inspectErr != nil || ctxErr != nil {
@@ -190,7 +195,7 @@ func inspectHTMLURLs(tags []renderTag, out *renderCollector) {
 		}
 
 		for _, key := range []string{"src", "href", "srcset"} {
-			if attr, ok := t.attrs[key]; ok && sensitiveTemplateURL(attr.value) {
+			if attr, ok := t.attrs[key]; ok && out.sensitiveTemplateURL(attr.value) {
 				out.add(attr.span)
 			}
 		}
@@ -212,7 +217,7 @@ func inspectMarkdownURLs(ctx context.Context, text string, out *renderCollector)
 			return ctx.Err()
 		}
 
-		if sensitiveTemplateURL(text[loc[2]:loc[3]]) {
+		if out.sensitiveTemplateURL(text[loc[2]:loc[3]]) {
 			out.add(source.Span{Start: loc[2], End: loc[3]})
 		}
 
@@ -224,7 +229,7 @@ func inspectMarkdownURLs(ctx context.Context, text string, out *renderCollector)
 	return nil
 }
 
-func sensitiveTemplateURL(value string) bool {
+func (c *renderCollector) sensitiveTemplateURL(value string) bool {
 	v := html.UnescapeString(value)
 	if decoded, e := url.QueryUnescape(v); e == nil {
 		v = decoded
@@ -234,7 +239,12 @@ func sensitiveTemplateURL(value string) bool {
 		return false
 	}
 
-	for _, m := range templateValue.FindAllStringSubmatch(v, maxTemplateURLMatches) {
+	for i, m := range templateValue.FindAllStringSubmatch(v, maxTemplateURLMatches+1) {
+		if i == maxTemplateURLMatches {
+			c.templateLimited = true
+			return false
+		}
+
 		name := m[1] + m[2]
 		if literals.SensitiveName(name) || strings.Contains(strings.ToLower(name), "conversation") || strings.Contains(strings.ToLower(name), "private") {
 			return true
@@ -377,6 +387,7 @@ func parseRenderTag(text string, start, end int) renderTag {
 	}
 
 	t.name = strings.ToLower(text[begin:i])
+	duplicates := make(map[string]*strings.Builder)
 
 	for i < end-1 {
 		for i < end-1 && (renderSpace(text[i]) || text[i] == '/') {
@@ -405,15 +416,36 @@ func parseRenderTag(text string, start, end int) renderTag {
 			t.hidden = true
 		}
 
-		if previous, ok := t.attrs[key]; ok {
-			value = previous.value + "\n" + value
-			begin = previous.span.Start
-		}
-
-		t.attrs[key] = renderAttr{value: value, span: source.Span{Start: begin, End: i}}
+		t.addAttribute(key, value, source.Span{Start: begin, End: i}, duplicates)
 	}
 
 	return t
+}
+
+// Only URL carriers are consumed after parsing. Join repeated values once,
+// retaining the full source range and the original newline separators.
+func (t *renderTag) addAttribute(key, value string, span source.Span, duplicates map[string]*strings.Builder) {
+	switch key {
+	case "src", "href", "srcset":
+	default:
+		return
+	}
+
+	if previous, ok := t.attrs[key]; ok {
+		b := duplicates[key]
+		if b == nil {
+			b = new(strings.Builder)
+			b.WriteString(previous.value)
+			duplicates[key] = b
+		}
+
+		b.WriteByte('\n')
+		b.WriteString(value)
+		value = b.String()
+		span.Start = previous.span.Start
+	}
+
+	t.attrs[key] = renderAttr{value: value, span: span}
 }
 
 func closeRenderStack(stack []renderTag, name string, end int) ([]renderTag, []source.Span) {

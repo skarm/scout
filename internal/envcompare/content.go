@@ -192,11 +192,7 @@ func writeSourceExcerpt(b *bytes.Buffer, text string, format report.Format) {
 		return
 	}
 
-	fence := "```"
-	for strings.Contains(text, fence) {
-		fence += "`"
-	}
-
+	fence := markdownDelimiter(text, 3)
 	fmt.Fprintf(b, "%stext\n%s%s\n\n", fence, text, fence)
 }
 

@@ -47,34 +47,24 @@ type bundleScope struct {
 	hosts          map[string]struct{}
 }
 type bundleAnalysis struct {
-	regexChanged      bool
-	python            *PythonEffects
-	forwardDepth      int
-	projects          *tsconfig.Index
 	ctx               context.Context
+	err               error
+	gap               error
+	observerErr       error
+	python            *PythonEffects
+	projects          *tsconfig.Index
 	docs              map[string]document.File
 	addresses         map[string]document.Address
 	filesByAddress    map[document.Address]string
-	localLookups      int
-	scopes            []bundleScope
 	programs          map[string]*bundleProgram
-	embedded          []*bundleProgram
 	defaultResolver   *bundleResolver
 	results           map[string]map[string]result
-	limit, operations int
-	err               error
-	gap               error
-	globalWriteStop   bool
 	handler           *exceptionHandler
 	pendingEndpoints  map[endpointContext]bool
-	callers           []*bundleNode
 	pythonCaller      *report.SourceRef
-	standalone        bool
 	paths             map[callPath]int
-	recursion         []callFrame
 	requests          *requestBranch
 	summaries         map[*bundleFunction]bundleValue
-	observerErr       error
 	active            map[*bundleFunction]struct{}
 	endpoints         map[string][]bundleEndpoint
 	secrets           map[string][]report.SourceRef
@@ -82,6 +72,16 @@ type bundleAnalysis struct {
 	surfaceSeen       map[environment.SurfaceFact]struct{}
 	intents           map[string]*skillIntent
 	intentGaps        map[string]error
+	scopes            []bundleScope
+	embedded          []*bundleProgram
+	callers           []*bundleNode
+	recursion         []callFrame
+	forwardDepth      int
+	localLookups      int
+	limit, operations int
+	regexChanged      bool
+	globalWriteStop   bool
+	standalone        bool
 }
 type bundleEndpoint struct {
 	value string

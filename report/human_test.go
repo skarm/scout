@@ -72,7 +72,7 @@ func TestHumanReportsExplainDecisionAndConcreteCoverageGaps(t *testing.T) {
 		if strings.Contains(text, "optional_fixture") {
 			t.Fatal("an intentionally disabled optional task was reported as a required gap")
 		}
-		if strings.Index(text, "Static findings") > strings.Index(text, "Inspection details") {
+		if !appearsBefore(text, "Static findings", "Inspection details") {
 			t.Fatal("findings are still buried after inspection metadata")
 		}
 		if format == report.Markdown && (strings.Count(text, "\n# ") != 0 || strings.Contains(text, "# Scout security review")) {
@@ -103,7 +103,7 @@ func TestHumanReportsPrioritizeSevereFindings(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if strings.Index(out.String(), "Critical priority finding") > strings.Index(out.String(), "Low priority finding") {
+		if !appearsBefore(out.String(), "Critical priority finding", "Low priority finding") {
 			t.Fatal("a low-severity finding preceded a critical finding")
 		}
 	}
@@ -153,12 +153,41 @@ func TestComparisonSummaryCountsCandidateFindings(t *testing.T) {
 		if !strings.Contains(out.String(), "Candidate findings: 1 retained") || strings.Contains(out.String(), "Candidate findings: 3") {
 			t.Fatal("previous-version findings inflated the candidate summary")
 		}
-		if strings.Index(out.String(), "Target 1:") > strings.Index(out.String(), "Target 0:") {
+		if !appearsBefore(out.String(), "Target 1:", "Target 0:") {
 			t.Fatal("previous-version details obscure the candidate findings")
 		}
 	}
 	if d.Run.Targets[0].Role != "before" {
 		t.Fatal("human target ordering mutated the sealed run")
+	}
+}
+
+func TestAssessmentLiteralsFollowOutputFormat(t *testing.T) {
+	d := documentFixture(t, true)
+	d.Run.Targets[0].Analysis.Coverage.Assessment = &report.Assessment{
+		Gaps: []report.AnalysisGap{{
+			Area: "input", Reason: "unresolved", Path: "a`b\nfile", Start: 2, End: 6,
+		}},
+		Disabled: []string{"example", "[link](x)\x1b"},
+	}
+	d.Run = resealHumanRun(t, d.Run)
+	d.Evaluation.RunDigest = d.Run.Digest
+
+	for _, tc := range []struct {
+		format report.Format
+		gap    string
+		checks string
+	}{
+		{report.Text, "\"input\" \"unresolved\" \"a`b\\nfile\" [2,6)", `["example" "[link](x)\x1b"]`},
+		{report.Markdown, "`input` `unresolved` ``a`b\\nfile`` [2,6)", "[`example` `[link](x)\\x1b`]"},
+	} {
+		var out bytes.Buffer
+		if err := report.Write(&out, tc.format, d); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), tc.gap) || !strings.Contains(out.String(), "Unselected checks: "+tc.checks) {
+			t.Errorf("%s lost or misquoted assessment details: %s", tc.format, out.String())
+		}
 	}
 }
 
@@ -281,4 +310,9 @@ func TestSealRejectsDanglingFindingReferences(t *testing.T) {
 			t.Fatalf("link %t: %v", link, err)
 		}
 	}
+}
+
+func appearsBefore(text, first, second string) bool {
+	before, _, found := strings.Cut(text, second)
+	return found && strings.Contains(before, first)
 }

@@ -390,7 +390,11 @@ func TestGraphDeterminismAndRedaction(t *testing.T) {
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("nondeterministic graph")
 	}
-	raw, _ := json.Marshal(a)
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	if strings.Contains(string(raw), "SECRET_SENTINEL") {
 		t.Fatal("graph leaked source value")
 	}
@@ -834,4 +838,60 @@ func hasReference(g report.ComponentGraph, status, reason string) bool {
 		}
 	}
 	return false
+}
+
+func TestOpenCodePluginReferenceRequiresCapturedFile(t *testing.T) {
+	config := artifact.NewFile("opencode.json", []byte(`{"plugins":["./local"]}`), false)
+	target := artifact.NewFile("local/index.js", []byte("export default {}"), false)
+	for _, tc := range []struct {
+		status, reason string
+	}{
+		{report.ReferenceResolved, "captured_file"},
+		{report.ReferenceUnresolved, report.ReferenceReasonComponentNotCaptured},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			files := []artifact.File{config, target}
+			inventory := []report.File{config.Metadata(), target.Metadata()}
+			if tc.status == report.ReferenceUnresolved {
+				files = files[:1]
+				inventory[1] = report.File{Path: target.Metadata().Path, Status: report.CaptureSkipped, Reason: "size_limit"}
+			}
+
+			graph := harness.Discover(t.Context(), inventory, document.PrepareAll(t.Context(), files), report.ExtractionReport{}, report.HarnessOptions{})
+			if len(graph.References) != 1 || !hasReference(graph, tc.status, tc.reason) ||
+				(graph.References[0].TargetID != "") != (tc.status == report.ReferenceResolved) {
+				t.Fatalf("unexpected plugin resolution: %+v", graph.References)
+			}
+		})
+	}
+}
+
+func TestSettingsEdgesFollowProfileActivation(t *testing.T) {
+	files := map[string]string{
+		".claude-plugin/plugin.json": `{"name":"p"}`,
+		"settings.json":              `{"apiKeyHelper":"bash \"$CLAUDE_PLUGIN_ROOT/helper.sh\"","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo ready"}]}]}}`,
+		"helper.sh":                  "echo ready",
+		".claude.json":               `{"projects":{"example":{"mcpServers":{"test":{"command":"echo"}}}}}`,
+	}
+	for _, tc := range []struct{ host, want string }{
+		{report.HostClaudeCode, "unknown"},
+		{report.HostCodex, "inactive_for_profile"},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			graph := inspect(t, files, tc.host)
+			counts := map[string]int{}
+			for _, edge := range graph.Edges {
+				if edge.Relation == "includes" {
+					continue
+				}
+				counts[edge.Relation]++
+				if edge.Activation != tc.want {
+					t.Errorf("%s in %s: activation %q, want %q", edge.Relation, edge.Source.Path, edge.Activation, tc.want)
+				}
+			}
+			if counts["registers"] != 2 || counts["invokes"] != 1 || counts["declares"] != 1 {
+				t.Fatalf("unexpected settings edges: %v", counts)
+			}
+		})
+	}
 }

@@ -45,7 +45,7 @@ func TestDeclarationProjectionBodyAndQuotes(t *testing.T) {
 func TestDeclarationProjectionBudgets(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, e := shellsyntax.ParseDeclarations(ctx, "npm install"); e == nil {
+	if _, e := shellsyntax.ParseDeclarations(ctx, "npm install"); !errors.Is(e, context.Canceled) {
 		t.Fatal("cancel ignored")
 	}
 	for _, text := range []string{strings.Repeat("x", shellsyntax.MaxBytes+1), strings.Repeat("if :; then ", shellsyntax.MaxDepth+2) + ":" + strings.Repeat("; fi", shellsyntax.MaxDepth+2)} {
@@ -246,6 +246,68 @@ func TestDeclarationArrayLengthDivisors(t *testing.T) {
 		if len(word.Parts) != 1 || word.Parts[0].Kind != shellsyntax.PartParameterLength ||
 			word.Parts[0].InDivisor != (i == 1 || i == 2) {
 			t.Errorf("incorrect divisor context for operand %d: %+v", i, word)
+		}
+	}
+}
+
+func TestDeclarationHeredocMaskCollision(t *testing.T) {
+	for _, tc := range []struct {
+		operator, line string
+		collision      bool
+	}{
+		{"<<", "END_OF", true},
+		{"<<-", "\tEND_OF", true},
+		{"<<", "END_OF_suffix", false},
+		{"<<", "\tEND_OF", false},
+	} {
+		text := "cat " + tc.operator + "END$OF\n" + tc.line + "\ninside\nEND$OF\nafter\n"
+		tree, err := shellsyntax.ParseDeclarations(t.Context(), text)
+		if tc.collision {
+			if failure, ok := errors.AsType[*shellsyntax.Error](err); !ok || failure.Code != "unsupported_declaration_syntax" || tree != nil {
+				t.Errorf("%q: ambiguous delimiter exposed body statements: %v, %v", text, tree, err)
+			}
+			continue
+		}
+
+		if err != nil || len(tree.Statements) != 2 {
+			t.Fatalf("%q: expected two statements: %v, %v", text, tree, err)
+		}
+
+		red := tree.Statements[0].Commands[0].Redirects[0]
+		if !red.BodyVerified || text[red.Body.Span.Start:red.Body.Span.End] != tc.line+"\ninside\n" {
+			t.Fatalf("%q: incorrect body: %+v", text, red)
+		}
+	}
+}
+
+func TestDeclarationHeredocRequiresLineBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		operator, delimiter, line, closing string
+		reject                             bool
+	}{
+		{"<<", "END", "${x}END", "END", true},
+		{"<<-", "END", "\t${x}END", "\tEND", true},
+		{"<<", "END", "$(true)END", "END", true},
+		{"<<", "'END'", "${x}END", "END", false},
+		{"<<-", "END", "\t${x}END more", "\tEND", false},
+		{"<<", "END", "${x}", "END", false},
+	} {
+		body := tc.line + "\ninside\n"
+		text := "cat " + tc.operator + tc.delimiter + "\n" + body + tc.closing + "\nafter\n"
+		tree, err := shellsyntax.ParseDeclarations(t.Context(), text)
+		if tc.reject {
+			if failure, ok := errors.AsType[*shellsyntax.Error](err); !ok || failure.Code != "unsupported_declaration_syntax" || tree != nil {
+				t.Errorf("%q: ambiguous boundary exposed body statements: %v, %v", text, tree, err)
+			}
+			continue
+		}
+
+		if err != nil || len(tree.Statements) != 2 {
+			t.Fatalf("%q: expected two statements: %v, %v", text, tree, err)
+		}
+		red := tree.Statements[0].Commands[0].Redirects[0]
+		if !red.BodyVerified || text[red.Body.Span.Start:red.Body.Span.End] != body {
+			t.Fatalf("%q: incorrect body: %+v", text, red)
 		}
 	}
 }

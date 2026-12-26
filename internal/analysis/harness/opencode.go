@@ -134,6 +134,12 @@ func (p *plugin) openCodePluginReference(e *entry, id, raw string, s *report.Sou
 
 	targetID := p.openCodeExtension(target)
 	p.b.edge(id, targetID, relationDeclares, basisConfiguration, p.activation, s)
+
+	if target.Doc == nil {
+		p.reference(id, referenceKindComponentPath, report.ReferenceUnresolved, report.ReferenceReasonComponentNotCaptured, "", s)
+		return
+	}
+
 	p.reference(id, referenceKindComponentPath, report.ReferenceResolved, reasonCapturedFile, targetID, s)
 }
 

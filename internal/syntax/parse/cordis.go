@@ -16,7 +16,7 @@ func CordisYAML() Backend { return cordisYAMLBackend{} }
 type cordisYAMLBackend struct{}
 
 func (cordisYAMLBackend) Descriptor() Descriptor {
-	return Descriptor{ID: "cordis-yaml", Language: language.YAML, Version: "1", UnitBytes: jsonconfig.MaxBytes, ScanBytes: MaxScanBytes}
+	return Descriptor{ID: "cordis-yaml", Language: language.YAML, Version: "2", UnitBytes: jsonconfig.MaxBytes, ScanBytes: MaxScanBytes}
 }
 
 func (cordisYAMLBackend) Parse(ctx context.Context, view source.View) (any, error) {

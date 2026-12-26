@@ -558,3 +558,34 @@ func TestSealRunRejectsUndeclaredRepository(t *testing.T) {
 		t.Fatalf("unexpected validation result: %v", err)
 	}
 }
+
+func TestRunRejectsUnfinishedServiceDetails(t *testing.T) {
+	for _, tc := range []struct {
+		status   string
+		complete bool
+	}{
+		{report.OutcomeCompleted, true},
+		{report.OutcomeCached, true},
+		{report.OutcomeSnapshot, true},
+		{report.OutcomeFailed, false},
+		{report.OutcomeBundledMatch, false},
+		{"snapshot_incomplete", false},
+		{"unknown", false},
+		{"", false},
+	} {
+		if got := report.AdvisoryQueryComplete(tc.status); got != tc.complete {
+			t.Errorf("AdvisoryQueryComplete(%q) = %t, want %t", tc.status, got, tc.complete)
+		}
+
+		r := runFixture()
+		r.Targets[0].Analysis.Vulnerabilities = report.VulnerabilityReport{Enabled: true, Completeness: report.Complete, Queries: []report.VulnerabilityQuery{{Status: tc.status}}}
+		if _, err := report.SealRun(r); (err == nil) != tc.complete {
+			t.Errorf("SealRun with query %q: error %v, want success=%t", tc.status, err, tc.complete)
+		}
+	}
+	r := runFixture()
+	r.Targets[0].Analysis.Signatures = report.SignatureReport{Enabled: true, Completeness: "complete", Outcomes: []report.SignatureOutcome{{Status: report.OutcomeCompleted, LimitReasons: []string{"yara_view_limit"}}}}
+	if _, err := report.SealRun(r); err == nil {
+		t.Error("accepted a limited signature outcome")
+	}
+}

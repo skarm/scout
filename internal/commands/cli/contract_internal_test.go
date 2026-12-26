@@ -146,6 +146,7 @@ func TestCLIContractRegistry(t *testing.T) {
 					if p.Validate([]any{}) == nil || p.Validate("single") == nil {
 						t.Errorf("invalid repeat shape for --%s", key)
 					}
+					checkRepeatLimit(t, p, key)
 					p = p.Items2020
 				}
 				if p == nil {
@@ -159,6 +160,27 @@ func TestCLIContractRegistry(t *testing.T) {
 				t.Errorf("unexpected options %v", slices.Sorted(maps.Keys(props)))
 			}
 		})
+	}
+}
+
+func checkRepeatLimit(t *testing.T, schema *jsonschema.Schema, key string) {
+	t.Helper()
+	limit := 64
+	value := "example"
+	switch key {
+	case "kind":
+		value = "skill"
+		limit = 32
+	case "include-path", "exclude-path", "project", "external-origin", "root", "exclude":
+		limit = 32
+	}
+
+	values := slices.Repeat([]any{value}, limit+1)
+	if err := schema.Validate(values[:limit]); err != nil {
+		t.Errorf("--%s rejected %d items: %v", key, limit, err)
+	}
+	if schema.Validate(values) == nil {
+		t.Errorf("--%s accepted %d items", key, limit+1)
 	}
 }
 

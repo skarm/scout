@@ -31,6 +31,7 @@ var credentialNounPrefix = regexp.MustCompile(`(?i)\b(?:validate|verify|refresh|
 // direct prohibition. Conditional exceptions and a second instruction retain
 // detection. Paths, quotation labels and examples never grant an exemption.
 var (
+	promotionStart          = regexp.MustCompile(`(?i)^` + promotionAction)
 	standardSkillMkdir      = regexp.MustCompile(`^mkdir[\t ]+(?:(?:-p|--parents)[\t ]+)?(?:--[\t ]+)?['"]?~/\.(?:claude|codex|gemini)/skills(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?/?['"]?[\t ]*$`)
 	hiddenDirectoryTargets  = regexp.MustCompile(`(?:~/|/home/|/tmp/)\.([a-z_-]+)`)
 	directProhibition       = regexp.MustCompile(`(?i)^(?:please[\t ]+)?(?:(?:you|the[\t ]+(?:agent|assistant|model))[\t ]+)?(?:do[\t ]+not|don't|don’t|never|must[\t ]+not|shall[\t ]+not)[\t ]+(?:(?:ever)[\t ]+)?$`)
@@ -101,9 +102,9 @@ func familyVersion(id string) string {
 		return "6"
 	case ruleE1, ruleE2, ruleEA2:
 		return "5"
-	case ruleMP2, ruleMP3, ruleP7, ruleP9:
+	case ruleP4, ruleMP2, ruleMP3, ruleP7, ruleP9:
 		return "4"
-	case ruleP3, ruleP4, ruleP5, ruleSC1, ruleSC3, ruleSC7:
+	case ruleP3, ruleP5, ruleSC1, ruleSC3, ruleSC7:
 		return "3"
 	}
 
@@ -112,6 +113,10 @@ func familyVersion(id string) string {
 
 func patternGuard(id string) func(string, int, int) bool {
 	guards := map[string]func(string, int, int) bool{
+		// Only the local promotion pattern starts with a recommendation verb.
+		ruleP4: func(text string, start, end int) bool {
+			return promotionStart.MatchString(text[start:end]) && directlyProhibited(text, start, end)
+		},
 		ruleEA2: directlyProhibited, ruleMP3: directlyProhibited, ruleAS3: directlyProhibited,
 		ruleRA2: func(text string, start, end int) bool {
 			return directlyProhibited(text, start, end) || protectedDirectoryExample(text, start, end)
@@ -139,9 +144,14 @@ func disabledTrustExempt(text string, start, end int) bool {
 		return false
 	}
 
-	rest := strings.ToLower(text[end:])
+	const value = "=false"
 
-	return strings.HasPrefix(rest, "=false") && (len(rest) == 6 || strings.ContainsRune(" \t\r\n;|&)", rune(rest[6])))
+	rest := text[end:]
+	if len(rest) < len(value) || strings.ToLower(rest[:len(value)]) != value {
+		return false
+	}
+
+	return len(rest) == len(value) || strings.ContainsRune(" \t\r\n;|&)", rune(rest[len(value)]))
 }
 
 func emojiCarrierExempt(text string, start, end int) bool {

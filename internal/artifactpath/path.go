@@ -148,7 +148,8 @@ func validatePathComponent(part string) error {
 	}
 
 	base, _, _ := strings.Cut(strings.ToUpper(part), ".")
-	if reservedDevice(base) {
+	// Windows device matching ignores spaces before the extension.
+	if reservedDevice(strings.TrimRight(base, " ")) {
 		return errors.New("reserved device name")
 	}
 

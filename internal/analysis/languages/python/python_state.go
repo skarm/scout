@@ -16,7 +16,28 @@ type pyValuePair struct {
 	xs, ys *pySequence
 }
 
+// An alias may be reached through a shorter path after a deeper visit
+// exhausted the depth limit. Refill the same container on strict decreases
+// only, so cycles terminate and other aliases keep their identity.
+type visitDepths[K comparable] map[K]int
+
+func (d *visitDepths[K]) admit(container K, depth int) bool {
+	if previous, ok := (*d)[container]; ok && previous <= depth {
+		return false
+	}
+
+	if *d == nil {
+		*d = make(visitDepths[K])
+	}
+
+	(*d)[container] = depth
+
+	return true
+}
+
 type pyFork struct {
+	depths                   visitDepths[pyMeaning]
+	defaultDepths            visitDepths[*pyFunction]
 	states                   map[*pyState]*pyState
 	seen                     map[*pyInstance]*pyInstance
 	sequences                map[*pySequence]*pySequence
@@ -88,13 +109,16 @@ func (c *pyFork) value(v pyValue, depth int) pyValue {
 }
 
 func (c *pyFork) sequence(original *pySequence, depth int) *pySequence {
-	if existing := c.sequences[original]; existing != nil {
-		return existing
+	sequence := c.sequences[original]
+	if sequence == nil {
+		sequence = &pySequence{items: make([]pyValue, len(original.items))}
+		c.sequences[original] = sequence
 	}
 
-	sequence := &pySequence{items: make([]pyValue, len(original.items))}
+	if !c.depths.admit(sequence, depth) {
+		return sequence
+	}
 
-	c.sequences[original] = sequence
 	for i, item := range original.items {
 		if !c.work.step() {
 			return sequence
@@ -107,39 +131,46 @@ func (c *pyFork) sequence(original *pySequence, depth int) *pySequence {
 }
 
 func (c *pyFork) instance(original *pyInstance, depth int) *pyInstance {
-	if existing := c.seen[original]; existing != nil {
-		return existing
+	instance := c.seen[original]
+	if instance == nil {
+		instance = &pyInstance{typ: original.typ, fields: map[string]pyValue{}}
+		c.seen[original] = instance
 	}
 
-	instance := &pyInstance{typ: original.typ, fields: map[string]pyValue{}}
-	c.seen[original] = instance
+	if !c.depths.admit(instance, depth) {
+		return instance
+	}
+
 	c.classAttributes(original.typ, depth)
 
-	for key, field := range original.fields {
-		if !c.work.step() {
+	for _, key := range sortedPyKeys(original.fields, c.work) {
+		if c.work.failed() {
 			return instance
 		}
 
-		instance.fields[key] = c.value(field, depth+1)
+		instance.fields[key] = c.value(original.fields[key], depth+1)
 	}
 
 	return instance
 }
 
 func (c *pyFork) mapping(original *pyMapping, depth int) *pyMapping {
-	if existing := c.mappings[original]; existing != nil {
-		return existing
+	mapping := c.mappings[original]
+	if mapping == nil {
+		mapping = &pyMapping{entries: map[string]pyValue{}}
+		c.mappings[original] = mapping
 	}
 
-	mapping := &pyMapping{entries: map[string]pyValue{}}
+	if !c.depths.admit(mapping, depth) {
+		return mapping
+	}
 
-	c.mappings[original] = mapping
-	for key, item := range original.entries {
-		if !c.work.step() {
+	for _, key := range sortedPyKeys(original.entries, c.work) {
+		if c.work.failed() {
 			return mapping
 		}
 
-		mapping.entries[key] = c.value(item, depth+1)
+		mapping.entries[key] = c.value(original.entries[key], depth+1)
 	}
 
 	return mapping
@@ -155,7 +186,7 @@ func (c *pyFork) classAttributes(class *pyClass, depth int) {
 			return
 		}
 
-		if c.objects.classes[base] != nil {
+		if !c.depths.admit(base, depth) {
 			continue
 		}
 
@@ -167,18 +198,18 @@ func (c *pyFork) classAttributes(class *pyClass, depth int) {
 		cloned := map[string]pyValue{}
 
 		c.objects.classes[base] = cloned
-		for name, value := range attrs {
-			if !c.work.step() {
+		for _, name := range sortedPyKeys(attrs, c.work) {
+			if c.work.failed() {
 				return
 			}
 
-			cloned[name] = c.value(value, depth+1)
+			cloned[name] = c.value(attrs[name], depth+1)
 		}
 	}
 }
 
 func (c *pyFork) functionDefaults(function *pyFunction, depth int) {
-	if function == nil || c.objects.defaults[function] != nil {
+	if function == nil {
 		return
 	}
 
@@ -193,15 +224,19 @@ func (c *pyFork) functionDefaults(function *pyFunction, depth int) {
 		return
 	}
 
+	if !c.defaultDepths.admit(function, depth) {
+		return
+	}
+
 	cloned := map[string]pyValue{}
 
 	c.objects.defaults[function] = cloned
-	for name, value := range defaults {
-		if !c.work.step() {
+	for _, name := range sortedPyKeys(defaults, c.work) {
+		if c.work.failed() {
 			return
 		}
 
-		cloned[name] = c.value(value, depth+1)
+		cloned[name] = c.value(defaults[name], depth+1)
 	}
 }
 
@@ -232,12 +267,12 @@ func (c *pyFork) state(old *pyState, depth int) *pyState {
 	}
 
 	r.parent, r.global = c.state(old.parent, depth+1), c.state(old.global, depth+1)
-	for k, v := range r.names {
-		if !c.work.step() {
+	for _, k := range sortedPyKeys(r.names, c.work) {
+		if c.work.failed() {
 			return r
 		}
 
-		r.names[k] = c.value(v, 0)
+		r.names[k] = c.value(r.names[k], 0)
 	}
 
 	for original, mapped := range old.forks {
@@ -262,7 +297,7 @@ func pyContents(v pyValue) pyValue {
 }
 
 func pyContentsWithin(v pyValue, work *pyStateWork) pyValue {
-	seen := map[*pyMapping]bool{}
+	var seen visitDepths[*pyMapping]
 
 	var collect func(pyValue, int) pyValue
 
@@ -271,11 +306,15 @@ func pyContentsWithin(v pyValue, work *pyStateWork) pyValue {
 			return item
 		}
 
-		if depth > maxContentsDepth || seen[item.mapping()] {
+		if depth > maxContentsDepth {
 			return joinPy(item)
 		}
 
-		seen[item.mapping()] = true
+		// The first traversal already contributes the current contents to
+		// the result. A repeated alias may carry a stale pre-write snapshot.
+		if !seen.admit(item.mapping(), depth) {
+			return pyValue{}
+		}
 
 		out := pyValue{}
 		for _, key := range sortedPyKeys(item.mapping().entries, work) {
@@ -430,16 +469,25 @@ func mergePyValueMemo(x, y pyValue, depth int, memo *pyMerge) pyValue {
 	ys, _ := y.meaning.(*pySequence)
 	key := pyValuePair{xm: x.mapping(), ym: y.mapping(), xi: x.instance(), yi: y.instance(), xs: xs, ys: ys}
 
-	container := key != (pyValuePair{})
-	if container {
-		if old, ok := memo.values[key]; ok {
-			return old
-		}
-	}
-
 	z := mergePyScalars(x, y, depth, memo)
 
-	return mergePyContainers(x, y, z, depth, memo, key, container)
+	if key == (pyValuePair{}) || depth >= maxValueMergeDepth {
+		return z
+	}
+
+	// Aliases share a container, but each binding has its own trace and truth.
+	if old, ok := memo.values[key]; ok {
+		z.meaning = old.meaning
+	} else {
+		z.meaning = mergedContainerShape(x, y)
+		memo.values[key] = pyValue{meaning: z.meaning}
+	}
+
+	if z.meaning != nil && memo.depths.admit(z.meaning, depth) {
+		fillMergedContainer(x, y, z, depth, memo)
+	}
+
+	return z
 }
 
 func mergePyScalars(x, y pyValue, depth int, memo *pyMerge) pyValue {
@@ -486,43 +534,29 @@ func mergeCallable(x, y *pyCallable, depth int, memo *pyMerge) pyMeaning {
 	return callable
 }
 
-func mergePyContainers(x, y, z pyValue, depth int, memo *pyMerge, key pyValuePair, container bool) pyValue {
-	if meaning := mergedContainerShape(x, y, depth); meaning != nil {
-		z.meaning = meaning
-	}
-
-	if container {
-		memo.values[key] = z
-	}
-
-	fillMergedContainer(x, y, z, depth, memo)
-
-	return z
-}
-
-func mergedContainerShape(x, y pyValue, depth int) pyMeaning {
+func mergedContainerShape(x, y pyValue) pyMeaning {
 	switch meaning := x.meaning.(type) {
 	case *pyMapping:
-		if y.mapping() != nil && depth < maxValueMergeDepth {
+		if y.mapping() != nil {
 			return &pyMapping{entries: map[string]pyValue{}}
 		}
 	case *pySequence:
-		if len(meaning.items) > 0 && len(meaning.items) == len(y.elements()) && depth < maxValueMergeDepth {
+		if len(meaning.items) > 0 && len(meaning.items) == len(y.elements()) {
 			return &pySequence{items: make([]pyValue, len(meaning.items))}
 		}
 	case *pyInstance:
-		return mergedInstanceShape(meaning, y.instance(), depth)
+		return mergedInstanceShape(meaning, y.instance())
 	}
 
 	return nil
 }
 
-func mergedInstanceShape(x, y *pyInstance, depth int) pyMeaning {
+func mergedInstanceShape(x, y *pyInstance) pyMeaning {
 	if x == y {
 		return x
 	}
 
-	if y != nil && x.typ == y.typ && depth < maxValueMergeDepth {
+	if y != nil && x.typ == y.typ {
 		return &pyInstance{typ: x.typ, fields: map[string]pyValue{}}
 	}
 
@@ -549,21 +583,21 @@ func fillMergedContainer(x, y, z pyValue, depth int, memo *pyMerge) {
 }
 
 func mergePyFields(out, x, y map[string]pyValue, depth int, memo *pyMerge) {
-	for k, v := range x {
-		if !memo.work.step() {
+	for _, k := range sortedPyKeys(x, memo.work) {
+		if memo.work.failed() {
 			return
 		}
 
-		out[k] = mergePyValueMemo(v, y[k], depth+1, memo)
+		out[k] = mergePyValueMemo(x[k], y[k], depth+1, memo)
 	}
 
-	for k, v := range y {
-		if !memo.work.step() {
+	for _, k := range sortedPyKeys(y, memo.work) {
+		if memo.work.failed() {
 			return
 		}
 
 		if _, ok := x[k]; !ok {
-			out[k] = mergePyValueMemo(pyValue{}, v, depth+1, memo)
+			out[k] = mergePyValueMemo(pyValue{}, y[k], depth+1, memo)
 		}
 	}
 }

@@ -57,14 +57,28 @@ func TestMemoryInputValidationAndCancellation(t *testing.T) {
 	if _, err := s.ScanBytes(context.Background(), "../../host-secret", payload); err == nil {
 		t.Fatal("invalid memory input path accepted")
 	}
-	if _, err := s.ScanBytes(context.Background(), "large.md", bytes.Repeat([]byte("x"), 2<<20)); err == nil {
-		t.Fatal("memory budget")
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	r, err = s.ScanBytes(ctx, "SKILL.md", payload)
 	if err == nil || r.Evaluation.Decision == "allow" {
 		t.Fatal("cancelled scan permitted")
+	}
+}
+
+func TestMemoryInputFileBudget(t *testing.T) {
+	config := scantest.DefaultConfig()
+	data := bytes.Repeat([]byte("example "), 8)
+	config.Scanner.Limits.Capture.MaxFileBytes = int64(len(data))
+	s := scenario.Scanner(t, config)
+
+	atLimit, err := s.ScanBytes(t.Context(), "notes.md", data)
+	if err != nil || len(atLimit.Artifact.Files) != 1 || atLimit.Artifact.Files[0].Size != int64(len(data)) {
+		t.Fatalf("exact limit: files=%v err=%v", atLimit.Artifact.Files, err)
+	}
+
+	over, err := s.ScanBytes(t.Context(), "notes.md", append(data, 'x'))
+	if err == nil || over.Coverage.Completeness != report.Failed || len(over.Artifact.Files) != 0 {
+		t.Fatalf("over limit: coverage=%s files=%d err=%v", over.Coverage.Completeness, len(over.Artifact.Files), err)
 	}
 }
 

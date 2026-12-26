@@ -6,7 +6,10 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"unicode/utf8"
+
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
 )
 
 const (
@@ -24,7 +27,7 @@ func validateJSONFields(data []byte, fields []string, requireContent bool) error
 		return errors.New("invalid corpus UTF-8")
 	}
 
-	d := json.NewDecoder(bytes.NewReader(data))
+	d := &corpusDecoder{Decoder: json.NewDecoder(bytes.NewReader(data)), data: data}
 	d.UseNumber()
 
 	if err := jsonValue(d, 0, "", fields, requireContent); err != nil {
@@ -38,7 +41,27 @@ func validateJSONFields(data []byte, fields []string, requireContent bool) error
 	return nil
 }
 
-func jsonValue(d *json.Decoder, depth int, field string, fields []string, requireContent bool) error {
+type corpusDecoder struct {
+	*json.Decoder
+	data []byte
+}
+
+func (d *corpusDecoder) Token() (json.Token, error) {
+	start := d.InputOffset()
+	token, err := d.Decoder.Token()
+	// encoding/json replaces unpaired surrogates with U+FFFD. Check the
+	// original token to distinguish them from intentional replacement runes.
+	if value, ok := token.(string); ok && strings.ContainsRune(value, utf8.RuneError) {
+		raw := bytes.TrimLeft(d.data[start:d.InputOffset()], " \t\r\n,:")
+		if !jsonconfig.ValidStringUnicode(string(raw)) {
+			return nil, errors.New("invalid corpus Unicode escape")
+		}
+	}
+
+	return token, err
+}
+
+func jsonValue(d *corpusDecoder, depth int, field string, fields []string, requireContent bool) error {
 	if depth > maxEvaluationJSONDepth {
 		return errors.New("corpus nesting exceeds limit")
 	}

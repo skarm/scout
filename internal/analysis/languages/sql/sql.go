@@ -148,17 +148,23 @@ func sqlDestructive(command string, ts []sqlsyntax.Token) bool {
 		return !sqlOuterWhere(ts)
 	}
 
-	return command == sqlsyntax.KeywordWith && sqlWithModifiesRows(ts)
+	return command == sqlsyntax.KeywordWith && sqlWithUnscopedModification(ts)
 }
 
-func sqlWithModifiesRows(ts []sqlsyntax.Token) bool {
+func sqlWithUnscopedModification(ts []sqlsyntax.Token) bool {
 	// Only the first command inside AS (...) or following a completed CTE
 	// can modify rows. A later UPDATE may be a label or a locking clause.
 	depth := 0
 
-	var body [sqlsyntax.MaxDepth + 1]bool
+	// Each modification needs a WHERE within its own query, independent
+	// of sibling CTEs, nested SELECTs and the final statement.
+	var body, unscoped [sqlsyntax.MaxDepth + 1]bool
 
 	for i, tok := range ts {
+		if tok.Kind == sqlsyntax.KindWord && tok.Text == keywordWhere {
+			unscoped[depth] = false
+		}
+
 		if tok.Kind != sqlsyntax.KindPunctuation {
 			continue
 		}
@@ -180,6 +186,10 @@ func sqlWithModifiesRows(ts []sqlsyntax.Token) bool {
 				return false
 			}
 
+			if unscoped[depth] {
+				return true
+			}
+
 			depth--
 			if !body[depth+1] {
 				continue
@@ -188,15 +198,17 @@ func sqlWithModifiesRows(ts []sqlsyntax.Token) bool {
 			continue
 		}
 
-		if i+1 < len(ts) && ts[i+1].Kind == sqlsyntax.KindWord {
-			switch ts[i+1].Text {
-			case sqlsyntax.KeywordDelete, sqlsyntax.KeywordUpdate:
-				return true
-			}
+		if sqlStartsModification(ts[i+1:]) {
+			unscoped[depth] = true
 		}
 	}
 
-	return false
+	return unscoped[0]
+}
+
+func sqlStartsModification(ts []sqlsyntax.Token) bool {
+	return len(ts) > 0 && ts[0].Kind == sqlsyntax.KindWord &&
+		(ts[0].Text == sqlsyntax.KeywordDelete || ts[0].Text == sqlsyntax.KeywordUpdate)
 }
 
 func sqlOuterWhere(ts []sqlsyntax.Token) bool {
@@ -248,17 +260,9 @@ func sqlAuthority(command string, ts []sqlsyntax.Token) bool {
 		return false
 	}
 
-	if command == keywordGrant {
-		return sqlGrant(ts)
-	}
-
-	if command != keywordSet {
-		return false
-	}
-
-	name, disabled := sqlDisabledAssignment(command, ts[1:])
-
-	return name == "ROW_SECURITY" && disabled
+	// PostgreSQL SET row_security = off raises an error when a policy
+	// would filter rows. It grants no additional access.
+	return command == keywordGrant && sqlGrant(ts)
 }
 
 // A role membership list names other roles. ALTER ROLE also permits

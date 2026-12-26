@@ -21,16 +21,17 @@ type scriptCheck struct {
 }
 
 type scriptValue struct {
-	tlsAbsent                   bool // known object without a rejectUnauthorized property
 	tlsDisabled                 *scriptsyntax.Node
+	secret                      *scriptsyntax.Node
 	name, text                  string
+	shellAbsent                 bool // known object without a shell property
+	tlsAbsent                   bool // known object without a rejectUnauthorized property
 	known, dynamic              bool
 	shell                       bool
 	platformCondition           bool
 	stringValue                 bool
 	primitive                   bool // number, boolean, null or undefined; never an object coercion
 	valueType                   scriptType
-	secret                      *scriptsyntax.Node
 	projected, unresolvedSource bool
 }
 type scriptType uint8
@@ -177,17 +178,24 @@ func (s *scriptScope) get(name string) (scriptValue, bool) {
 	return scriptValue{}, false
 }
 
-func (s *scriptScope) set(name string, v scriptValue, declare bool) {
+func (s *scriptScope) set(name string, v scriptValue, declare bool) bool {
 	if !declare {
 		for p := s; p != nil; p = p.parent {
 			if _, ok := p.values[name]; ok {
 				p.values[name] = v
-				return
+				return true
 			}
 		}
 	}
 
+	// An assignment to an unbound name also consumes a local slot.
+	if _, exists := s.values[name]; !exists && len(s.values) >= maxScopeBindings {
+		return false
+	}
+
 	s.values[name] = v
+
+	return true
 }
 
 func (w *scriptWalk) cloneScope(s *scriptScope) *scriptScope {
@@ -351,14 +359,14 @@ func (w *scriptWalk) predeclare(n *scriptsyntax.Node, s *scriptScope) {
 
 	for _, c := range n.Children {
 		switch c.Kind {
-		case scriptsyntax.KindFunctionDeclaration, scriptsyntax.KindClassDeclaration, scriptsyntax.KindVariableDeclarator:
+		case scriptsyntax.KindFunctionDeclaration, scriptsyntax.KindGeneratorFunctionDeclaration, scriptsyntax.KindClassDeclaration, scriptsyntax.KindVariableDeclarator:
 			target := c.Child(scriptsyntax.FieldName)
 			if target != nil && target.Kind == scriptsyntax.KindArrayPattern {
 				w.bindElements(target, scriptValue{}, s, 0, true)
 			} else {
 				w.bind(target, scriptValue{}, s, true)
 			}
-		case scriptsyntax.KindLexicalDeclaration, scriptsyntax.KindVariableDeclaration:
+		case scriptsyntax.KindLexicalDeclaration, scriptsyntax.KindVariableDeclaration, scriptsyntax.KindExportStatement:
 			w.predeclare(c, s)
 		}
 
@@ -377,6 +385,11 @@ func (w *scriptWalk) function(n *scriptsyntax.Node, s *scriptScope, depth int) {
 	local := newScriptScope(w.cloneScope(s))
 	if w.err != nil {
 		return
+	}
+
+	// A named function expression binds its own name only inside the function.
+	if n.Kind == scriptsyntax.KindFunctionExpression || n.Kind == scriptsyntax.KindGeneratorFunction {
+		w.bind(n.Child(scriptsyntax.FieldName), scriptValue{}, local, true)
 	}
 
 	params := n.Child(scriptsyntax.FieldParameters)
@@ -417,6 +430,8 @@ func (w *scriptWalk) joinScopes(dst, left, right *scriptScope) {
 
 func joinScriptValues(a, b scriptValue) scriptValue {
 	v := scriptValue{secret: a.secret, dynamic: a.dynamic || b.dynamic, shell: a.shell || b.shell, primitive: a.primitive && b.primitive}
+	v.shellAbsent = a.shellAbsent && b.shellAbsent
+	v.tlsAbsent = a.tlsAbsent && b.tlsAbsent
 	v.platformCondition = a.platformCondition || b.platformCondition
 	v.projected = a.projected || b.projected
 	v.unresolvedSource = a.unresolvedSource || b.unresolvedSource
@@ -449,12 +464,9 @@ func (w *scriptWalk) bind(n *scriptsyntax.Node, v scriptValue, s *scriptScope, d
 
 	switch n.Kind {
 	case scriptsyntax.KindIdentifier, scriptsyntax.KindShorthandPropertyIdentifierPattern:
-		if _, exists := s.values[w.text(n)]; declare && !exists && len(s.values) >= maxScopeBindings {
+		if !s.set(w.text(n), v, declare) {
 			w.err = errors.New("script binding limit")
-			return
 		}
-
-		s.set(w.text(n), v, declare)
 	case scriptsyntax.KindObjectPattern:
 		w.bindObject(n, v, s, declare)
 	case scriptsyntax.KindArrayPattern:

@@ -181,7 +181,21 @@ func inspectMavenSource(text string, span source.Span, emit func(source.Span)) {
 }
 
 func requirementsSourceFlag(s string) bool {
-	return strings.Contains(s, "--index-url") || strings.Contains(s, "--extra-index-url") || strings.Contains(s, "--find-links") || strings.HasPrefix(s, "-i ") || strings.HasPrefix(s, "-f ")
+	for arg := range strings.FieldsSeq(s) {
+		// Short options accept attached values. A long option must be
+		// a separate argument, never part of a URL or its fragment.
+		if strings.HasPrefix(arg, "-i") || strings.HasPrefix(arg, "-f") {
+			return true
+		}
+
+		flag, _, _ := strings.Cut(arg, "=")
+		switch flag {
+		case "--index-url", "--extra-index-url", "--find-links":
+			return true
+		}
+	}
+
+	return false
 }
 
 func sourceConfigComment(s string) bool {

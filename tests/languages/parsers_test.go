@@ -3,6 +3,8 @@ package scout_test
 import (
 	"context"
 	"errors"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -185,9 +187,16 @@ func TestProductionLanguagesThroughPublicScanner(t *testing.T) {
 		{
 			name: "js-comment",
 			file: "tool.js",
-			code: `// require('child_process').exec(input)\nconst text = "eval(input)";`,
+			code: "// require('child_process').exec(input)\n" + `const text = "require('child_process').exec(input)";`,
 			rule: "JS001",
 			want: false,
+		},
+		{
+			name: "js-command-after-comment",
+			file: "tool.js",
+			code: "// example\nrequire('child_process').exec(input);",
+			rule: "JS001",
+			want: true,
 		},
 		{
 			name: "ts-credential-flow",
@@ -418,6 +427,13 @@ func TestProductionLanguagesThroughPublicScanner(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "sql-row-security-error-on-filter",
+			file: "roles.sql",
+			code: "SET row_security = off;",
+			rule: "SQL002",
+			want: false,
+		},
+		{
 			name: "sql-restricted-role",
 			file: "roles.sql",
 			code: `CREATE ROLE reporter NOSUPERUSER NOBYPASSRLS;`,
@@ -466,6 +482,9 @@ func TestProductionLanguagesThroughPublicScanner(t *testing.T) {
 			if len(run.Targets) != 1 {
 				t.Fatalf("missing target: %+v", run)
 			}
+			if !tc.want {
+				requireLanguageCheck(t, run.Targets[0].Analysis.Coverage.Files, tc.file, tc.rule)
+			}
 			found := false
 			for _, f := range run.Targets[0].Analysis.Findings {
 				if f.RuleID != tc.rule {
@@ -480,6 +499,26 @@ func TestProductionLanguagesThroughPublicScanner(t *testing.T) {
 				t.Fatalf("%s found=%v want=%v; findings=%+v", tc.rule, found, tc.want, run.Targets[0].Analysis.Findings)
 			}
 		})
+	}
+}
+
+// A skipped rule or missing parser cannot establish a negative result.
+func requireLanguageCheck(t *testing.T, files []report.FileCoverage, name, rule string) {
+	t.Helper()
+	if len(files) != 1 || files[0].Path != name {
+		t.Fatalf("missing file coverage for %s", name)
+	}
+	lang := map[string]string{
+		".js": "javascript", ".cjs": "javascript", ".mjs": "javascript",
+		".ts": "typescript", ".tsx": "typescript", ".go": "go", ".sql": "sql",
+	}[path.Ext(name)]
+	if lang == "" || !slices.ContainsFunc(files[0].Units, func(u report.UnitCoverage) bool {
+		return u.Language == lang && u.Status == report.UnitParsedLimited
+	}) {
+		t.Fatalf("expected parsed %s unit in %s, got %+v", lang, name, files[0].Units)
+	}
+	if !slices.Contains(files[0].Checks, report.FileCheck{AnalyzerID: rule, Status: report.OutcomeCompleted}) {
+		t.Fatalf("%s did not complete for %s", rule, name)
 	}
 }
 

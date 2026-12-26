@@ -35,19 +35,19 @@ type (
 )
 
 func (p *planner) planToolConsistency(addresses map[string]toolAddress) {
-	scopes, ok := p.toolScopes(addresses)
-	if !ok {
-		return
-	}
-
-	index := indexToolScopes(scopes)
-
 	names := make([]string, 0, len(addresses))
 	for name := range addresses {
 		names = append(names, name)
 	}
 
 	sort.Strings(names)
+
+	scopes, ok := p.toolScopes(names, addresses)
+	if !ok {
+		return
+	}
+
+	index := indexToolScopes(scopes)
 
 	for _, name := range names {
 		if p.ctx.Err() != nil {
@@ -59,15 +59,16 @@ func (p *planner) planToolConsistency(addresses map[string]toolAddress) {
 	}
 }
 
-func (p *planner) toolScopes(addresses map[string]toolAddress) ([]toolScope, bool) {
+func (p *planner) toolScopes(names []string, addresses map[string]toolAddress) ([]toolScope, bool) {
 	scopes := make([]toolScope, 0)
 
-	for name, addr := range addresses {
+	for _, name := range names {
 		if p.ctx.Err() != nil {
 			p.gap(gapToolConsistencyPlanningCancelled, name, 0, 0, "", "")
 			return nil, false
 		}
 
+		addr := addresses[name]
 		f := p.files[name]
 		base := path.Base(addr.name)
 		isSkill := strings.EqualFold(base, artifact.SkillManifest)

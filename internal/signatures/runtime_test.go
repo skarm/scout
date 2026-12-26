@@ -614,3 +614,13 @@ func TestBatchCopiesRetainIndependentEvidenceAndAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileDeadlineStatus(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Time{})
+	defer cancel()
+	state := signatureScan{ownsEngine: true}
+	defer state.close()
+	if got := state.prepareEngine(ctx); got != "deadline" {
+		t.Fatalf("compile status %q, want deadline", got)
+	}
+}

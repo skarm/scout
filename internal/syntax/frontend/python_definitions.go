@@ -11,7 +11,7 @@ func (b *pythonNormalizer) nodeFunctionDefinition(n *pythonSyntax, depth int, ty
 	b.set(out, Body, nodesValue(b.list(n.field(pyFieldBody), depth)))
 	b.set(out, DecoratorList, nodesValue([]*Node{}))
 
-	if typ == FunctionDef {
+	if typ == FunctionDef || typ == AsyncFunctionDef {
 		b.set(out, Args, childValue(b.parameters(n.field(pyFieldParameters), depth+1)))
 		b.set(out, Returns, childValue(b.node(n.field(pyFieldReturnType), depth+1)))
 	} else {

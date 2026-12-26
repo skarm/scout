@@ -194,6 +194,15 @@ func (c evaluationInvocation) scannerOptions(ctx context.Context) (scout.Options
 		return scout.Options{}, err
 	}
 
+	// Apply the same implicit limits as scan before resolving credentials.
+	settings.ExpandBudgets(0, 0, 0, nil)
+	settings.BoundImplicitFiles(false, false)
+
+	capture := settings.Scanner.Limits.Capture
+	if settings.ExplicitFileSize() && capture.MaxFileBytes > capture.MaxTotalBytes {
+		return scout.Options{}, errors.New("max-file-size exceeds per-target-size")
+	}
+
 	if err := settings.Resolve(os.LookupEnv); err != nil {
 		return scout.Options{}, err
 	}

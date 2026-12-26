@@ -85,13 +85,30 @@ func TestResponseContract(t *testing.T) {
 	}
 }
 
+func TestResponseRejectsUnpairedSurrogate(t *testing.T) {
+	req := requestFixture()
+	req.RequestID = "task🙂"
+	raw := string(encoded(t, responseFixture(req)))
+	paired := strings.Replace(raw, "🙂", `\ud83d\ude42`, 1)
+	if paired == raw {
+		t.Fatal("response fixture lacks the expected supplementary character")
+	}
+	if _, code := semantic.ValidateResponse(t.Context(), req, []byte(paired), 65536); code != "" {
+		t.Fatalf("valid surrogate pair rejected: %s", code)
+	}
+
+	unpaired := strings.Replace(paired, `\ude42`, "", 1)
+	if _, code := semantic.ValidateResponse(t.Context(), req, []byte(unpaired), 65536); code != "invalid_response_json" {
+		t.Fatalf("unpaired surrogate: got %q, want invalid_response_json", code)
+	}
+}
+
 func TestStrictResponseJSON(t *testing.T) {
 	for _, tc := range []struct{ name, raw string }{
 		{name: "unknown_field", raw: `{"schema_version":"5","request_id":"task","proposals":[],"assessments":[],"policy":"allow"}`},
 		{name: "duplicate_key", raw: `{"schema_version":"5","request_id":"other","request_id":"task","proposals":[],"assessments":[]}`},
 		{name: "escaped_duplicate_key", raw: `{"schema_version":"5","request_id":"other","request_\u0069d":"task","proposals":[],"assessments":[]}`},
 		{name: "null_proposals", raw: `{"schema_version":"5","request_id":"task","proposals":null,"assessments":[]}`},
-		{name: "unpaired_surrogate", raw: `{"schema_version":"5","request_id":"task","proposals":[],"assessments":[],"secret":"\ud800"}`},
 		{name: "incorrect_key_case", raw: `{"schema_version":"5","Request_ID":"task","proposals":[],"assessments":[]}`},
 		{name: "trailing_object", raw: `{"schema_version":"5","request_id":"task","proposals":[],"assessments":[]} {}`},
 		{name: "markdown_fence", raw: "```json\n{}\n```"},

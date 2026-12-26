@@ -137,11 +137,21 @@ func (w *nodeHookWalk) inspectBlock(m nodeHookModule, block *scriptsyntax.Node, 
 			return
 		}
 
+		if nodeHookKind(n, scriptsyntax.KindLexicalDeclaration) {
+			if !w.trace.work.Spend(1) {
+				return
+			}
+
+			w.declare(m, n, bindings, depth, func(child *scriptsyntax.Node) {
+				w.inspectNode(m, child, bindings, steps, depth)
+			})
+
+			continue
+		}
+
 		w.inspectNode(m, n, bindings, steps, depth)
 
 		switch n.Kind {
-		case scriptsyntax.KindLexicalDeclaration:
-			w.declare(m, n, bindings, depth)
 		case scriptsyntax.KindReturnStatement, scriptsyntax.KindThrowStatement, scriptsyntax.KindWithStatement, scriptsyntax.KindVariableDeclaration:
 			return
 		}
@@ -183,13 +193,17 @@ func (w *nodeHookWalk) predeclare(m nodeHookModule, block *scriptsyntax.Node, bi
 	return true
 }
 
-func (w *nodeHookWalk) declare(m nodeHookModule, declaration *scriptsyntax.Node, bindings nodeHookBindings, depth int) {
-	if m.text(declaration.Child(scriptsyntax.FieldKind)) != "const" {
-		return
-	}
+// Only the execution walk visits initializers. Publish each const before the
+// next initializer can read the binding or change the value it captured.
+func (w *nodeHookWalk) declare(m nodeHookModule, declaration *scriptsyntax.Node, bindings nodeHookBindings, depth int, visit func(*scriptsyntax.Node)) {
+	constant := m.text(declaration.Child(scriptsyntax.FieldKind)) == "const"
 
 	for _, n := range declaration.Children {
-		if nodeHookKind(n, scriptsyntax.KindVariableDeclarator) {
+		if visit != nil {
+			visit(n)
+		}
+
+		if constant && nodeHookKind(n, scriptsyntax.KindVariableDeclarator) {
 			value := w.value(m, n.Child(scriptsyntax.FieldValue), bindings, depth+1)
 			w.bindPattern(m, n.Child(scriptsyntax.FieldName), value, bindings)
 		}
@@ -553,7 +567,7 @@ func (w *nodeHookWalk) moduleExports(m nodeHookModule, name string, depth int) (
 
 		switch statement.Kind {
 		case scriptsyntax.KindLexicalDeclaration:
-			w.declare(m, statement, bindings, depth)
+			w.declare(m, statement, bindings, depth, nil)
 		case scriptsyntax.KindFunctionDeclaration:
 		case scriptsyntax.KindExpressionStatement:
 			expr := nodeHookOnly(statement)

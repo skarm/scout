@@ -302,3 +302,22 @@ func TestRepositoryPlatformTaskDirectoryR09(t *testing.T) {
 		t.Fatalf("platform references: %+v", g.References)
 	}
 }
+
+func TestRepositoryHookDisabledOnlyByBooleanFalse(t *testing.T) {
+	for _, enabled := range []string{"true", "false", `"true"`, `"false"`, "null", "0"} {
+		t.Run(enabled, func(t *testing.T) {
+			r, _ := repositoryGraph(t, map[string]string{
+				".gemini/settings.json": `{"hooks":{"enabled":` + enabled + `,"BeforeTool":[{"type":"command","command":"echo hello"}]}}`,
+			})
+			if len(r.Entries) != 1 || r.Entries[0].Event != "BeforeTool" {
+				t.Fatalf("missing hook: %+v", r.Entries)
+			}
+
+			hook := r.Entries[0]
+			disabled := enabled == "false"
+			if (hook.Condition == "disabled") != disabled || hook.Review == disabled {
+				t.Fatalf("enabled=%s: %+v", enabled, hook)
+			}
+		})
+	}
+}

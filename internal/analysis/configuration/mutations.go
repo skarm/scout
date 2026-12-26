@@ -245,7 +245,10 @@ func (s *script) propagateGlobalWrites() {
 }
 
 func (s *script) promoteWrites(pending map[string][]map[string]bool) bool {
-	changed := false
+	// Reserve a whole round before publishing it. Otherwise a write can
+	// make another name eligible in the same round depending on map order,
+	// changing both the cost and the evidence retained at the quota.
+	var ready []string
 
 	for name, all := range pending {
 		if !s.step() {
@@ -256,22 +259,29 @@ func (s *script) promoteWrites(pending map[string][]map[string]bool) bool {
 			continue
 		}
 
-		delete(pending, name)
-
-		changed = true
-
 		for _, keys := range all {
-			for key := range keys {
-				if !s.step() {
-					return false
-				}
+			if len(keys) >= s.left {
+				s.left = 0
+				return false
+			}
 
+			s.left -= len(keys)
+		}
+
+		ready = append(ready, name)
+	}
+
+	for _, name := range ready {
+		for _, keys := range pending[name] {
+			for key := range keys {
 				s.recordMutation(mutationIdentity{}, key)
 			}
 		}
+
+		delete(pending, name)
 	}
 
-	return changed
+	return len(ready) > 0
 }
 
 func (s *script) replacedBinding(name string) bool {

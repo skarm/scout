@@ -179,6 +179,10 @@ func (r *request) trustedApproval(ctx context.Context) (repostate.Record, error)
 	}
 
 	result, err := attestation.Verify(ctx, key, envelope, attestation.Artifact{Name: "scout.repository-state/v1/" + p.project, SHA256: artifact.Hash(data)})
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return zero, err
+	}
+
 	if err != nil || !result.Verified {
 		return zero, errors.New("invalid portable approval signature or subject")
 	}
@@ -313,7 +317,7 @@ func readReceipt(path string) (repositoryReceipt, error) {
 		return v, errors.New("invalid receipt decision")
 	}
 
-	v.when, err = time.Parse(time.RFC3339Nano, v.Finished)
+	v.when, err = report.ParseTimestamp(v.Finished)
 
 	return v, err
 }

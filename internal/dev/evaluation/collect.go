@@ -204,11 +204,12 @@ func collectFile(ctx context.Context, file CollectionFile, base string, download
 	}
 
 	name := file.Local
-	if !filepath.IsAbs(name) {
-		name = filepath.Join(base, name)
+	if base != "" && !filepath.IsAbs(name) {
+		// Preserve parent traversals until directory symlinks are resolved.
+		name = base + string(filepath.Separator) + name
 	}
 
-	absolute, err := filepath.Abs(name)
+	absolute, err := rootfs.ResolveParent(name)
 	if err != nil {
 		return nil, "", errors.New("invalid local collection path")
 	}

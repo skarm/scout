@@ -3,6 +3,7 @@ package scout
 import (
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/skarm/scout/report"
 )
@@ -26,7 +27,11 @@ func RepositoryPath(path string, opts RepositoryOptions) (Target, error) {
 		opts.Scope = report.RepositoryScopeFull
 	}
 
-	if opts.Scope != report.RepositoryScopeFull && opts.Scope != report.RepositoryScopeActivation || strings.Contains(path, "://") || len(opts.ProjectID) > report.MaxRepositoryProjectBytes || strings.ContainsAny(opts.ProjectID, "/\\:\r\n\x00") {
+	if opts.Scope != report.RepositoryScopeFull && opts.Scope != report.RepositoryScopeActivation {
+		return Target{}, ErrInvalidInput
+	}
+
+	if len(opts.ProjectID) > report.MaxRepositoryProjectBytes || !utf8.ValidString(opts.ProjectID) || strings.ContainsAny(opts.ProjectID, "/\\:\r\n\x00") {
 		return Target{}, ErrInvalidInput
 	}
 

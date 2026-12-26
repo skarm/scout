@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/skarm/scout/internal/analysis/document"
+	"github.com/skarm/scout/internal/analysis/rendertext"
+	"github.com/skarm/scout/internal/analysis/validation"
+	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/report"
 )
 
@@ -133,5 +136,16 @@ func TestLockAndIntegrityObligations(t *testing.T) {
 	assess(&r)
 	if len(r.Coverage.Assessment.Gaps) != 3 {
 		t.Fatalf("missing independent evidence gaps: %+v", r.Coverage.Assessment)
+	}
+}
+
+func TestOmittedCheckRemainsPartial(t *testing.T) {
+	f := artifact.NewFile("input.txt", []byte("ok"), false)
+	docs := document.PrepareAll(t.Context(), []artifact.File{f})
+	rule := report.Rule{ID: "omitted", Version: "1"}
+	plan := validation.NewWithLimit([]report.File{f.Metadata()}, []report.Rule{{ID: "first", Version: "1"}, rule}, report.ComponentGraph{}, 1)
+	got := new(Engine).runCheck(t.Context(), rendertext.Rules()[0], rule, docs, nil, 1, plan)
+	if got.check.Status != report.OutcomePartial || len(got.fileStatuses) != 1 || got.fileStatuses[0] != statusNotPlanned {
+		t.Fatalf("unplanned check misclassified: %+v", got)
 	}
 }

@@ -26,6 +26,8 @@ func TestPinnedGitSmartHTTP(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	// A caller running tests from a Git hook can select another repository.
+	t.Setenv("GIT_DIR", filepath.Join(root, "unrelated.git"))
 	work := filepath.Join(root, "repository.git")
 	if err := os.Mkdir(work, 0o700); err != nil {
 		t.Fatal(err)
@@ -35,7 +37,10 @@ func TestPinnedGitSmartHTTP(t *testing.T) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), git, args...)
 		cmd.Dir = work
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+		cmd.Env = []string{
+			"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"),
+			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
+		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
@@ -195,6 +200,11 @@ func TestGitSmartHTTPRejectsRedirectAndDumbHTTP(t *testing.T) {
 		}},
 		{"dumb HTTP", "git_smart_http_required", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/plain")
+			_, _ = io.WriteString(w, "refs\n")
+		}},
+		{"ambiguous type", "git_smart_http_required", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Add("Content-Type", "application/x-git-upload-pack-advertisement")
+			w.Header().Add("Content-Type", "text/plain")
 			_, _ = io.WriteString(w, "refs\n")
 		}},
 	} {

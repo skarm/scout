@@ -238,7 +238,7 @@ func signatureMatch(doc document.File, step signatures.Outcome, m signatures.Mat
 	match := check.Match{Start: m.Spans[0].Start, End: m.Spans[0].End}
 	for _, s := range m.Spans[1:] {
 		b := doc.Artifact().Content()
-		if s.Start < 0 || s.End > len(b) || s.Start >= s.End {
+		if s.Start == s.End || validateLocationSpan(doc, source.Span{Start: s.Start, End: s.End}) != nil {
 			complete = false
 			continue
 		}

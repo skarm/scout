@@ -71,7 +71,10 @@ func TestDiscoverScopesProvenanceAndPassiveMCP(t *testing.T) {
 		t.Fatalf("enablement=%+v network requests=%d", result.Enablement, requests.Load())
 	}
 
-	wire, _ := json.Marshal(result)
+	wire, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(string(wire), "NEVER_OUTPUT") || strings.Contains(string(wire), "NEVER_EXECUTE") || strings.Contains(string(wire), "excluded") {
 		t.Fatalf("inventory leaked content or unrelated project registration: %s", wire)
 	}
@@ -509,7 +512,10 @@ func TestMalformedAndBoundedDiscoveryRemainIncomplete(t *testing.T) {
 				t.Fatalf("failure became complete: err=%v result=%+v", err, result)
 			}
 
-			wire, _ := json.Marshal(result)
+			wire, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if strings.Contains(string(wire), "SECRET") {
 				t.Fatal("parser diagnostics copied configuration content")
 			}

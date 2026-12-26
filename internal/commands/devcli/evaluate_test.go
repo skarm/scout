@@ -14,6 +14,7 @@ import (
 
 	"github.com/skarm/scout/internal/commands/devcli"
 	"github.com/skarm/scout/internal/dev/evaluation"
+	"github.com/skarm/scout/report"
 	"github.com/skarm/scout/review"
 )
 
@@ -84,6 +85,7 @@ func TestEvaluateCLIReviewRequiresGrantAndKeepsUsage(t *testing.T) {
 	root := t.TempDir()
 	config := filepath.Join(root, "review.json")
 	data, err := json.Marshal(map[string]any{
+		"limits": map[string]int{"entries": 10},
 		"scan":   map[string]any{"profile": "custom", "checks": map[string]bool{"patterns": false, "python": false, "yaml": false, "toml": false, "yara": false}},
 		"review": map[string]any{"provider": "chat-completions", "endpoint": server.URL + "/v1/chat/completions", "model": "fixture", "allow_loopback": true},
 	})
@@ -110,10 +112,17 @@ func TestEvaluateCLIReviewRequiresGrantAndKeepsUsage(t *testing.T) {
 			}
 			continue
 		}
-		var report evaluation.Report
-		if code != 0 || json.Unmarshal(out.Bytes(), &report) != nil || report.LLM == nil || !report.LLM.Usage.Complete || report.LLM.EstimatedCostUSD == nil || report.Overall.CompleteNegativeBenign != 1 || report.LLM.Overall.CompleteNegativeBenign != 1 || calls.Load() == 0 {
-			t.Fatalf("code=%d report=%+v diag=%s", code, report, &diag)
+		var measured evaluation.Report
+		if code != 0 || json.Unmarshal(out.Bytes(), &measured) != nil || measured.LLM == nil || !measured.LLM.Usage.Complete || measured.LLM.EstimatedCostUSD == nil || measured.Overall.CompleteNegativeBenign != 1 || measured.LLM.Overall.CompleteNegativeBenign != 1 || calls.Load() == 0 {
+			t.Fatalf("code=%d measured=%+v diag=%s", code, measured, &diag)
 		}
+		for _, plan := range []report.InspectionPlan{measured.Inspection, measured.LLM.Inspection} {
+			limits := plan.Limits
+			if limits == nil || limits.MaxCaptureFiles != 10 || limits.MaxCaptureEntries != 10 || limits.Capture.MaxFiles != 10 || limits.Capture.MaxEntries != 10 {
+				t.Fatalf("shared entry budget did not constrain implicit counts: %+v", limits)
+			}
+		}
+
 		if strings.Contains(out.String(), "SYNTHETIC_PRIVATE_SOURCE") || strings.Contains(out.String(), server.URL) {
 			t.Fatal("private source or raw endpoint entered evaluation report")
 		}

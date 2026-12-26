@@ -116,6 +116,7 @@ type entry struct {
 type namespace struct {
 	id      string
 	entries map[string]*entry
+	byPath  map[string]*entry
 	names   []string
 }
 type builder struct {
@@ -607,12 +608,12 @@ func (b *builder) containerCollection(ns *namespace) bool {
 		}
 	}
 
-	for _, e := range ns.entries {
+	for _, name := range ns.names {
 		if !b.step() {
 			return true
 		}
 
-		if b.containerRoots[e.Meta.Path] {
+		if b.containerRoots[ns.entries[name].Meta.Path] {
 			return true
 		}
 	}
@@ -885,6 +886,12 @@ func putNamespace(spaces map[string]*namespace, byPath map[string]*document.File
 	n := spaces[id]
 	if n == nil {
 		n = &namespace{id: id, entries: map[string]*entry{}}
+		// Traces use captured paths, which differ from archive member names.
+		n.byPath = n.entries
+		if id != artifact.RootNamespace {
+			n.byPath = map[string]*entry{}
+		}
+
 		spaces[id] = n
 	}
 	// Input paths have already been validated by capture/extraction. Do not
@@ -894,6 +901,7 @@ func putNamespace(spaces map[string]*namespace, byPath map[string]*document.File
 	}
 
 	n.entries[name] = &entry{File: hooktrace.File{Meta: m, Doc: byPath[m.Path]}, name: name}
+	n.byPath[m.Path] = n.entries[name]
 	n.names = append(n.names, name)
 }
 func identity(v ...string) string { raw, _ := json.Marshal(v); return artifact.Hash(raw) }

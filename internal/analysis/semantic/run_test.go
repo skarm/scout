@@ -121,6 +121,37 @@ func TestBudgetAndCancellationAreNotSuccessfulEmptyScans(t *testing.T) {
 	}
 }
 
+func TestCancelledPlanningKeepsStableToolGapAndDigest(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	files := []artifact.File{
+		artifact.NewFile("z.py", []byte("pass"), false),
+		artifact.NewFile("b.py", []byte("pass"), false),
+		artifact.NewFile("a.py", []byte("pass"), false),
+	}
+	p := provider{fn: func(context.Context, []byte) (review.Completion, error) {
+		t.Fatal("provider called after cancellation")
+		return review.Completion{}, nil
+	}}
+
+	var digest string
+	for range 10 {
+		r := semantic.Run(ctx, files, report.ComponentGraph{}, nil, "snapshot", options(), p)
+		var paths []string
+		for _, gap := range r.Gaps {
+			if gap.Code == "tool_consistency_planning_cancelled" {
+				paths = append(paths, gap.Path)
+			}
+		}
+
+		if len(paths) != 1 || paths[0] != "a.py" || r.PlanSHA256 == "" || digest != "" && digest != r.PlanSHA256 {
+			t.Fatalf("unstable cancellation gap or digest: paths=%v plan=%s previous=%s", paths, r.PlanSHA256, digest)
+		}
+
+		digest = r.PlanSHA256
+	}
+}
+
 func TestCancellationDuringProviderCallPreventsRemainingPlannedRequests(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

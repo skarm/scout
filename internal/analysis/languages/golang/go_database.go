@@ -181,7 +181,7 @@ func insecureTLSFields(literal *ast.CompositeLit, imports goScope) []ast.Node {
 
 		key, k := pair.Key.(*ast.Ident)
 
-		value, v := pair.Value.(*ast.Ident)
+		value, v := ast.Unparen(pair.Value).(*ast.Ident)
 		if k && v && key.Name == "InsecureSkipVerify" && value.Name == "true" && imports.bindings.Lookup(value) == nil {
 			fields = append(fields, pair)
 		}
@@ -241,7 +241,7 @@ func (w *goQueryWalk) assign(x *ast.AssignStmt) {
 	}
 
 	for i, e := range x.Lhs {
-		id, ok := e.(*ast.Ident)
+		id, ok := ast.Unparen(e).(*ast.Ident)
 		if !ok || w.imports.bindings.Lookup(id) == nil {
 			continue
 		}
@@ -276,7 +276,7 @@ func (w *goQueryWalk) call(x *ast.CallExpr) bool {
 }
 
 func goQueryArgument(call *ast.CallExpr) int {
-	selector, ok := call.Fun.(*ast.SelectorExpr)
+	selector, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return -1
 	}

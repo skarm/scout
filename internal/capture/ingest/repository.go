@@ -119,7 +119,7 @@ func (b *builder) captureRepository(ctx context.Context, root *rootfs.Root, more
 
 	if idx.report.Scope == report.RepositoryScopeActivation {
 		idx.report.Outside = len(pending)
-		return nil
+		return ctx.Err()
 	}
 
 	for _, name := range idx.names {
@@ -139,7 +139,7 @@ func (b *builder) captureRepository(ctx context.Context, root *rootfs.Root, more
 		b.captureFile(ctx, root, name)
 	}
 
-	return nil
+	return ctx.Err()
 }
 
 func (idx *repositoryIndex) integrity(ctx context.Context, f *os.File, name string, before os.FileInfo) {

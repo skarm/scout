@@ -88,3 +88,31 @@ func TestRepositoryImportCycleOnlyMarksCyclicEdge(t *testing.T) {
 		t.Fatalf("import gaps: %q", gaps)
 	}
 }
+
+func TestRepositoryTaskScalarTypes(t *testing.T) {
+	for _, tc := range []struct{ field, label string }{
+		{`"dependsOn":123`, `"123"`},
+		{`"dependsOn":["123"]`, `123`},
+		{`"command":123`, `"123"`},
+		{`"command":"echo ok","options":{"cwd":123}`, `"123"`},
+	} {
+		tasks := fmt.Sprintf(`{"tasks":[{"label":"start",%s},{"label":%s,"command":"echo ok"}]}`, tc.field, tc.label)
+		r, g := repositoryGraph(t, map[string]string{".vscode/tasks.json": tasks})
+		if len(r.Entries) != 2 || r.Entries[0].Gap == "" || len(g.Edges) != 0 {
+			t.Errorf("%s unexpectedly resolved: %+v, edges=%v", tasks, r.Entries, g.Edges)
+		}
+	}
+}
+
+func TestRepositoryRejectsNumericLaunchAndBuildFields(t *testing.T) {
+	for _, tc := range []struct{ file, config, gap string }{
+		{".devcontainer/devcontainer.json", `{"postStartCommand":123}`, "invalid_lifecycle_command"},
+		{".devcontainer/devcontainer.json", `{"dockerFile":123}`, "invalid_build_path"},
+		{".mcp.json", `{"mcpServers":{"tool":{"command":123}}}`, "unsupported_server"},
+	} {
+		r, g := repositoryGraph(t, map[string]string{tc.file: tc.config, ".devcontainer/123": "data"})
+		if len(r.Entries) != 1 || r.Entries[0].Gap != tc.gap || r.Entries[0].External || len(g.Edges) != 0 {
+			t.Errorf("%s yielded entries=%+v edges=%+v", tc.config, r.Entries, g.Edges)
+		}
+	}
+}

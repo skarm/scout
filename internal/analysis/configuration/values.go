@@ -161,7 +161,12 @@ func (f *frame) invokeChoices(n *jsNode, values []string, a alternatives) string
 	return result
 }
 
-func (a alternatives) multiple(target *jsNode) bool {
+func (a alternatives) needsDispatch(fn, target *jsNode) bool {
+	// Even a single aliased member needs its original receiver.
+	if fn.Kind == "identifier" && target != nil && target.Kind == "member_expression" {
+		return true
+	}
+
 	return len(a.nodes) > 1 || len(a.nodes) > 0 && (a.unknown || target != a.nodes[0])
 }
 

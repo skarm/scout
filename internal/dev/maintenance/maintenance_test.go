@@ -79,10 +79,10 @@ func TestRuntimeInventoryIncludesInactiveSourcesAndNewEmbeddedAssets(t *testing.
 
 func TestSourceVerificationRejectsMutableReferences(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "knowledge/data/review_sources.json", []byte(`[{"id":"x","repository":"https://github.com/example/repo","revision":"main","artifacts":[]}]`))
+	write(t, root, "knowledge/data/review_sources.json", []byte(`[{"id":"x","repository":"https://github.com/example/repo","revision":"main","artifacts":[{"path":"sample.py"}]}]`))
 	var out bytes.Buffer
-	if err := maintenance.Run(t.Context(), []string{"verify-knowledge-sources", "--root", root, "--cache", t.TempDir()}, &out, &out); err == nil {
-		t.Fatal("mutable source revision accepted")
+	if err := maintenance.Run(t.Context(), []string{"verify-knowledge-sources", "--root", root, "--cache", t.TempDir()}, &out, &out); err == nil || !strings.Contains(err.Error(), "invalid pinned source repository or revision") {
+		t.Fatalf("expected rejection of mutable source revision, got %v", err)
 	}
 }
 

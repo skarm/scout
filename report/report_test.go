@@ -347,3 +347,37 @@ func TestEnvironmentEvidenceKeepsTargetAndPathSeparate(t *testing.T) {
 		t.Error("evidence from another target's file passed the qualified inventory check")
 	}
 }
+
+func TestReportRetainsByteCoordinatesOnTextFile(t *testing.T) {
+	a := sample()
+	a.Findings[0].Location = report.Location{Path: a.Artifact.Files[0].Path, Coordinates: report.CoordinatesBytes, ByteStart: 2, ByteEnd: 5}
+	var out bytes.Buffer
+	if err := writeFixture(&out, "sarif", a); err != nil {
+		t.Fatal(err)
+	}
+	var log map[string]any
+	if err := json.Unmarshal(out.Bytes(), &log); err != nil {
+		t.Fatal(err)
+	}
+	run := log["runs"].([]any)[0].(map[string]any)
+	item := run["results"].([]any)[0].(map[string]any)
+	assertSARIFRegion(t, item["locations"].([]any)[0], map[string]any{"byteOffset": float64(2), "byteLength": float64(3)})
+}
+
+func TestReportEscapesDisplayFields(t *testing.T) {
+	const value = "notice\x1b[31m\n![image](https://example.invalid)"
+	a := sample()
+	a.Source = &report.SourceProvenance{Status: value}
+	a.Findings[0].Message = value
+	a.Rules[0].Guidance = &report.Guidance{Explanation: value}
+	a.Limitations = []string{value}
+	for _, format := range []string{"terminal", "markdown"} {
+		var out bytes.Buffer
+		if err := writeFixture(&out, format, a); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "\x1b") || strings.Contains(out.String(), "\n![image]") || strings.Count(out.String(), "notice") != 4 {
+			t.Errorf("%s lost or failed to escape display fields", format)
+		}
+	}
+}

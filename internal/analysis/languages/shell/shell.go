@@ -692,7 +692,7 @@ func (a *shellWalk) command(c *shellsyntax.Command, s *shellState, input shellVa
 }
 
 func (a *shellWalk) compoundCommand(c *shellsyntax.Command, s *shellState, input shellValue) shellValue {
-	input, redirected, _ := a.redirects(c, s, input)
+	input, redirected, destination := a.redirects(c, s, input)
 
 	out := shellValue{}
 	if c.Group != nil {
@@ -711,6 +711,8 @@ func (a *shellWalk) compoundCommand(c *shellsyntax.Command, s *shellState, input
 
 		s.barrier()
 	}
+
+	a.writeRedirected(s, destination, out)
 
 	if redirected {
 		return shellValue{}
@@ -734,6 +736,7 @@ func (a *shellWalk) simpleCommand(c *shellsyntax.Command, s *shellState, input s
 	input, outputRedirect, destination := a.redirects(c, s, input)
 	if c.Subshell != nil {
 		out := a.listInput(c.Subshell, a.cloneState(s), input)
+		a.writeRedirected(s, destination, out)
 
 		if outputRedirect {
 			return shellValue{}
@@ -755,7 +758,11 @@ func (a *shellWalk) simpleCommand(c *shellsyntax.Command, s *shellState, input s
 	} else {
 		a.commandCapabilities(c, name, args, input)
 
-		out = a.invokeCommand(c, s, input, name, args)
+		// The token immediately before args is the selected executable,
+		// even when wrapper operands have the same basename.
+		head := values[len(values)-len(args)-1]
+
+		out = a.invokeCommand(c, s, input, head, args)
 		if name != "true" && name != "false" && name != ":" && name != "printf" {
 			out.output = true
 		}
@@ -770,7 +777,9 @@ func (a *shellWalk) simpleCommand(c *shellsyntax.Command, s *shellState, input s
 	return out
 }
 
-func (a *shellWalk) invokeCommand(c *shellsyntax.Command, s *shellState, input shellValue, name string, args []shellValue) shellValue {
+func (a *shellWalk) invokeCommand(c *shellsyntax.Command, s *shellState, input, head shellValue, args []shellValue) shellValue {
+	name := path.Base(head.text)
+
 	var out shellValue
 
 	switch name {
@@ -836,6 +845,7 @@ func (a *shellWalk) invokeCommand(c *shellsyntax.Command, s *shellState, input s
 		a.copyFile(s, args, name == "mv")
 
 	default:
+		a.fileExecution(c, s, name, head, args)
 		a.executionCommand(c, s, input, name, args)
 	}
 
@@ -1021,8 +1031,6 @@ func (a *shellWalk) catCommand(c *shellsyntax.Command, s *shellState, input shel
 }
 
 func (a *shellWalk) executionCommand(c *shellsyntax.Command, s *shellState, input shellValue, name string, args []shellValue) {
-	a.fileExecution(c, s, name, args)
-
 	switch name {
 	case "eval":
 		a.emit(ruleSH003, c.Span, nil, check.ShellEval)
@@ -1370,7 +1378,9 @@ func classifyShellExecution(value shellValue) shellExecutionToken {
 	return shellExecutionOperand
 }
 
-func (spec shellRedirectSpec) applies(fd string) bool { return spec.anyFD || fd == "" || fd == spec.fd }
+func (spec shellRedirectSpec) applies(fd string) bool {
+	return spec.anyFD || fd == "" || generatedFD(fd) == spec.fd
+}
 
 func (s *shellExecutionState) readsInput(noOperand bool) bool {
 	return !s.noexec && (s.stdin || noOperand)

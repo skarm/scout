@@ -530,30 +530,17 @@ func (b *bundleAnalysis) evalOperation(p *bundleProgram, n *bundleNode, env map[
 		}
 
 		return v
-	case nodeConcat:
-		a, c := child(0), child(1)
+	case nodeConcat, nodeLogical:
+		a := child(0)
 
-		v := mergeBundleValue(a, c)
-		if p.language == language.Python {
-			b.concatList(&v, a, c)
+		var c bundleValue
+		if branch := logicalRightBranch(n); branch != nil {
+			c = b.evalBranch(p, branch, env, depth)
+		} else {
+			c = child(1)
 		}
 
-		v.known = a.known && c.known && len(a.text)+len(c.text) <= maxBundleConcatBytes
-		if v.known {
-			v.text = a.text + c.text
-		}
-
-		v.name = ""
-
-		if a.hasCallableIdentity() || c.hasCallableIdentity() {
-			b.gap = errors.New("compound bundle callable or module value is unresolved")
-			v.function, v.module, v.items = nil, nil, nil
-			v.uncertainFunction = true
-			v.resolver = nil
-			v.resolverReceiver = nil
-		}
-
-		return v
+		return b.mergeOperands(p, n, a, c)
 	case nodeGuard:
 		return b.evalGuard(p, n, env, depth)
 	case nodeTry:
@@ -571,6 +558,49 @@ func (b *bundleAnalysis) evalOperation(p *bundleProgram, n *bundleNode, env map[
 		return bundleValue{}
 	default:
 		return b.evalAggregate(p, n, env, depth)
+	}
+}
+
+func (b *bundleAnalysis) mergeOperands(p *bundleProgram, n *bundleNode, a, c bundleValue) bundleValue {
+	v := mergeBundleValue(a, c)
+	if p.language == language.Python {
+		b.concatList(&v, a, c)
+	}
+
+	// Logical operators select an operand. The merge already retains
+	// exact text when both possible results agree.
+	if n.kind == nodeConcat {
+		v.known = a.known && c.known && len(a.text)+len(c.text) <= maxBundleConcatBytes
+		if v.known {
+			v.text = a.text + c.text
+		}
+	}
+
+	v.name = ""
+
+	if a.hasCallableIdentity() || c.hasCallableIdentity() {
+		b.gap = errors.New("compound bundle callable or module value is unresolved")
+		v.function, v.module, v.items = nil, nil, nil
+		v.uncertainFunction = true
+		v.resolver = nil
+		v.resolverReceiver = nil
+	}
+
+	return v
+}
+
+// Only the right operand is conditional. Join its possible writes with the
+// state after the left operand. Names and literals cannot change bindings.
+func logicalRightBranch(n *bundleNode) *bundleNode {
+	if n.kind != nodeLogical || len(n.children) != 2 || n.children[1] == nil {
+		return nil
+	}
+
+	switch n.children[1].kind {
+	case nodeLiteral, nodeName:
+		return nil
+	default:
+		return &bundleNode{kind: nodeLogical, children: n.children[1:]}
 	}
 }
 
@@ -969,6 +999,12 @@ func (b *bundleAnalysis) evalBranch(p *bundleProgram, n *bundleNode, env map[str
 
 		if x.returned {
 			b.recordExit(local, x)
+			continue
+		}
+
+		if n.kind == nodeLogical {
+			// The caller merges this single result with the left operand.
+			v = x
 			continue
 		}
 

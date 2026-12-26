@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/skarm/scout/internal/capture/rootfs"
 )
 
 const (
@@ -54,6 +56,11 @@ func packageRelease(version, candidates, output string, allowMissing bool) (err 
 		return errors.New("invalid release version")
 	}
 
+	candidates, err = rootfs.Resolve(candidates)
+	if err != nil {
+		return err
+	}
+
 	checked := make([]candidate, 0, len(targets()))
 	for _, platform := range targets() {
 		root := filepath.Join(candidates, "native-candidate-"+platform.name)
@@ -75,12 +82,8 @@ func packageRelease(version, candidates, output string, allowMissing bool) (err 
 		return errors.New("no native candidates to package")
 	}
 
-	if err = os.MkdirAll(filepath.Dir(output), privateOutputDirectoryMode); err != nil {
-		return err
-	}
-
-	// Refuse existing output and remove only this invocation's partial output.
-	if err = os.Mkdir(output, privateOutputDirectoryMode); err != nil {
+	output, err = createReleaseDirectory(output)
+	if err != nil {
 		return err
 	}
 
@@ -116,6 +119,27 @@ func packageRelease(version, candidates, output string, allowMissing bool) (err 
 	}
 
 	return os.WriteFile(filepath.Join(output, "SHA256SUMS"), []byte(checksums.String()), privateOutputFileMode)
+}
+
+// Creation, archive writes and failure cleanup must all use the same parent,
+// including when an operator-selected path traverses a symlink followed by "..".
+func createReleaseDirectory(output string) (string, error) {
+	path, err := rootfs.AbsoluteTarget(output)
+	if err != nil {
+		return "", err
+	}
+
+	parent, _ := filepath.Split(path)
+	if err := os.MkdirAll(parent, privateOutputDirectoryMode); err != nil {
+		return "", err
+	}
+
+	resolved, err := rootfs.ResolveParent(path)
+	if err != nil {
+		return "", err
+	}
+
+	return resolved, os.Mkdir(resolved, privateOutputDirectoryMode)
 }
 
 func validVersion(value string) bool {

@@ -2047,10 +2047,6 @@ func hookSourceUnit(units []document.Unit) (document.Unit, bool) {
 
 func (w *hookSourceWalk) gap(ref report.SourceRef, code, message string) {
 	trace := w.trace
-	if len(trace.sources.Diagnostics) >= trace.references {
-		trace.diagnosticLimit()
-		return
-	}
 
 	line, column := 0, 0
 	if doc := w.origins[ref.Path]; doc != nil {
@@ -2061,14 +2057,21 @@ func (w *hookSourceWalk) gap(ref report.SourceRef, code, message string) {
 		Code: code, Path: ref.Path, Line: line, Column: column, Message: message, AffectsScope: true,
 	}
 
+	if _, seen := trace.seen[diagnostic]; seen {
+		return
+	}
+
+	if len(trace.sources.Diagnostics) >= trace.references {
+		trace.diagnosticLimit()
+		return
+	}
+
 	if trace.seen == nil {
 		trace.seen = make(map[report.Diagnostic]struct{})
 	}
 
-	if _, seen := trace.seen[diagnostic]; !seen {
-		trace.seen[diagnostic] = struct{}{}
-		trace.sources.Diagnostics = append(trace.sources.Diagnostics, diagnostic)
-	}
+	trace.seen[diagnostic] = struct{}{}
+	trace.sources.Diagnostics = append(trace.sources.Diagnostics, diagnostic)
 }
 
 // Only a standalone quoted expansion preserves one argument per element.

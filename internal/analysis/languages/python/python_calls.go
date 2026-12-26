@@ -135,6 +135,10 @@ func (w *pyWalker) invoke(value pyValue, call *frontend.Node, pos []pyValue, kw 
 	}
 
 	args := f.node.Child(frontend.Args)
+	if !w.chargeInvocation(args, len(pos)+len(kw)) {
+		return pyValue{}
+	}
+
 	w.bindArgs(args, s)
 
 	if value.bound() != nil {
@@ -184,6 +188,18 @@ func (w *pyWalker) invoke(value pyValue, call *frontend.Node, pos []pyValue, kw 
 	return transformed(v, call)
 }
 
+func (w *pyWalker) chargeInvocation(args *frontend.Node, supplied int) bool {
+	// Admit the parameter index and expanded arguments before building
+	// any bindings. A repeated call spends its own share of the quota.
+	for range len(args.List(frontend.Posonlyargs)) + len(args.List(frontend.Args)) + len(args.List(frontend.KWOnlyargs)) + supplied {
+		if !w.chargeState() {
+			return false
+		}
+	}
+
+	return true
+}
+
 func (w *pyWalker) bindInvocation(f *pyFunction, call, args *frontend.Node, pos []pyValue, kw map[string]pyValue, s *pyState) {
 	used := map[string]bool{}
 
@@ -209,34 +225,34 @@ func (w *pyWalker) bindInvocation(f *pyFunction, call, args *frontend.Node, pos 
 			}
 		}
 
-		for _, key := range keywordNames {
-			w.bindKeyword(args, key, kw[key], used, posonly, s, call)
-		}
-
+		w.bindKeywords(args, kw, keywordNames, used, posonly, s, call)
 		w.bindVariadicAndDefaults(f, call, args, pos, kw, s, used, posonly, parameters, keywordNames)
 	}
 }
 
-func (w *pyWalker) bindKeyword(args *frontend.Node, key string, v pyValue, used, posonly map[string]bool, s *pyState, call *frontend.Node) {
-	if used[key] && !posonly[key] {
-		w.limited = true
+func (w *pyWalker) bindKeywords(args *frontend.Node, kw map[string]pyValue, names []string, used, posonly map[string]bool, s *pyState, call *frontend.Node) {
+	if len(names) == 0 {
 		return
 	}
 
-	matched := false
+	accepted := make(map[string]bool)
 
-	for _, p := range append(append([]*frontend.Node{}, args.List(frontend.Args)...), args.List(frontend.KWOnlyargs)...) {
-		if p.String(frontend.FieldArg) == key {
-			s.names[key] = transformed(v, call)
-			used[key] = true
-			matched = true
-
-			break
+	for _, field := range []frontend.FieldKind{frontend.Args, frontend.KWOnlyargs} {
+		for _, p := range args.List(field) {
+			accepted[p.String(frontend.FieldArg)] = true
 		}
 	}
 
-	if !matched && args.Child(frontend.Kwarg) == nil {
-		w.limited = true
+	for _, key := range names {
+		switch {
+		case used[key] && !posonly[key]:
+			w.limited = true
+		case accepted[key]:
+			s.names[key] = transformed(kw[key], call)
+			used[key] = true
+		case args.Child(frontend.Kwarg) == nil:
+			w.limited = true
+		}
 	}
 }
 
@@ -342,7 +358,7 @@ func (w *pyWalker) beginInvocation(f *pyFunction) bool {
 		w.active = map[*pyFunction]bool{}
 	}
 
-	if f.dynamic || w.active[f] || len(w.frames) > maxCallFrames || w.calls > maxCalls {
+	if f.dynamic || w.active[f] || len(w.frames) >= maxCallFrames || w.calls > maxCalls {
 		w.limited = true
 		return false
 	}

@@ -128,8 +128,16 @@ func (w *hookSourceWalk) bindLocals(cmd *shellsyntax.Command, state *hookSourceS
 	for i, assignment := range cmd.Assignments {
 		state.declareLocal(assignment.Name, assignment.Value != nil, values[i].arg)
 
+		if state.traceBlocked {
+			return false
+		}
+
 		if values[i].kind != 0 {
 			state.markAssignmentKind(assignment, values[i].kind)
+
+			if state.traceBlocked {
+				return false
+			}
 		}
 	}
 
@@ -138,7 +146,7 @@ func (w *hookSourceWalk) bindLocals(cmd *shellsyntax.Command, state *hookSourceS
 
 func (w *hookSourceWalk) canBindLocals(cmd *shellsyntax.Command, state hookSourceState) bool {
 	if state.locals == nil || state.lookupUnknown || state.hasFunction(builtinLocal) ||
-		len(state.locals)+len(cmd.Assignments) > maxHookLocals {
+		len(cmd.Assignments) > maxHookLocals || !hookLocalsFit(state.locals, cmd.Assignments, func(a shellsyntax.Assignment) string { return a.Name }) {
 		return false
 	}
 
@@ -156,6 +164,31 @@ func (w *hookSourceWalk) canBindLocals(cmd *shellsyntax.Command, state hookSourc
 		if !hookLocalVariable(assignment.Name, root) {
 			return false
 		}
+	}
+
+	return true
+}
+
+// A redeclaration uses the existing local slot. Check the entire batch before
+// binding any values, including repeated names within a loop body.
+func hookLocalsFit[T any](locals map[string]hookSourceLocal, batch []T, name func(T) string) bool {
+	if len(locals)+len(batch) <= maxHookLocals {
+		return true
+	}
+
+	added := make(map[string]bool)
+
+	for _, item := range batch {
+		key := name(item)
+		if _, exists := locals[key]; exists || added[key] {
+			continue
+		}
+
+		if len(locals)+len(added) >= maxHookLocals {
+			return false
+		}
+
+		added[key] = true
 	}
 
 	return true
@@ -261,6 +294,11 @@ func (s *hookSourceState) joinLocals(other hookSourceState) {
 
 	for name := range other.locals {
 		if _, exists := s.locals[name]; !exists {
+			if len(s.locals) >= maxHookLocals {
+				*s = s.opaque()
+				return
+			}
+
 			s.locals[name] = hookSourceLocal{maybe: true}
 		}
 	}

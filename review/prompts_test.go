@@ -105,7 +105,7 @@ func TestInvalidInstructionIdentityIsRejectedBeforeNetwork(t *testing.T) {
 			t.Fatal(e)
 		}
 		for _, edit := range []func(map[string]any){
-			func(r map[string]any) { r["mode"] = "intent" }, func(r map[string]any) { r["prompt_sha256"] = "wrong" }, func(r map[string]any) { delete(r, "prompt_sha256") }, func(r map[string]any) { r["schema_version"] = "3" }, func(r map[string]any) { r["prompt_version"] = "arbitrary" }, func(r map[string]any) { r["mode"] = "../../SKILL.md" },
+			func(r map[string]any) { r["MODE"] = "intent" }, func(r map[string]any) { r["mode"] = "intent" }, func(r map[string]any) { r["prompt_sha256"] = "wrong" }, func(r map[string]any) { delete(r, "prompt_sha256") }, func(r map[string]any) { r["schema_version"] = "3" }, func(r map[string]any) { r["prompt_version"] = "arbitrary" }, func(r map[string]any) { r["mode"] = "../../SKILL.md" },
 		} {
 			var r map[string]any
 			if err := json.Unmarshal(raw, &r); err != nil {

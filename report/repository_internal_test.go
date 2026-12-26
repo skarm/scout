@@ -185,3 +185,25 @@ func TestRepositoryGraphCountsOnlyLocalFileTargets(t *testing.T) {
 		t.Fatal("accepted a declaration counted as an extra file target")
 	}
 }
+
+func TestSnapshotRelatedTargetHasSameBase(t *testing.T) {
+	item := run{Results: new(repositorySARIF(repositoryAnalysis()))}
+	applySnapshotURIBase(&item, t.TempDir(), "directory")
+	result := (*item.Results)[0]
+	for _, loc := range []location{result.Locations[0], result.RelatedLocations[0]} {
+		if loc.PhysicalLocation.ArtifactLocation.URIBaseID != snapshotURIBaseID {
+			t.Errorf("missing root for %+v", loc)
+		}
+	}
+}
+
+func TestRepositoryPlanProjectIdentity(t *testing.T) {
+	for _, project := range []string{"", strings.Repeat("x", MaxRepositoryProjectBytes), strings.Repeat("x", MaxRepositoryProjectBytes+1), "\xff"} {
+		var run Run
+		run.Plan.Repository = &RepositoryPlan{Adapter: RepositoryAdapter, Version: RepositoryVersion, Scope: RepositoryScopeFull, Project: project}
+		valid := project == "" || len(project) == MaxRepositoryProjectBytes
+		if err := validateRepository(run); (err == nil) != valid {
+			t.Errorf("project %q: %v, want valid=%t", project, err, valid)
+		}
+	}
+}

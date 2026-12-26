@@ -32,9 +32,13 @@ func PromptForRequest(ctx context.Context, payload []byte) (string, error) {
 		return "", reviewJSONError(e, transportError(codeInvalidRequest))
 	}
 
-	identity := make(map[string]string, 4)
+	fields := []string{fieldSchemaVersion, fieldPromptVersion, fieldMode, fieldPromptSHA256}
+	if aliases(root, fields...) {
+		return "", transportError(codeRequestPromptIdentity)
+	}
 
-	for _, field := range []string{fieldSchemaVersion, fieldPromptVersion, fieldMode, fieldPromptSHA256} {
+	identity := make(map[string]string, len(fields))
+	for _, field := range fields {
 		value, ok := root.Get(field).Text()
 		if !ok {
 			return "", transportError(codeRequestPromptIdentity)

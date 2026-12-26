@@ -578,3 +578,30 @@ func globEntry(now time.Time) baseline.Entry {
 		Approved:    true,
 	}
 }
+
+func TestParseRejectsNullApprovalFields(t *testing.T) {
+	for _, raw := range []string{
+		`{"version":1,"engine_version":"test","profile":"test","rulepack_digest":null,"entries":[]}`,
+		`{"version":1,"engine_version":"test","profile":"test","entries":[{"kind":"glob","rule_id":"R*","path_glob":"src/*","message_glob":null,"reason":"reviewed","expires":"2099-01-01T00:00:00Z","approved":true}]}`,
+	} {
+		if _, err := baseline.Parse([]byte(raw)); err == nil {
+			t.Errorf("Parse accepted null approval field in %s", raw)
+		}
+	}
+}
+
+func TestMarshalRejectsLossyApprovalText(t *testing.T) {
+	r, now := baselineFixture()
+	for name, edit := range map[string]func(*baseline.Document){
+		"engine":  func(d *baseline.Document) { d.EngineVersion = "\xff" },
+		"profile": func(d *baseline.Document) { d.Profile = "\xff" },
+		"reason":  func(d *baseline.Document) { d.Entries[0].Reason = "\xff" },
+		"glob":    func(d *baseline.Document) { d.Entries[0].PathGlob = "src/\xff" },
+	} {
+		d := baseline.Document{Version: baseline.Version, EngineVersion: r.EngineVersion, Profile: r.Profile, Entries: []baseline.Entry{globEntry(now)}}
+		edit(&d)
+		if _, err := baseline.Marshal(d); err == nil {
+			t.Errorf("Marshal accepted invalid UTF-8 in %s", name)
+		}
+	}
+}

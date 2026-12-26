@@ -257,6 +257,11 @@ func cloneOptions(o Options) Options {
 	o.Signatures.Rulepack = append([]byte(nil), o.Signatures.Rulepack...)
 	if o.Download != nil {
 		v := *o.Download
+		if v.GitAuth != nil {
+			auth := *v.GitAuth
+			v.GitAuth = &auth
+		}
+
 		if v.RootCAs != nil {
 			v.RootCAs = v.RootCAs.Clone()
 		}
@@ -268,6 +273,12 @@ func cloneOptions(o Options) Options {
 		v := *o.Vulnerabilities
 
 		v.Offline = append([]byte(nil), v.Offline...)
+		if v.Snapshot != nil {
+			// Share the immutable index, but keep the caller from replacing it.
+			snapshot := *v.Snapshot
+			v.Snapshot = &snapshot
+		}
+
 		if v.RootCAs != nil {
 			v.RootCAs = v.RootCAs.Clone()
 		}

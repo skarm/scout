@@ -413,6 +413,16 @@ func TestUpstreamAdjudicationShellSources(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "padded-descriptors",
+			text: "cat 01> .npmrc 00<<EOF\nregistry=https://packages.example.invalid\nEOF\n",
+			want: true,
+		},
+		{
+			name: "last-input-here-string",
+			text: "cat > .npmrc <<EOF <<<other\nregistry=https://packages.example.invalid\nEOF\n",
+			want: false,
+		},
+		{
 			name: "last-input",
 			text: "cat > .npmrc <<FIRST <<LAST\nregistry=https://packages.example.invalid\nFIRST\nregistry=https://registry.npmjs.org/\nLAST\n",
 			want: false,

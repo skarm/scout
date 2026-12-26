@@ -498,7 +498,7 @@ func TestShellCoverageAndPartialPrefix(t *testing.T) {
 				t.Fatal("complete prefix findings lost")
 			}
 			fc := r.Coverage.Files[0]
-			if len(fc.Units) != 1 || fc.Units[0].Status != tc.status || fc.Units[0].ParserVersion != "9" {
+			if len(fc.Units) != 1 || fc.Units[0].Status != tc.status || fc.Units[0].ParserVersion != "10" {
 				t.Fatalf("%+v", fc.Units)
 			}
 			has := false
@@ -557,13 +557,25 @@ func TestConcurrentShellScansDeterministic(t *testing.T) {
 	if err != nil && !errors.Is(err, scantest.ErrIncomplete) {
 		t.Fatal(err)
 	}
-	reference, _ := json.Marshal(want)
+	reference, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
 			r, e := s.Scan(context.Background(), root)
-			got, _ := json.Marshal(r)
-			if e != nil && !errors.Is(e, scantest.ErrIncomplete) || !bytes.Equal(got, reference) {
+			if e != nil && !errors.Is(e, scantest.ErrIncomplete) {
+				t.Error(e)
+				return
+			}
+			got, err := json.Marshal(r)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if !bytes.Equal(got, reference) {
 				t.Error("cross-scan state or nondeterminism")
 			}
 		})

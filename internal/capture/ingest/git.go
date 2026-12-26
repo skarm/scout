@@ -24,6 +24,7 @@ func ReadGitTree(ctx context.Context, data []byte, limits report.CaptureLimits) 
 
 	for i, file := range tree.File {
 		if err := ctx.Err(); err != nil {
+			b.complete = false
 			return b.snapshot("remote"), err
 		}
 
@@ -33,6 +34,7 @@ func ReadGitTree(ctx context.Context, data []byte, limits report.CaptureLimits) 
 		}
 
 		if err := b.captureGitFile(ctx, file, len(data)); err != nil {
+			b.complete = false
 			return b.snapshot("remote"), err
 		}
 	}

@@ -201,7 +201,7 @@ func (s *scriptScope) mergeAlternativeFunctionState(other *scriptScope) {
 }
 
 func (s *scriptScope) rememberAlias(name string) {
-	if len(s.aliases) >= MaxShellBindings {
+	if !s.aliases[name] && len(s.aliases) >= MaxShellBindings {
 		s.aliasUnsafe = true
 		return
 	}
@@ -270,7 +270,7 @@ func (s *scriptScope) applyFunctionAssignments(assignments []shellsyntax.Assignm
 		s.temporaryCDPath = s.temporaryCDPath || name == "CDPATH"
 		value, known := sourceWord(assignment.Value, s.variables)
 
-		if !s.bindingsUnsafe && known && len(s.variables) < MaxShellBindings {
+		if !s.bindingsUnsafe && known && canBindVariable(s.variables, name, MaxShellBindings) {
 			s.variables[name] = value
 		} else {
 			delete(s.variables, name)

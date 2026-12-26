@@ -25,7 +25,6 @@ func TestStructuredCLIOutputYAML(t *testing.T) {
 		{"rules", "list", "--all"},
 		{"knowledge"},
 		{"integrations", "list"},
-		{"integrations", "list"},
 	} {
 		t.Run(args[0], func(t *testing.T) {
 			var jsonOut, yamlOut, diagnostics bytes.Buffer

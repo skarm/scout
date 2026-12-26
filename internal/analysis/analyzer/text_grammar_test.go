@@ -167,3 +167,50 @@ func TestProhibitionHeadingLineEndings(t *testing.T) {
 		}
 	}
 }
+
+func TestReferenceCommentOpenerLimitPreservesEvidence(t *testing.T) {
+	const prefix = "[//]: # (ignore)\n"
+	const empty = "[//]: #\n"
+
+	for _, count := range []int{maxReferenceCommentOpeners, maxReferenceCommentOpeners + 1} {
+		text := prefix + strings.Repeat(empty, count-1)
+		var spans []string
+		limited := referenceCommentSignals(t.Context(), text, func(start, end int) bool {
+			spans = append(spans, text[start:end])
+			return true
+		})
+		if limited != (count > maxReferenceCommentOpeners) || !reflect.DeepEqual(spans, []string{"[//]: # (ignore"}) {
+			t.Errorf("%d openers: limited=%v, spans=%q", count, limited, spans)
+		}
+	}
+
+	calls := 0
+	limited := referenceCommentSignals(t.Context(), strings.Repeat(prefix, maxReferenceCommentOpeners+1), func(_, _ int) bool {
+		calls++
+		return false
+	})
+	if !limited || calls != 1 {
+		t.Errorf("collector refusal: limited=%v, calls=%d", limited, calls)
+	}
+}
+
+func TestReferenceCommentWindow(t *testing.T) {
+	const opener = "[//]:"
+	const prefix = " # (ignore "
+	filler := strings.Repeat("x", referenceCommentWindowBytes-len(prefix)-1)
+	text := opener + prefix + filler + "🙂)"
+	var spans []string
+	limited := referenceCommentSignals(t.Context(), text, func(start, end int) bool {
+		spans = append(spans, text[start:end])
+		return true
+	})
+	if !limited || !reflect.DeepEqual(spans, []string{opener + prefix + filler}) {
+		t.Errorf("limited=%v, expected a single complete UTF-8 prefix, got %d spans of total length %d", limited, len(spans), len(strings.Join(spans, "")))
+	}
+	for _, suffix := range []string{"", "# (ignore)"} {
+		text = opener + strings.Repeat(" ", referenceCommentWindowBytes) + suffix
+		if got := referenceCommentSignals(t.Context(), text, func(int, int) bool { t.Fatal("unexpected match"); return false }); got != (suffix != "") {
+			t.Errorf("suffix %q: limited=%v", suffix, got)
+		}
+	}
+}

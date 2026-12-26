@@ -186,3 +186,18 @@ func readCredential(name string, lookup func(string) (string, bool)) (string, er
 func credentialBytes(value string, minimum int) bool {
 	return len(value) >= minimum && len(value) <= maxCredentialBytes && !strings.ContainsAny(value, "\r\n\x00")
 }
+
+// Only credentials sent in HTTP headers must satisfy the field value rules.
+func validHeaderCredential(value string) bool {
+	if len(value) > maxCredentialBytes {
+		return false
+	}
+
+	for i := 0; i < len(value); i++ {
+		if value[i] < ' ' && value[i] != '\t' || value[i] == 0x7f {
+			return false
+		}
+	}
+
+	return true
+}

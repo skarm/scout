@@ -10,8 +10,34 @@ import (
 	"testing"
 
 	"github.com/skarm/scout"
+	"github.com/skarm/scout/internal/analysis/document"
+	"github.com/skarm/scout/internal/capture/artifact"
 	"github.com/skarm/scout/report"
 )
+
+func TestLogicalWritePreservesConditionalDNSOrigin(t *testing.T) {
+	const prefix = `import dns from "node:dns"; let host = process.env.API_TOKEN; `
+	const suffix = `(host = "example.invalid"); dns.lookup(host);`
+	for _, file := range []string{"sample.js", "sample.ts"} {
+		for _, condition := range []string{"flag && ", "flag || ", "flag ?? ", ""} {
+			code := prefix + condition + suffix
+			docs := document.PrepareAll(t.Context(), []artifact.File{artifact.NewFile(file, []byte(code), false)})
+			got, err := boundBundleRule(t, "DNS001", docs).Find(t.Context(), docs[0], 4)
+			if err != nil || got.Truncated {
+				t.Fatalf("%s %q: %v, %v", file, condition, got, err)
+			}
+			if condition == "" {
+				if len(got.Matches) != 0 || got.BundleLimited {
+					t.Errorf("%s: unconditional overwrite retained a prior origin: %+v", file, got)
+				}
+				continue
+			}
+			if len(got.Matches) != 1 || !got.BundleLimited {
+				t.Errorf("%s %q: conditional write lost evidence or uncertainty: %+v", file, condition, got)
+			}
+		}
+	}
+}
 
 func TestPythonDefinitionsAndLocalBindings(t *testing.T) {
 	s, e := scout.New(t.Context(), scout.DefaultOptions())

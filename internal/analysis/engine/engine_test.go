@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,7 +88,7 @@ func TestFailuresNeverAllow(t *testing.T) {
 				t.Fatalf("failed analyzer allowed: %+v", r)
 			}
 			for _, d := range r.Diagnostics {
-				if d.Message == "SECRET_SENTINEL" {
+				if strings.Contains(d.Message, "SECRET_SENTINEL") {
 					t.Fatal("exception leaked")
 				}
 			}

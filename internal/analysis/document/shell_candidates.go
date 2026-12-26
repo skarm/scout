@@ -84,7 +84,7 @@ func (f *filePreparation) shellCandidate(ctx context.Context, span source.Span) 
 
 	retry := shellCandidateRetry{span: span, view: view}
 
-	for range maxShellCandidateAttempts {
+	for attempt := range maxShellCandidateAttempts {
 		if !analysisbudget.Consume(ctx, 1) {
 			f.shellGap = true
 			break
@@ -92,7 +92,7 @@ func (f *filePreparation) shellCandidate(ctx context.Context, span source.Span) 
 
 		retry.observe(f.parseUnit(ctx, language.Shell, "shell-prose", retry.span, retry.view), text)
 
-		if retry.complete() || !retry.advance(text) {
+		if retry.complete() || !retry.advance(text, attempt+1) {
 			break
 		}
 	}
@@ -142,8 +142,7 @@ func (r *shellCandidateRetry) observe(unit Unit, text string) {
 	tree, ok := unit.Tree.(parse.ShellTree)
 	r.limited = r.limited || parse.FailureCategory(tree.DeclarationError) == parse.CodeLimit
 
-	continued := r.span.End < len(text) && strings.HasSuffix(strings.TrimRight(r.view.Text(), "\r\n"), `\`)
-	if !ok || continued {
+	if !ok || r.continued(text) {
 		return
 	}
 
@@ -167,12 +166,43 @@ func (r *shellCandidateRetry) complete() bool {
 	return r.limited || r.execution != nil && r.declaration != nil
 }
 
-func (r *shellCandidateRetry) advance(text string) bool {
-	if r.span.End == len(text) || r.span.End-r.span.Start > maxShellCandidateBytes {
+func (r *shellCandidateRetry) continued(text string) bool {
+	if r.span.End == len(text) {
 		return false
 	}
 
-	r.span.End = nextLine(text, r.span.End).next
+	line, ok := strings.CutSuffix(r.view.Text(), "\n")
+	if !ok {
+		return false
+	}
+
+	// Only an unpaired backslash on the final physical line escapes the newline.
+	line = strings.TrimSuffix(line, "\r")
+	slashes := len(line) - len(strings.TrimRight(line, `\`))
+
+	return slashes%2 != 0
+}
+
+func (r *shellCandidateRetry) advance(text string, attempts int) bool {
+	if r.span.End == len(text) {
+		return false
+	}
+
+	limit := min(len(text), r.span.Start+maxShellCandidateBytes+1)
+
+	end := limit
+	if r.span.End < limit {
+		end = nextLine(text[:limit], r.span.End).next
+	}
+
+	if attempts >= maxShellCandidateAttempts || end-r.span.Start > maxShellCandidateBytes {
+		// An explicit continuation requires more input. An ordinary
+		// grammar rejection can simply be prose.
+		r.limited = r.continued(text)
+		return false
+	}
+
+	r.span.End = end
 	r.view, _ = source.NewView(text, []source.Span{r.span}) // Valid initial span extended to a physical line boundary.
 
 	return true

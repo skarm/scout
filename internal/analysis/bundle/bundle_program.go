@@ -44,6 +44,7 @@ const (
 	nodeCall          = "call"
 	nodeConstruct     = "construct"
 	nodeConcat        = "concat"
+	nodeLogical       = "logical"
 	nodeScalar        = "scalar-result"
 	nodePythonCompare = "python-comparison"
 	nodeBranch        = "branch"
@@ -933,6 +934,8 @@ func (b *bundleAnalysis) scriptUnary(p *bundleProgram, n *scriptsyntax.Node, out
 // Arithmetic and comparisons produce a number, bigint or boolean even for text operands.
 func scriptBinaryKind(op string) string {
 	switch op {
+	case scriptsyntax.OpAnd, scriptsyntax.OpOr, scriptsyntax.OpNullish:
+		return nodeLogical
 	case scriptsyntax.OpSubtract, scriptsyntax.OpMultiply, scriptsyntax.OpDivide, scriptsyntax.OpRemainder, scriptsyntax.OpPower, scriptsyntax.OpBitwiseAnd, scriptsyntax.OpBitwiseOr, scriptsyntax.OpBitwiseXor, scriptsyntax.OpLeftShift, scriptsyntax.OpRightShift, scriptsyntax.OpUnsignedRightShift,
 		scriptsyntax.OpEqual, scriptsyntax.OpNotEqual, scriptsyntax.OpStrictEqual, scriptsyntax.OpStrictNotEqual, scriptsyntax.OpLess, scriptsyntax.OpLessEqual, scriptsyntax.OpGreater, scriptsyntax.OpGreaterEqual, scriptsyntax.OpIn, scriptsyntax.OpInstanceof, scriptsyntax.OpIncrement, scriptsyntax.OpDecrement:
 		return nodeScalar
@@ -1053,7 +1056,15 @@ func (b *bundleAnalysis) goAssignments(p *bundleProgram, fs *token.FileSet, s *a
 			n.rebind = s.Tok != token.DEFINE
 
 			if i < len(s.Rhs) {
-				n.children = []*bundleNode{b.goExpr(p, fs, s.Rhs[i], depth+1)}
+				value := b.goExpr(p, fs, s.Rhs[i], depth+1)
+				if s.Tok == token.ADD_ASSIGN {
+					value = &bundleNode{
+						kind: nodeConcat, span: at.span,
+						children: []*bundleNode{b.goExpr(p, fs, id, depth+1), value},
+					}
+				}
+
+				n.children = []*bundleNode{value}
 			}
 
 			out = append(out, &n)
@@ -1127,7 +1138,11 @@ func (b *bundleAnalysis) goExpr(p *bundleProgram, fs *token.FileSet, e ast.Expr,
 	case *ast.ParenExpr:
 		return child(e.X)
 	case *ast.BinaryExpr:
-		n.kind = nodeConcat
+		n.kind = nodeScalar
+		if e.Op == token.ADD {
+			n.kind = nodeConcat
+		}
+
 		n.children = []*bundleNode{child(e.X), child(e.Y)}
 	case *ast.IndexExpr:
 		n.kind = nodeIndex

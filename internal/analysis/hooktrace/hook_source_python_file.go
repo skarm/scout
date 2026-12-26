@@ -123,7 +123,8 @@ func pythonFileTruncation(stmt *frontend.Node, stream, text, program string) boo
 
 	appendText := body[0]
 
-	return appendText.Kind() == frontend.AugAssign && pythonName(appendText.Child(frontend.Target), text) &&
+	return appendText.Kind() == frontend.AugAssign && appendText.String(frontend.Op) == "+=" &&
+		pythonName(appendText.Child(frontend.Target), text) &&
 		pythonJSONString(appendText.Child(frontend.FieldValue))
 }
 
@@ -136,6 +137,7 @@ func pythonFileText(value *frontend.Node, text string, depth int) bool {
 		return true
 	}
 
-	return value.Kind() == frontend.BinOp && pythonFileText(value.Child(frontend.Left), text, depth+1) &&
+	return value.Kind() == frontend.BinOp && value.String(frontend.Op) == "+" &&
+		pythonFileText(value.Child(frontend.Left), text, depth+1) &&
 		pythonFileText(value.Child(frontend.Right), text, depth+1)
 }

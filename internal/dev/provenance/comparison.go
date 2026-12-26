@@ -212,7 +212,7 @@ func verifyAdjudication(root string, change change, currentSources bool) error {
 		return errors.New("adjudication regression test does not exist")
 	}
 
-	data, err := readJSONSource(root, path)
+	data, err := readTextFile(root, path)
 	if err != nil {
 		return err
 	}
@@ -253,5 +253,3 @@ func isRegressionTest(fn *ast.FuncDecl) bool {
 		return false
 	}
 }
-
-func readJSONSource(root, path string) ([]byte, error) { return readJSONFile(root, path) }

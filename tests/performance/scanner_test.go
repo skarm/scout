@@ -203,17 +203,21 @@ func TestPerformanceDiagnostics(t *testing.T) {
 				t.Errorf("unexpected incomplete scans: %d, %v", incomplete[worker], failures[worker])
 			}
 		}
-		slices.Sort(durations)
-		percentile := func(percent int) int64 { return durations[(len(durations)-1)*percent/100].Microseconds() }
+
+		p50, p95, p99, err := latencyPercentilesMicros(durations)
+		if err != nil {
+			t.Fatalf("concurrency %d: %v", concurrency, err)
+		}
+
 		results = append(results, loadResult{
 			Concurrency:         concurrency,
 			Operations:          len(durations),
 			Incomplete:          failed,
 			Seconds:             elapsed.Seconds(),
 			OperationsPerSecond: float64(len(durations)) / elapsed.Seconds(),
-			P50Micros:           percentile(50),
-			P95Micros:           percentile(95),
-			P99Micros:           percentile(99),
+			P50Micros:           p50,
+			P95Micros:           p95,
+			P99Micros:           p99,
 			AllocatedBytes:      after.TotalAlloc - before.TotalAlloc,
 			GCPauseNS:           after.PauseTotalNs - before.PauseTotalNs,
 			GCCount:             after.NumGC - before.NumGC,
@@ -231,6 +235,32 @@ func TestPerformanceDiagnostics(t *testing.T) {
 		})
 	}
 	writePerformanceJSON(t, dir, "load.json", results)
+}
+
+func latencyPercentilesMicros(durations []time.Duration) (int64, int64, int64, error) {
+	if len(durations) == 0 {
+		return 0, 0, 0, errors.New("no scans completed during the load measurement")
+	}
+
+	slices.Sort(durations)
+	percentile := func(percent int) int64 { return durations[(len(durations)-1)*percent/100].Microseconds() }
+
+	return percentile(50), percentile(95), percentile(99), nil
+}
+
+func TestLatencyPercentilesMicros(t *testing.T) {
+	if _, _, _, err := latencyPercentilesMicros(nil); err == nil {
+		t.Fatal("empty diagnostic run produced latency measurements")
+	}
+
+	samples := make([]time.Duration, 101)
+	for i := range samples {
+		samples[i] = time.Duration(100-i) * time.Microsecond
+	}
+
+	if p50, p95, p99, err := latencyPercentilesMicros(samples); err != nil || p50 != 50 || p95 != 95 || p99 != 99 {
+		t.Fatalf("latency percentiles: %d %d %d, %v", p50, p95, p99, err)
+	}
 }
 
 func diagnosticCPU() [3]float64 {
@@ -292,7 +322,11 @@ func BenchmarkScanGo(b *testing.B) {
 func BenchmarkStandardScan(b *testing.B) {
 	for _, size := range []int{1, 32} {
 		b.Run(fmt.Sprintf("text-%dKiB", size), func(b *testing.B) {
-			text := strings.Repeat("Summarize the supplied text and return a concise answer.\n", size*1024/54)
+			const line = "Summarize the supplied text and return a concise answer.\n"
+
+			n := size * 1024
+			text := strings.Repeat(line, (n+len(line)-1)/len(line))[:n]
+			b.SetBytes(int64(len(text)))
 			s := performanceScanner(b, scout.DefaultOptions())
 			b.ReportAllocs()
 			b.ResetTimer()

@@ -537,3 +537,32 @@ func TestPythonAugmentedOperators(t *testing.T) {
 		}
 	}
 }
+
+func TestPythonAsyncProjection(t *testing.T) {
+	o := frontend.DefaultOptions()
+	o.Python = true
+	result, err := frontend.Parse(t.Context(), o, "python", "async def run(items):\n    async for x in items:\n        async with x:\n            pass\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := result.AST.List(frontend.Body)[0]
+	loop := fn.List(frontend.Body)[0]
+	with := loop.List(frontend.Body)[0]
+	if fn.Kind() != frontend.AsyncFunctionDef || fn.Child(frontend.Args).Kind() != frontend.Arguments || loop.Kind() != frontend.AsyncFor || with.Kind() != frontend.AsyncWith {
+		t.Fatalf("async kinds: %v %v %v", fn.Kind(), loop.Kind(), with.Kind())
+	}
+}
+
+func TestPythonDottedImportNames(t *testing.T) {
+	o := frontend.DefaultOptions()
+	o.Python = true
+	result, err := frontend.Parse(t.Context(), o, "python", "import os . path as p\nfrom urllib . request import urlopen\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := result.AST.List(frontend.Body)
+	alias := body[0].List(frontend.Names)[0]
+	if alias.String(frontend.FieldName) != "os.path" || alias.String(frontend.Asname) != "p" || body[1].String(frontend.FieldModule) != "urllib.request" {
+		t.Fatalf("module names %q %q", alias.String(frontend.FieldName), body[1].String(frontend.FieldModule))
+	}
+}

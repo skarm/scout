@@ -10,7 +10,7 @@ func BenchmarkReviewDiff(b *testing.B) {
 	for _, count := range []int{8, 128} {
 		b.Run(fmt.Sprintf("files-%d", count), func(b *testing.B) {
 			dir := b.TempDir()
-			b.Chdir(dir)
+			enterGitFixture(b, dir)
 			gitTest(b, "init", "--quiet")
 			gitTest(b, "config", "user.email", "benchmark@example.invalid")
 			gitTest(b, "config", "user.name", "Scout Benchmark")

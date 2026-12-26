@@ -196,7 +196,7 @@ func (p *PythonEffects) archiveWrites(writes map[report.SourceRef][]report.Sourc
 
 // Record preceding member comparisons, without treating them as proof of containment.
 func (b *bundleAnalysis) archiveLoops(p *bundleProgram, fn *bundleFunction, body []*frontend.Node) {
-	if fn.locals["os"] || slices.Contains(fn.params, "os") {
+	if b.python == nil || fn.locals["os"] || slices.Contains(fn.params, "os") {
 		return
 	}
 

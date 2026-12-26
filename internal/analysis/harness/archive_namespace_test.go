@@ -44,3 +44,27 @@ func TestArchiveNamedSnapshotKeepsDistinctPluginNamespace(t *testing.T) {
 		t.Fatal("missing manifest provenance", declared)
 	}
 }
+
+func TestArchiveLinksTracedHandlerByCapturedPath(t *testing.T) {
+	const prefix = report.ObjectPathPrefix + "fixture/"
+	carrier := artifact.NewFile("fixture.zip", []byte("Synthetic capture inventory"), false)
+	files := make([]artifact.File, 1, 4)
+	files[0] = carrier
+	var extraction report.ExtractionReport
+	for _, item := range []struct{ name, body string }{
+		{"p/.claude-plugin/plugin.json", `{"name":"fixture"}`},
+		{"p/hooks/hooks.json", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"cd \"$CLAUDE_PLUGIN_ROOT\" && bash ./start.sh"}]}]}}`},
+		{"p/start.sh", "echo ready\n"},
+	} {
+		member := artifact.NewFile(prefix+item.name, []byte(item.body), false)
+		files = append(files, member)
+		extraction.Objects = append(extraction.Objects, report.DerivedObject{
+			ParentPath: carrier.Metadata().Path, MemberName: item.name, File: member.Metadata(), Role: "archive_member", ExtractorID: "zip32",
+		})
+	}
+	g, _, hooks := harness.DiscoverWithHookSources(t.Context(), []report.File{carrier.Metadata()}, document.PrepareAll(t.Context(), files), extraction, report.HarnessOptions{})
+	if len(hooks.Paths) != 1 || hooks.Paths[0].Target != prefix+"p/start.sh" || !hasNode(g, "handler", prefix+"p/start.sh", "") ||
+		!hasReference(g, report.ReferenceResolved, "captured_handler_not_runtime_proof") {
+		t.Fatalf("missing archived handler: %+v %+v", hooks.Paths, g.References)
+	}
+}

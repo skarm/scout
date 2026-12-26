@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/skarm/scout/internal/capture/rootfs"
 	"github.com/skarm/scout/internal/dev/provenance"
 	"github.com/skarm/scout/internal/netpolicy"
 )
@@ -54,6 +55,10 @@ func verifyKnowledgeSources(ctx context.Context, o options, w io.Writer) error {
 		return err
 	}
 
+	if len(sources) == 0 {
+		return errors.New("no pinned knowledge sources")
+	}
+
 	if *o.download {
 		if err := os.MkdirAll(o.get("cache"), privateDirectoryMode); err != nil {
 			return err
@@ -77,6 +82,10 @@ func verifyKnowledgeSources(ctx context.Context, o options, w io.Writer) error {
 }
 
 func verifySource(ctx context.Context, s pinnedSource, cache string, download bool) (int, error) {
+	if len(s.Artifacts) == 0 {
+		return 0, errors.New("no pinned source artifacts")
+	}
+
 	repository, err := pinnedRepository(s)
 	if err != nil {
 		return 0, err
@@ -178,7 +187,16 @@ func pinnedRepository(s pinnedSource) (*url.URL, error) {
 }
 
 func verifyCachedArtifact(ctx context.Context, id, cache string, item sourceArtifact, download bool) error {
-	path := filepath.Join(cache, item.SHA256)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	directory, err := rootfs.Resolve(cache)
+	if err != nil {
+		return err
+	}
+
+	path := filepath.Join(directory, item.SHA256)
 	data, readErr := readCachedSource(path, item.Bytes)
 
 	missing := errors.Is(readErr, os.ErrNotExist)
@@ -195,29 +213,43 @@ func verifyCachedArtifact(ctx context.Context, id, cache string, item sourceArti
 	}
 
 	if missing && download {
-		if err := os.WriteFile(path, data, privateFileMode); err != nil {
+		root, err := os.OpenRoot(directory)
+		if err != nil {
 			return err
 		}
+		defer func() { _ = root.Close() }()
+
+		file, err := root.OpenFile(item.SHA256, os.O_WRONLY|os.O_CREATE|os.O_EXCL, privateFileMode)
+		if err != nil {
+			return err
+		}
+
+		_, err = file.Write(data)
+
+		return errors.Join(err, file.Close())
 	}
 
 	return nil
 }
 
 func readCachedSource(path string, size int) ([]byte, error) {
-	info, err := os.Stat(path)
+	root, err := rootfs.Open(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
 
-	if !info.Mode().IsRegular() || info.Size() != int64(size) {
-		return nil, errors.New("cached source size differs from the pinned regular file")
-	}
+	defer func() { _ = root.Close() }()
 
-	file, err := os.Open(path) //nolint:gosec // G304: the filename is a validated SHA-256 inside the explicitly selected cache.
+	file, err := root.Open(filepath.Base(path))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
+
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(size) {
+		return nil, errors.New("cached source size differs from the pinned regular file")
+	}
 
 	return io.ReadAll(io.LimitReader(file, int64(size)+1))
 }

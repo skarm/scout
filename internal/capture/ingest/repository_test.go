@@ -1,6 +1,8 @@
 package ingest_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,25 @@ import (
 	"github.com/skarm/scout/internal/capture/ingest"
 	"github.com/skarm/scout/report"
 )
+
+func TestRepositoryCancellationDuringFinalSelection(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("instructions"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []string{report.RepositoryScopeActivation, report.RepositoryScopeFull} {
+		ctx, cancel := context.WithCancel(t.Context())
+		r := &report.Repository{Scope: scope}
+		snap, err := ingest.ReadRepository(ctx, root, report.DefaultCaptureLimits(), r, func(artifact.File, []string) []string {
+			cancel()
+			return nil
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) || snap.Complete() || !r.Enumerated || len(snap.Files()) != 1 {
+			t.Errorf("%s: snapshot=%+v enumerated=%v err=%v", scope, snap.Metadata(), r.Enumerated, err)
+		}
+	}
+}
 
 func TestRepositorySelectionUsesOnlyIndexedFiles(t *testing.T) {
 	root := t.TempDir()

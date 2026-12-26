@@ -29,7 +29,7 @@ func (f *repoFile) config(root *jsonconfig.Node) {
 
 	if hooks := root.Get(fieldHooks); hooks != nil && hooks.Kind != jsonconfig.KindString {
 		enabled := hooks.Get("enabled")
-		f.hooksConfig(hooks, root.GetOrEmpty("disableAllHooks").Bool || enabled != nil && !enabled.Bool)
+		f.hooksConfig(hooks, root.GetOrEmpty("disableAllHooks").Bool || enabled != nil && enabled.Kind == jsonconfig.KindBool && !enabled.Bool)
 	}
 
 	for _, key := range []string{"permissions", "approval_policy", "sandbox_mode", "allowedTools", "tools", "permission"} {
@@ -243,7 +243,7 @@ func (f *repoFile) task(t, defaults *jsonconfig.Node, base string) {
 		event, condition = "folderOpen", "workspace_trust_and_automatic_tasks"
 	}
 
-	f.selector = t.GetOrEmpty("label").String
+	f.selector, _ = t.Get("label").Text()
 	i := f.entry(t, report.ComponentTask, event, condition, event != "manual")
 	f.selector = ""
 
@@ -267,19 +267,7 @@ func (f *repoFile) task(t, defaults *jsonconfig.Node, base string) {
 		}
 	}
 
-	label := f.name + "\x00" + t.GetOrEmpty("label").String
-	if _, exists := f.labels[label]; exists {
-		f.labels[label] = -1
-		f.gap(i, "ambiguous_label")
-	} else {
-		f.labels[label] = i
-	}
-
-	if dep := t.Get("dependsOn"); dep != nil {
-		for _, v := range repoList(dep) {
-			f.link(i, f.name+"\x00"+v.String, report.RelationDependsOn, "task_label")
-		}
-	}
+	f.taskLinks(i, t)
 
 	typ := t.GetOrEmpty(fieldType).String
 	if typ != "" && typ != "shell" && typ != "process" {
@@ -291,6 +279,34 @@ func (f *repoFile) task(t, defaults *jsonconfig.Node, base string) {
 	}
 
 	f.taskCommands(t, defaults, base, i)
+}
+
+func (f *repoFile) taskLinks(i int, t *jsonconfig.Node) {
+	name, ok := t.Get("label").Text()
+	label := f.name + "\x00" + name
+	_, exists := f.labels[label]
+
+	if !ok || name == "" {
+		if t.Get("label") != nil {
+			f.gap(i, "invalid_task_label")
+		}
+	} else if exists {
+		f.labels[label] = -1
+		f.gap(i, "ambiguous_label")
+	} else {
+		f.labels[label] = i
+	}
+
+	if dep := t.Get("dependsOn"); dep != nil {
+		for _, v := range repoList(dep) {
+			if v.Kind != jsonconfig.KindString || v.String == "" {
+				f.gap(i, "invalid_task_dependency")
+				continue
+			}
+
+			f.link(i, f.name+"\x00"+v.String, report.RelationDependsOn, "task_label")
+		}
+	}
 }
 
 func (f *repoFile) taskCommands(t, defaults *jsonconfig.Node, base string, i int) {
@@ -313,6 +329,11 @@ func (f *repoFile) taskCommands(t, defaults *jsonconfig.Node, base string, i int
 			continue
 		}
 
+		if cmd.Kind != jsonconfig.KindString {
+			f.gap(i, "invalid_task_command")
+			continue
+		}
+
 		args := cmp.Or(variant.Get(fieldArgs), t.Get(fieldArgs))
 		cwd := cmp.Or(variant.Get("options").Get("cwd"), taskDir, platformDir, commonDir)
 
@@ -327,6 +348,11 @@ func (f *repoFile) taskCommands(t, defaults *jsonconfig.Node, base string, i int
 
 func (f *repoFile) cwd(i int, base string, n *jsonconfig.Node) string {
 	f.workspaceBase = base
+	if n != nil && n.Kind != jsonconfig.KindString {
+		f.gap(i, "unknown_working_directory")
+		return ""
+	}
+
 	if base == "" {
 		if n != nil {
 			if dir, ok := f.namedWorkspaceDirectory(n.String); ok {
@@ -409,6 +435,11 @@ func (f *repoFile) container(root *jsonconfig.Node) {
 
 		for _, v := range repoList(n) {
 			i := f.entry(v, componentContainerBuild, "create", "local_configuration_only", true)
+			if v.Kind != jsonconfig.KindString {
+				f.gap(i, "invalid_build_path")
+				continue
+			}
+
 			f.local(i, path.Dir(f.name), v.String, "data", "build_configuration")
 		}
 	}
@@ -434,10 +465,14 @@ func (f *repoFile) lifecycle(key string, v *jsonconfig.Node) {
 	}
 
 	i := f.entry(v, kind, key, "container_lifecycle", true)
-	if v.Kind == jsonconfig.KindArray {
+
+	switch v.Kind {
+	case jsonconfig.KindArray:
 		f.argv(i, f.root, repoWords(v))
-	} else {
+	case jsonconfig.KindString:
 		f.command(i, f.root, v.String, nil)
+	default:
+		f.gap(i, "invalid_lifecycle_command")
 	}
 }
 
@@ -480,9 +515,12 @@ func (f *repoFile) serverCommand(i int, cmd, server *jsonconfig.Node) {
 		return
 	}
 
-	if cmd.Kind == jsonconfig.KindArray {
+	switch cmd.Kind {
+	case jsonconfig.KindArray:
 		f.argv(i, base, repoWords(cmd))
-	} else {
+	case jsonconfig.KindString:
 		f.command(i, base, cmd.String, server.Get(fieldArgs))
+	default:
+		f.gap(i, "unsupported_server")
 	}
 }

@@ -637,12 +637,28 @@ func (r captureInput) Read(p []byte) (int, error) {
 		return 0, err
 	}
 
-	n, err := r.input.ReadContext(r.ctx, p)
+	n, err := r.readContext(p)
+	if n < 0 || n > len(p) {
+		n, err = 0, errors.New("input reader returned an invalid byte count")
+	}
+
 	if stopped := r.ctx.Err(); stopped != nil {
 		return n, stopped
 	}
 
 	return n, err
+}
+
+// Only the caller's callback runs under recovery. A panic here would otherwise
+// escape the target worker and could not be recovered by the caller of Scan.
+func (r captureInput) readContext(p []byte) (n int, err error) {
+	defer func() {
+		if recover() != nil {
+			n, err = 0, errors.New("input reader panicked")
+		}
+	}()
+
+	return r.input.ReadContext(r.ctx, p)
 }
 
 func captureRemote(ctx context.Context, target Target, options Options) (artifact.Snapshot, *fetch.Provenance, error) {

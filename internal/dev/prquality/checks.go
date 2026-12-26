@@ -168,15 +168,15 @@ func (options *goTestOptions) apply(cmd *testCommand, name, value string, inline
 	case "short":
 		clearGoFilter(cmd, "-short")
 
-		if value != "false" && value != "0" {
+		if goBoolEnabled(value) {
 			cmd.filters = append(cmd.filters, "-short")
 		}
 	case "race":
-		cmd.race = value != "false" && value != "0"
+		cmd.race = goBoolEnabled(value)
 	case "c":
-		options.compileOnly = value != "false" && value != "0"
+		options.compileOnly = goBoolEnabled(value)
 	case "n":
-		options.dryRun = value != "false" && value != "0"
+		options.dryRun = goBoolEnabled(value)
 	case "count":
 		count, err := strconv.ParseInt(optionValue(value, inline, args, index), 0, strconv.IntSize)
 		options.zeroRuns = err == nil && count <= 0
@@ -205,6 +205,13 @@ func (options *goTestOptions) apply(cmd *testCommand, name, value string, inline
 	}
 
 	return true
+}
+
+func goBoolEnabled(value string) bool {
+	// A bare flag is true. Preserve the prior conservative handling of
+	// nonliteral values that can only be resolved when the command runs.
+	enabled, err := strconv.ParseBool(value)
+	return err != nil || enabled
 }
 
 func optionValue(value string, inline bool, args []shellWord, index *int) string {

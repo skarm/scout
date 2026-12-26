@@ -158,7 +158,7 @@ func TestDestructiveStatementAfterLexicalWhitespaceRetainsEvidence(t *testing.T)
 	}
 }
 
-func TestCTELockingClausesDoNotReportDataModification(t *testing.T) {
+func TestCTEModificationScopeAndLockingClauses(t *testing.T) {
 	for _, tc := range []struct {
 		name, statement string
 		want            int
@@ -168,6 +168,12 @@ func TestCTELockingClausesDoNotReportDataModification(t *testing.T) {
 		{name: "main update", statement: "WITH ids AS (SELECT 1 AS id) UPDATE inventory SET status = 'ready'", want: 1},
 		{name: "nested update", statement: "WITH entries AS (UPDATE inventory SET status = 'ready' RETURNING id) SELECT * FROM entries", want: 1},
 		{name: "nested delete", statement: "WITH entries AS (DELETE FROM sample_items RETURNING id) SELECT * FROM entries", want: 1},
+		{name: "scoped main update", statement: "WITH ids AS (SELECT 1 AS id) UPDATE inventory SET status = 'ready' WHERE id IN (SELECT id FROM ids)", want: 0},
+		{name: "scoped nested delete", statement: "WITH entries AS (DELETE FROM sample_items WHERE id = 1 RETURNING id) SELECT * FROM entries", want: 0},
+		{name: "both scoped", statement: "WITH a AS (UPDATE t SET v=1 WHERE id=2 RETURNING id) DELETE FROM u WHERE id IN (SELECT id FROM a)", want: 0},
+		{name: "main scope only", statement: "WITH a AS (DELETE FROM t RETURNING id) UPDATE u SET v=1 WHERE id IN (SELECT id FROM a)", want: 1},
+		{name: "first scoped only", statement: "WITH a AS (DELETE FROM t WHERE id=1 RETURNING id), b AS (DELETE FROM u RETURNING id) SELECT * FROM b", want: 1},
+		{name: "subquery scope only", statement: "WITH a AS (SELECT 1) UPDATE t SET v=(SELECT count(*) FROM u WHERE id=1)", want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := document.Prepare(t.Context(), artifact.NewFile("transaction.sql", []byte(tc.statement+";"), false))
@@ -217,6 +223,10 @@ func TestStatementTokenRoles(t *testing.T) {
 		{"SQL001", "WITH a AS (SELECT 1 AS delete) SELECT * FROM a;", 0},
 		{"SQL001", "WITH a AS (SELECT 1), b AS MATERIALIZED (DELETE FROM t RETURNING id) SELECT * FROM b;", 1},
 		{"SQL002", "CREATE TABLE books (superuser BOOLEAN);", 0},
+		{"SQL002", "SET row_security = off;", 0},
+		{"SQL002", "SET LOCAL row_security TO 'off';", 0},
+		{"SQL002", "ALTER TABLE books DISABLE ROW LEVEL SECURITY;", 1},
+		{"SQL002", "ALTER TABLE books ENABLE ROW LEVEL SECURITY;", 0},
 		{"SQL002", "ALTER ROLE reader WITH SUPERUSER;", 1},
 		{"SQL002", "ALTER ROLE reader RENAME TO superuser;", 0},
 		{"SQL002", "ALTER USER reader SET search_path = bypassrls;", 0},

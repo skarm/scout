@@ -19,7 +19,7 @@ type (
 		base     string
 		paths    *jsonconfig.Node
 		origin   string
-		origins  map[string]string
+		origins  map[string]location
 		settings map[string]*jsonconfig.Node
 	}
 )
@@ -95,12 +95,18 @@ func Build(ctx context.Context, docs []document.File, addresses map[string]locat
 }
 
 func (x *Index) gap(l location, n *jsonconfig.Node, reason string) {
-	x.incomplete[l] = true
+	x.gapAt(l, l, n, reason)
+}
+
+// An inherited setting affects the consuming project, but its span belongs
+// to the file where the setting was declared.
+func (x *Index) gapAt(project, origin location, n *jsonconfig.Node, reason string) {
+	x.incomplete[project] = true
 	if x.assessment == nil {
 		return
 	}
 
-	g := report.AnalysisGap{Area: "resolution", Check: "tsconfig", Path: x.files[l], Reason: reason}
+	g := report.AnalysisGap{Area: "resolution", Check: "tsconfig", Path: x.files[origin], Reason: reason}
 	if n != nil {
 		g.Start = n.Span.Start
 		g.End = n.Span.End
@@ -133,7 +139,7 @@ func (x *Index) resolve(l location, depth int) options {
 	x.pending[l] = true
 	defer delete(x.pending, l)
 
-	v := options{origins: map[string]string{}, settings: map[string]*jsonconfig.Node{}}
+	v := options{origins: map[string]location{}, settings: map[string]*jsonconfig.Node{}}
 	x.parents(l, root.Get("extends"), depth, &v)
 	x.apply(l, root, &v)
 
@@ -189,7 +195,7 @@ func (x *Index) apply(l location, root *jsonconfig.Node, v *options) {
 		for _, key := range []string{"rootDir", "outDir", "module", "moduleResolution", "noEmit", "emitDeclarationOnly", "allowJs"} {
 			if node := opt.Get(key); node != nil {
 				v.settings[key] = node
-				v.origins[key] = dir
+				v.origins[key] = l
 			}
 		}
 	}
@@ -197,14 +203,18 @@ func (x *Index) apply(l location, root *jsonconfig.Node, v *options) {
 	for _, key := range []string{"include", "exclude", "files"} {
 		if node := root.Get(key); node != nil {
 			v.settings[key] = node
-			v.origins[key] = dir
+			v.origins[key] = l
 		}
 	}
 }
 
 func (x *Index) spend(l location, n *jsonconfig.Node) bool {
+	return x.spendAt(l, l, n)
+}
+
+func (x *Index) spendAt(project, origin location, n *jsonconfig.Node) bool {
 	if x.budget <= 0 {
-		x.gap(l, n, "config_budget")
+		x.gapAt(project, origin, n, "config_budget")
 		return false
 	}
 

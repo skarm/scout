@@ -129,3 +129,23 @@ func TestHTTPInitializationDiscardsUnpublishedSession(t *testing.T) {
 type closedHTTPResponse struct{ http.ResponseWriter }
 
 func (closedHTTPResponse) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestHTTPTokenHeaderBytes(t *testing.T) {
+	for n := range 256 {
+		opts := DefaultOptions()
+		opts.HTTPToken = strings.Repeat("x", 31) + string([]byte{byte(n)})
+		want := n > 0x20 && n != 0x7f
+		if err := opts.validate(); (err == nil) != want {
+			t.Errorf("last byte 0x%02x: valid = %t, want %t", n, err == nil, want)
+		}
+	}
+
+	for _, length := range []int{0, 31, 32, 512, 513} {
+		opts := DefaultOptions()
+		opts.HTTPToken = strings.Repeat("x", length)
+		want := length == 0 || length == 32 || length == 512
+		if err := opts.validate(); (err == nil) != want {
+			t.Errorf("length %d: valid = %t, want %t", length, err == nil, want)
+		}
+	}
+}

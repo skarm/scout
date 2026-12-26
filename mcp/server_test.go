@@ -1196,3 +1196,40 @@ func TestNamedTargetsPreserveSymlinkParents(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPRejectsAmbiguousAdmissionHeaders(t *testing.T) {
+	o := mcp.DefaultOptions()
+	o.HTTPToken = strings.Repeat("T", 40)
+	o.AllowedOrigins = []string{"https://client.example"}
+	handler, err := newServer(t, o).HTTPHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		field, extra string
+		want         int
+	}{
+		{"", "", http.StatusOK},
+		{"Authorization", "Bearer other", http.StatusUnauthorized},
+		{"Origin", "https://other.example", http.StatusForbidden},
+		{"Content-Type", "text/plain", http.StatusUnsupportedMediaType},
+		{"Mcp-Protocol-Version", "other", http.StatusBadRequest},
+		{"Mcp-Session-Id", "other", http.StatusBadRequest},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(initMessage))
+		req.Header.Set("Authorization", "Bearer "+o.HTTPToken)
+		req.Header.Set("Origin", o.AllowedOrigins[0])
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Mcp-Protocol-Version", mcp.ProtocolVersion)
+		req.Header.Set("Mcp-Session-Id", "")
+		if tc.field != "" {
+			req.Header.Add(tc.field, tc.extra)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.want || (w.Header().Get("Mcp-Session-Id") != "") != (tc.want == http.StatusOK) {
+			t.Errorf("additional %q field: status %d, want %d with session only on success", tc.field, w.Code, tc.want)
+		}
+	}
+}

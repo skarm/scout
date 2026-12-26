@@ -78,7 +78,9 @@ func (r Record) approvable() bool {
 }
 
 func (r Record) Approve(expected string, fresh Record) (Record, error) {
-	if r.Approved || !r.approvable() || expected != r.Digest || fresh.Digest != expected {
+	// Records contain mutable slices. Recheck both snapshots at the point of approval.
+	if r.Approved || !r.approvable() || expected != r.Digest || fresh.Digest != expected ||
+		r.checksum() != expected || fresh.checksum() != expected {
 		return Record{}, errors.New("candidate changed, incomplete, blocked or has independent review obligations")
 	}
 

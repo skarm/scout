@@ -475,3 +475,26 @@ func payload() []byte {
 }
 
 func expectedPrompt(mode string) string { p, _ := review.PromptForMode(mode); return p }
+
+func TestErrorCodeRejectsNilTransportError(t *testing.T) {
+	var err *review.TransportError
+	if code := review.ErrorCode(err); code != "provider_failed" {
+		t.Fatalf("unexpected nil transport error code %q", code)
+	}
+}
+
+func TestHTTPRejectsMultipleContentTypes(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Add("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, apiEnvelope("{}"))
+	}))
+	defer s.Close()
+	provider, err := review.NewHTTP(httpOptions(s.URL + "/api"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Complete(t.Context(), payload()); review.ErrorCode(err) != "transport_content_type" {
+		t.Fatalf("expected rejection of conflicting content types, got %v", err)
+	}
+}

@@ -66,6 +66,16 @@ func appendDecl(out *report.DependencyReport, doc document.File, u *document.Uni
 		return false
 	}
 
+	if eco == report.EcosystemPyPI {
+		// Unicode lowercasing can turn a non-ASCII name into an unrelated
+		// valid package (for example, the Kelvin sign becomes "k").
+		if !pythonDependencyName(name) {
+			return false
+		}
+
+		name = normalizePyPIName(name)
+	}
+
 	if !(textmatch.Token(name, maxDependencyNameBytes, "@/_.-") && (textmatch.Alnum(name[0]) || name[0] == '@')) || len(version) > maxDependencyVersionBytes {
 		return false
 	}
@@ -298,7 +308,7 @@ func collectPipfileLock(ctx context.Context, root *jsonconfig.Node, add dependen
 				kind = report.VersionExactLockfile
 			}
 
-			add(report.EcosystemPyPI, normalizePyPIName(m.Key), v, kind, m.Value, declaration{
+			add(report.EcosystemPyPI, m.Key, v, kind, m.Value, declaration{
 				section: "pipfile-lock", group: category.Key, spec: indexes.lockSpec(m.Value, v),
 			})
 		}
@@ -469,22 +479,22 @@ func collectRequirements(ctx context.Context, doc document.File, out *report.Dep
 		Path:          doc.Artifact().Metadata().Path,
 		Status:        report.OutcomeCompleted,
 		Parser:        "pep508-constrained-lines",
-		ParserVersion: "2",
+		ParserVersion: "3",
 	})
 	raw := doc.Artifact().Content()
 
 	publicSource := requirementsPublicSource(ctx, raw)
-	for span, s := range RequirementLines(raw) {
+	for span, s := range requirementLines(raw, false) {
 		if ctx.Err() != nil {
 			out.Manifests[mi].Status = report.OutcomeCancelled
 			return
 		}
 
-		if s == "" || strings.HasPrefix(s, "#") {
+		if s == "" {
 			continue
 		}
 
-		parsed := parseRequirementLine(s)
+		parsed := parseRequirementLine(s, raw[span.Start:span.End])
 		if parsed.partial {
 			out.Manifests[mi].Status = report.OutcomePartial
 		}
@@ -503,32 +513,31 @@ func collectRequirements(ctx context.Context, doc document.File, out *report.Dep
 			out.Manifests[mi].Status = report.OutcomePartial
 		}
 
-		if !appendDecl(out, doc, nil, report.EcosystemPyPI, normalizePyPIName(pkg), v, kind, span, declaration{section: "requirements", spec: requirementSpec(s, pkg)}) {
+		if !appendDecl(out, doc, nil, report.EcosystemPyPI, pkg, v, kind, span, declaration{section: "requirements", spec: requirementSpec(s, pkg)}) {
 			out.Manifests[mi].Status = report.OutcomePartial
 			return
 		}
 	}
 }
 
-func parseRequirementLine(s string) requirementDeclaration {
-	if strings.HasPrefix(s, "-") || strings.Contains(s, "\\") {
+func parseRequirementLine(s, physical string) requirementDeclaration {
+	if strings.HasPrefix(s, "-") || strings.Contains(physical, "\\") {
 		return requirementDeclaration{partial: true, skip: true}
 	}
 
 	parts := requirement.FindStringSubmatch(s)
-	if parts == nil {
+	if parts == nil || !pythonDependencyName(parts[1]) {
 		return requirementDeclaration{partial: true, skip: true}
 	}
 
-	suffix := strings.TrimSpace(s[len(parts[0]):])
-	comment := strings.HasPrefix(suffix, "#")
+	partial := len(parts[0]) != len(s)
 
 	kind := report.VersionUnresolved
-	if parts[2] == "==" && exactPyVersion.MatchString(parts[3]) && (suffix == "" || comment) {
+	if parts[2] == "==" && exactPyVersion.MatchString(parts[3]) && !partial {
 		kind = report.VersionExactDeclaration
 	}
 
-	return requirementDeclaration{name: parts[1], version: parts[3], kind: kind, partial: suffix != "" && !comment}
+	return requirementDeclaration{name: parts[1], version: parts[3], kind: kind, partial: partial}
 }
 
 // A different registry/source may serve different bytes for the same name/version.
@@ -578,9 +587,5 @@ func requirementSpec(line, name string) string {
 }
 
 func compactRequirementHead(s string) string {
-	if i := strings.IndexByte(s, '#'); i >= 0 {
-		s = s[:i]
-	}
-
 	return requirementSpacing.ReplaceAllString(strings.TrimSpace(s), "$1")
 }

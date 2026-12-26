@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/skarm/scout/internal/capture/rootfs"
 )
 
 const (
@@ -117,7 +119,16 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 		return opts, fmt.Errorf("--output and --cc are required; --rounds must be 1..%d", maxLifecycleRounds)
 	}
 
-	output, err := filepath.Abs(opts.output)
+	if opts.adapter != "" {
+		path, err := rootfs.ResolveParent(opts.adapter)
+		if err != nil {
+			return options{}, err
+		}
+
+		opts.adapter = path
+	}
+
+	output, err := rootfs.AbsoluteTarget(opts.output)
 	opts.output = output
 
 	return opts, err
@@ -155,12 +166,7 @@ func makePlan(ctx context.Context, root string, opts options) (buildPlan, error)
 	flags := []string{"-std=c11", "-D_POSIX_C_SOURCE=200112L", "-D_DEFAULT_SOURCE", "-g", "-O1", "-fno-omit-frame-pointer", "-pthread"}
 
 	if opts.adapter != "" {
-		path, err := filepath.Abs(opts.adapter)
-		if err != nil {
-			return plan, err
-		}
-
-		flags = append(flags, "-DSCOUT_TREEPARSE_ADAPTER="+strconv.Quote(path))
+		flags = append(flags, "-DSCOUT_TREEPARSE_ADAPTER="+strconv.Quote(opts.adapter))
 	}
 
 	if opts.sanitizer != "none" {
@@ -172,8 +178,8 @@ func makePlan(ctx context.Context, root string, opts options) (buildPlan, error)
 		flags = append(flags, sanitizer, "-fno-sanitize-recover=all")
 	}
 
-	build := opts.output + "-objects"
-	if err := os.MkdirAll(build, 0o700); err != nil {
+	build, err := objectDirectory(opts.output)
+	if err != nil {
 		return plan, err
 	}
 
@@ -196,6 +202,16 @@ func makePlan(ctx context.Context, root string, opts options) (buildPlan, error)
 	plan.Commands = append(plan.Commands, append(link, "-o", opts.output))
 
 	return plan, nil
+}
+
+func objectDirectory(output string) (string, error) {
+	build := output + "-objects"
+	if err := os.MkdirAll(build, 0o700); err != nil {
+		return "", err
+	}
+
+	// Resolve only after creation, before filepath.Join cleans parent traversals.
+	return rootfs.Resolve(build)
 }
 
 func query(ctx context.Context, name string, args ...string) (string, error) {

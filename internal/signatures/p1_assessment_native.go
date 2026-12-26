@@ -12,7 +12,8 @@ import (
 )
 
 func (s nativeSource) assessP1Rule(rule string, patterns []yrx.Pattern) (report.Severity, bool, bool, error) {
-	if len(s.p1RequiredPatterns(rule, patterns)) > 0 {
+	required, limited := s.p1RequiredPatterns(rule, patterns)
+	if len(required) > 0 {
 		return report.High, true, false, nil
 	}
 
@@ -53,12 +54,12 @@ func (s nativeSource) assessP1Rule(rule string, patterns []yrx.Pattern) (report.
 		}
 	}
 
-	return severity, eligible, false, nil
+	return severity, eligible, limited, nil
 }
 
 // Complete structural combinations stay visible across padding and declaration
 // reordering. Proximity only improves the witness; it never exempts a full chain.
-func (s nativeSource) p1RequiredPatterns(rule string, patterns []yrx.Pattern) []string {
+func (s nativeSource) p1RequiredPatterns(rule string, patterns []yrx.Pattern) ([]string, bool) {
 	var groups [][]string
 
 	switch rule {
@@ -73,11 +74,13 @@ func (s nativeSource) p1RequiredPatterns(rule string, patterns []yrx.Pattern) []
 	case c2FrameworkRule:
 		groups = [][]string{{"$config_type", "$config_server", "$config_public", "$config_watermark"}}
 	default:
-		return nil
+		return nil, false
 	}
 
+	limited := false
+
 	for _, group := range groups {
-		found := 0
+		possible, unresolved := 0, false
 
 		for _, name := range group {
 			for _, pattern := range patterns {
@@ -85,30 +88,59 @@ func (s nativeSource) p1RequiredPatterns(rule string, patterns []yrx.Pattern) []
 					continue
 				}
 
-				if _, ok := s.p1PatternWitness(pattern); ok {
-					found++
+				if _, ok, exhausted := s.p1PatternWitness(pattern); ok || exhausted {
+					possible++
+					unresolved = unresolved || exhausted
+
 					break
 				}
 			}
 		}
 
-		if found == len(group) {
-			return group
+		// A missing member rules out this alternative without further work.
+		if possible == len(group) {
+			if !unresolved {
+				return group, false
+			}
+
+			limited = true
 		}
 	}
 
-	return nil
+	return nil, limited
 }
 
 func (s nativeSource) seedP1Evidence(rule string, patterns []yrx.Pattern, collector *nativeSpanCollector) error {
-	names := append(s.p1RequiredPatterns(rule, patterns), ciscoRequiredPatterns(rule, patterns)...)
+	if rule == webhookRule {
+		// Reserve one witness per required role before repeated sources fill the budget.
+		seen := make(map[string]bool)
+
+		for _, pattern := range patterns {
+			role := patternRole(rule, pattern.Identifier())
+			if role == "" || seen[role] || len(pattern.Matches()) == 0 {
+				continue
+			}
+
+			if _, err := collector.add(s, rule, pattern.Identifier(), pattern.Matches()[0]); err != nil {
+				return err
+			}
+
+			seen[role] = true
+		}
+
+		return nil
+	}
+
+	names, _ := s.p1RequiredPatterns(rule, patterns)
+	names = append(names, ciscoRequiredPatterns(rule, patterns)...)
+
 	for _, name := range names {
 		for _, pattern := range patterns {
 			if pattern.Identifier() != name {
 				continue
 			}
 
-			index, ok := s.p1PatternWitness(pattern)
+			index, ok, _ := s.p1PatternWitness(pattern)
 			if !ok {
 				continue
 			}
@@ -123,24 +155,24 @@ func (s nativeSource) seedP1Evidence(rule string, patterns []yrx.Pattern, collec
 	return nil
 }
 
-func (s nativeSource) p1PatternWitness(pattern yrx.Pattern) (int, bool) {
+func (s nativeSource) p1PatternWitness(pattern yrx.Pattern) (index int, found, limited bool) {
 	hits := pattern.Matches()
 	if pattern.Identifier() != pythonSocketStreamPattern && pattern.Identifier() != pythonShellAliasPattern {
-		return 0, len(hits) > 0
+		return 0, len(hits) > 0, false
 	}
 
 	for i, hit := range hits {
 		if i >= maxNativeAssessedMatches {
-			break
+			return 0, false, true
 		}
 
 		span, err := s.span(hit)
 		if err == nil && s.acceptsInstance(multilineShellRule, pattern.Identifier(), span) {
-			return i, true
+			return i, true, false
 		}
 	}
 
-	return 0, false
+	return 0, false, false
 }
 
 func ciscoRequiredPatterns(rule string, patterns []yrx.Pattern) []string {

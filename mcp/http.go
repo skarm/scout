@@ -192,15 +192,19 @@ func (s *Server) authorizeHTTP(r *http.Request) (int, string) {
 	scheme, token, ok := strings.Cut(r.Header.Get(netpolicy.HeaderAuthorization), " ")
 
 	token = strings.TrimLeft(token, " ")
-	if !ok || !strings.EqualFold(scheme, netpolicy.BearerScheme) || subtle.ConstantTimeCompare([]byte(token), []byte(s.options.HTTPToken)) != 1 {
+	if len(r.Header.Values(netpolicy.HeaderAuthorization)) != 1 || !ok || !strings.EqualFold(scheme, netpolicy.BearerScheme) || subtle.ConstantTimeCompare([]byte(token), []byte(s.options.HTTPToken)) != 1 {
 		return http.StatusUnauthorized, "unauthorized"
 	}
 
-	if origin := r.Header.Get(headerOrigin); origin != "" && !s.allowedOrigin(origin) {
+	if origins := r.Header.Values(headerOrigin); len(origins) > 1 || len(origins) == 1 && (origins[0] == "" || !s.allowedOrigin(origins[0])) {
 		return http.StatusForbidden, "origin rejected"
 	}
 
-	if version := r.Header.Get(headerMCPProtocolVersion); version != "" && version != ProtocolVersion {
+	if len(r.Header.Values(headerMCPSessionID)) > 1 {
+		return http.StatusBadRequest, "ambiguous session ID"
+	}
+
+	if version := r.Header.Get(headerMCPProtocolVersion); len(r.Header.Values(headerMCPProtocolVersion)) > 1 || version != "" && version != ProtocolVersion {
 		return http.StatusBadRequest, "unsupported protocol version"
 	}
 
@@ -252,7 +256,7 @@ func cancelSession(sess *session) {
 
 func decodeHTTP(w http.ResponseWriter, r *http.Request) (request, bool) {
 	mediaType, _, mediaErr := mime.ParseMediaType(r.Header.Get(netpolicy.HeaderContentType))
-	if mediaErr != nil || mediaType != netpolicy.JSONMediaType {
+	if len(r.Header.Values(netpolicy.HeaderContentType)) != 1 || mediaErr != nil || mediaType != netpolicy.JSONMediaType {
 		http.Error(w, "JSON content type required", http.StatusUnsupportedMediaType)
 		return request{}, false
 	}

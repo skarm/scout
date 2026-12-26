@@ -286,3 +286,61 @@ func TestVisibleFrontmatterUsesPhysicalDelimiters(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderedTemplateLimit(t *testing.T) {
+	rule := rendertext.Rules()[1]
+	for _, tc := range []struct {
+		name, tail string
+		want       int
+		limited    bool
+	}{
+		{"exact", strings.Repeat("${x}", 128), 0, false},
+		{"last", strings.Repeat("${x}", 127) + "${API_KEY}", 1, false},
+		{"overflow", strings.Repeat("${x}", 128) + "${API_KEY}", 0, true},
+	} {
+		for _, carrier := range []string{"[link](HtTpS://example.invalid/" + tc.tail + ")", "<img src='https://example.invalid/" + tc.tail + "'>"} {
+			doc := document.Prepare(t.Context(), artifact.NewFile("README.md", []byte(carrier), false))
+			got, err := rule.Find(t.Context(), doc, 8)
+			if len(got.Matches) != tc.want || got.Truncated || (err != nil) != tc.limited {
+				t.Errorf("%s %q: result=%+v err=%v", tc.name, carrier[:5], got, err)
+			}
+		}
+	}
+}
+
+func TestRepeatedURLAttributeEvidence(t *testing.T) {
+	const prefix = "<img "
+	const attrs = "src='https://example.invalid/' alt='text' SRC='other' src='${API_KEY}'"
+	text := prefix + attrs + ">"
+	doc := document.Prepare(t.Context(), artifact.NewFile("README.md", []byte(text), false))
+	for _, rule := range rendertext.Rules() {
+		if rule.Rule().ID != "RX001" {
+			continue
+		}
+		got, err := rule.Find(t.Context(), doc, 8)
+		if err != nil || got.Truncated || len(got.Matches) != 1 || got.Matches[0].Start != len(prefix) || got.Matches[0].End != len(prefix)+len(attrs) {
+			t.Fatalf("repeated attribute evidence: %+v, %v", got, err)
+		}
+		return
+	}
+	t.Fatal("RX001 missing")
+}
+
+func BenchmarkRenderAttributes(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{{"single", 1}, {"repeated", 900}} {
+		b.Run(tc.name, func(b *testing.B) {
+			text := "<img" + strings.Repeat(" src='x'", tc.count) + ">"
+			b.SetBytes(int64(len(text)))
+			b.ReportAllocs()
+			for b.Loop() {
+				got, err := rendertext.Visible(b.Context(), text)
+				if err != nil || got != text {
+					b.Fatal("changed visible output", err)
+				}
+			}
+		})
+	}
+}

@@ -86,13 +86,13 @@ func maintenanceFile(t *testing.T, root, name string, data []byte) string {
 	return path
 }
 
-func maintenanceJSON(t *testing.T, root, name string, value any) string {
+func maintenanceJSON(t *testing.T, root, name string, value any) {
 	t.Helper()
 	data, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return maintenanceFile(t, root, name, data)
+	maintenanceFile(t, root, name, data)
 }
 
 func sourceFixture() (pinnedSource, sourceArtifact, []byte) {

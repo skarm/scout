@@ -187,7 +187,7 @@ func importNames(f *ast.File, bindings gobind.Bindings) goScope {
 }
 
 func qualified(expr ast.Expr, imports goScope) (pkg, name string) {
-	selector, ok := expr.(*ast.SelectorExpr)
+	selector, ok := ast.Unparen(expr).(*ast.SelectorExpr)
 	if !ok {
 		return "", ""
 	}

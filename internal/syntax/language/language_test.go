@@ -1,6 +1,7 @@
 package language_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,6 +107,11 @@ func TestNodeShebangOnTypedSource(t *testing.T) {
 	if len(hints) == 0 || hints[0].Language != language.TypeScript {
 		t.Fatal(hints)
 	}
+
+	if !slices.Contains(hints, language.Hint{Language: language.TypeScript, Basis: "shebang"}) {
+		t.Errorf("missing Node shebang evidence on typed source: %+v", hints)
+	}
+
 	for _, hint := range hints {
 		if hint.Language == language.JavaScript {
 			t.Errorf("redundant JavaScript parser on typed source: %+v", hints)

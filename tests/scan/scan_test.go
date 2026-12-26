@@ -17,6 +17,15 @@ import (
 	"github.com/skarm/scout/report"
 )
 
+func marshalScanJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 func TestScanDecisions(t *testing.T) {
 	for _, tc := range []struct {
 		name, text, decision, complete string

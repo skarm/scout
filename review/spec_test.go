@@ -1,6 +1,7 @@
 package review_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/skarm/scout/review"
@@ -33,5 +34,46 @@ func TestProviderSpecBuildUsesOnlyExplicitEnvironmentNames(t *testing.T) {
 	}
 	if _, err := spec.Build(nil); err == nil {
 		t.Fatal("missing lookup silently discovered credentials")
+	}
+}
+
+func TestProviderHeaderCredentials(t *testing.T) {
+	chat := httpOptions("https://example.invalid/v1/chat/completions")
+	bedrock := review.MessagesOptions{
+		HTTPOptions:     httpOptions("https://example.invalid/model/fixture-model/invoke"),
+		Transport:       review.ProviderBedrock,
+		Region:          "us-east-1",
+		AccessKeyID:     "FIXTUREKEY",
+		SecretAccessKey: "fixture-secret",
+	}
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"", true},
+		{"a\tb", true},
+		{"a b", true},
+		{"a~b", true},
+		{"a\x80b", true},
+		{"a\x01b", false},
+		{"a\x1fb", false},
+		{"a\x7fb", false},
+		{"a\rb", false},
+		{strings.Repeat("x", 8192), true},
+		{strings.Repeat("x", 8193), false},
+	} {
+		chat.APIKey, bedrock.SessionToken = tc.value, tc.value
+		if _, err := review.NewHTTP(chat); (err == nil) != tc.valid {
+			t.Errorf("API key %q: %v, want valid=%t", tc.value, err, tc.valid)
+		}
+		if _, err := review.NewMessages(bedrock); (err == nil) != tc.valid {
+			t.Errorf("session token %q: %v, want valid=%t", tc.value, err, tc.valid)
+		}
+	}
+
+	bedrock.SessionToken = ""
+	bedrock.SecretAccessKey = "fixture\x7fsecret"
+	if _, err := review.NewMessages(bedrock); err != nil {
+		t.Errorf("header restrictions applied to the signing secret: %v", err)
 	}
 }

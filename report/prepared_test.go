@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"strings"
 	"testing"
 
 	"github.com/skarm/scout/report"
@@ -42,7 +41,7 @@ func TestPreparedComparisonRestoresOperationAfterJSONRoundTrip(t *testing.T) {
 		if err := prepared.Write(&roundTrip, format); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Index(roundTrip.String(), "Target 1:") > strings.Index(roundTrip.String(), "Target 0:") {
+		if !appearsBefore(roundTrip.String(), "Target 1:", "Target 0:") {
 			t.Errorf("%s moved the candidate after the previous version following JSON decoding", format)
 		}
 		if !bytes.Equal(original.Bytes(), roundTrip.Bytes()) {

@@ -110,13 +110,7 @@ var (
 var sourceHeredocProducers = stringSet("cat tee")
 
 //nolint:gochecknoglobals // Read-only rule and command classification tables are shared by scans.
-var (
-	sourceInputFD             = map[string]bool{"": true, "0": true}
-	sourceOutputFD            = map[string]bool{"": true, "1": true}
-	sourceInputOperators      = stringSet("< <&")
-	sourceOutputOperators     = stringSet("> >> >&")
-	sourceFileOutputOperators = stringSet("> >>")
-)
+var sourceFileOutputOperators = stringSet("> >> >| &> &>>")
 
 type shellSourceWalker struct {
 	ctx        context.Context
@@ -391,7 +385,7 @@ func (w *shellSourceWalker) sourceAssignments(command *shellsyntax.Command, dept
 		value, known := sourceWord(assignment.Value, w.variables)
 		observe(assignment.Name, value, known, assignment.Span)
 
-		if known && len(command.Words) == 0 && len(w.variables) < maxSourceVariables {
+		if known && len(command.Words) == 0 && canBindVariable(w.variables, assignment.Name, maxSourceVariables) {
 			w.variables[assignment.Name] = value
 		} else {
 			delete(w.variables, assignment.Name)
@@ -609,6 +603,17 @@ func sourceConfigProducer(command *shellsyntax.Command) (string, bool) {
 		return "", false
 	}
 
+	for _, word := range command.Words[1:] {
+		arg, literal := word.Literal()
+		if !literal || arg == "--" || !strings.HasPrefix(arg, "-") {
+			break
+		}
+
+		if arg == "--help" || arg == "--version" {
+			return "", false
+		}
+	}
+
 	return executable, executable != "cat" || sourceCatReadsStdin(command.Words[1:])
 }
 
@@ -638,7 +643,7 @@ func generatedShellInputs(command *shellsyntax.Command, text string, variables m
 
 	names := generatedConfigNames(command, executable, variables)
 
-	input, output := generatedRedirects(command)
+	input, output := generatedWriteDescriptors(command.Redirects, variables)
 	if input == nil || input.Body == nil {
 		return nil, false
 	}
@@ -675,6 +680,7 @@ func generatedShellInputs(command *shellsyntax.Command, text string, variables m
 
 func sourceCatReadsStdin(words []*shellsyntax.Word) bool {
 	stdin, operand := false, false
+	options := true
 
 	for _, word := range words {
 		value, literal := word.Literal()
@@ -682,11 +688,12 @@ func sourceCatReadsStdin(words []*shellsyntax.Word) bool {
 			return false
 		}
 
-		if value == "-" {
+		switch {
+		case options && value == "--":
+			options = false
+		case value == "-":
 			stdin = true
-		}
-
-		if value != "--" && !strings.HasPrefix(value, "-") {
+		case !options || !strings.HasPrefix(value, "-"):
 			operand = true
 		}
 	}
@@ -728,22 +735,6 @@ func generatedConfigName(value string) string {
 	}
 
 	return ""
-}
-
-func generatedRedirects(command *shellsyntax.Command) (*shellsyntax.Redirect, *shellsyntax.Redirect) {
-	var input, output *shellsyntax.Redirect
-
-	for _, redirect := range command.Redirects {
-		if sourceInputFD[redirect.FD] && (redirect.Body != nil || sourceInputOperators[redirect.Op]) {
-			input = redirect
-		}
-
-		if sourceOutputFD[redirect.FD] && sourceOutputOperators[redirect.Op] {
-			output = redirect
-		}
-	}
-
-	return input, output
 }
 
 func expandShellConfig(original string, vars map[string]string) (string, bool) {
@@ -789,6 +780,11 @@ func expandShellConfig(original string, vars map[string]string) (string, bool) {
 	}
 
 	return expanded.String(), true
+}
+
+func canBindVariable(variables map[string]string, name string, limit int) bool {
+	_, exists := variables[name]
+	return exists || len(variables) < limit
 }
 
 func sourceWord(word *shellsyntax.Word, variables map[string]string) (string, bool) {

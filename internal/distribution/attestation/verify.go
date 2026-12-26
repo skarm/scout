@@ -246,8 +246,9 @@ func validPredicate(statement *jsonconfig.Node) bool {
 		return false
 	}
 
+	// url.Parse lowercases the scheme, so compare it to the original prefix.
 	u, err := url.Parse(typ)
-	if err != nil || !u.IsAbs() || u.Scheme != strings.ToLower(u.Scheme) || u.Host != strings.ToLower(u.Host) {
+	if err != nil || !u.IsAbs() || !strings.HasPrefix(typ, u.Scheme+":") || u.Host != strings.ToLower(u.Host) {
 		return false
 	}
 

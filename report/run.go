@@ -288,7 +288,7 @@ func (d Document) scopeSuppressions() (Document, error) {
 		return d, nil
 	}
 
-	targets := make(map[string]map[string]struct{}, len(d.Evaluation.Suppressed))
+	targets := make(map[string]map[string]int, len(d.Evaluation.Suppressed))
 	for _, approval := range d.Evaluation.Suppressed {
 		targets[approval.FindingID] = nil
 	}
@@ -301,11 +301,11 @@ func (d Document) scopeSuppressions() (Document, error) {
 			}
 
 			if matched == nil {
-				matched = make(map[string]struct{})
+				matched = make(map[string]int)
 				targets[finding.ID] = matched
 			}
 
-			matched[target.ID] = struct{}{}
+			matched[target.ID]++
 		}
 	}
 
@@ -315,8 +315,8 @@ func (d Document) scopeSuppressions() (Document, error) {
 
 		matches := targets[approval.FindingID]
 		if approval.TargetID != "" {
-			if _, found := matches[approval.TargetID]; !found {
-				return Document{}, errors.New("suppression references an unknown target or finding")
+			if matches[approval.TargetID] != 1 {
+				return Document{}, errors.New("suppression references an unknown target or finding, or multiple occurrences")
 			}
 
 			continue
@@ -326,7 +326,11 @@ func (d Document) scopeSuppressions() (Document, error) {
 			return Document{}, errors.New("suppression requires an unambiguous target")
 		}
 
-		for id := range matches {
+		for id, count := range matches {
+			if count != 1 {
+				return Document{}, errors.New("suppression requires a unique finding")
+			}
+
 			approval.TargetID = id
 		}
 	}
@@ -635,6 +639,14 @@ func validateCompleteServices(r Analysis) error {
 		return errors.New("complete target contains incomplete dependency lookup")
 	}
 
+	if r.Vulnerabilities.Enabled {
+		for _, query := range r.Vulnerabilities.Queries {
+			if !AdvisoryQueryComplete(query.Status) {
+				return errors.New("complete target contains unfinished dependency query")
+			}
+		}
+	}
+
 	return validateCompleteSemantic(r.Semantic)
 }
 
@@ -648,7 +660,7 @@ func validateCompleteSignatures(signatures SignatureReport) error {
 	}
 
 	for _, outcome := range signatures.Outcomes {
-		if outcome.Status != OutcomeCompleted || outcome.Truncated {
+		if outcome.Status != OutcomeCompleted || outcome.Truncated || len(outcome.LimitReasons) != 0 {
 			return errors.New("complete target contains unfinished signature outcome")
 		}
 	}

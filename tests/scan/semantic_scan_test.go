@@ -38,7 +38,7 @@ func TestSemanticOnlyProposalCannotBecomeAutomaticAllow(t *testing.T) {
 		r := cleanResponse(req)
 		if req.Mode == "discovery" {
 			if len(req.Findings) != 0 {
-				t.Fatal("discovery must not depend on findings")
+				t.Error("discovery must not depend on findings")
 			}
 			s := req.Excerpts[0]
 			r.Proposals = []review.Proposal{{
@@ -201,7 +201,7 @@ func TestSemanticNoSilentDowngradeAndOfflineDefault(t *testing.T) {
 		t.Fatal("no provider silently downgraded")
 	}
 	p := scanReviewProvider{run: func(context.Context, review.Request) (review.Response, error) {
-		t.Fatal("offline called provider")
+		t.Error("offline called provider")
 		return review.Response{}, nil
 	}}
 	c = scantest.DefaultConfig()
@@ -395,7 +395,7 @@ func TestToolConsistencyUsesPreparedFrontmatter(t *testing.T) {
 						seenCode = seenCode || ex.ContentKind == "code" && ex.Text == code
 					}
 					if !seenDeclaration || !seenCode {
-						t.Fatal("tool consistency lost original declaration or implementation")
+						t.Error("tool consistency lost original declaration or implementation")
 					}
 				}
 				return cleanResponse(req), nil

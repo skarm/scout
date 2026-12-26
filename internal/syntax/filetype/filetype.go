@@ -95,8 +95,8 @@ func Inspect(name, data string, executable bool) Description {
 }
 
 func conflictingFormat(namedFormat, namedCategory, magicFormat, magicCategory string) bool {
-	// OOXML and OpenDocument are containers by design.
-	if magicCategory == "archive" && namedCategory == "document" && (namedFormat == "ooxml" || namedFormat == "opendocument") {
+	// OOXML and OpenDocument use ZIP containers.
+	if magicFormat == "zip" && namedCategory == "document" && (namedFormat == "ooxml" || namedFormat == "opendocument") {
 		return false
 	}
 

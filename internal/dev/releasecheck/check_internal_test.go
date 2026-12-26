@@ -274,6 +274,8 @@ func TestCapturedSelftestMustBeCompleteAndUnambiguous(t *testing.T) {
 	}{
 		{name: "complete", issue: "", raw: raw, stderr: "", overflow: false, failed: false},
 		{name: "native drift", issue: "yara_native_version_mismatch", raw: bytes.Replace(raw, []byte(nativecontract.YARAVersion), []byte("unknown"), 1)},
+		{name: "duplicate pass", issue: "invalid_selftest_report", raw: bytes.Replace(raw, []byte(`"passed":true`), []byte(`"passed":false,"passed":true`), 1)},
+		{name: "ambiguous status", issue: "invalid_selftest_report", raw: bytes.Replace(raw, []byte(`"status":`), []byte(`"Status":"failed","status":`), 1)},
 		{name: "overflow", issue: "selftest_output_limit", raw: raw, stderr: "", overflow: true, failed: false},
 		{name: "process", issue: "selftest_process_failed", raw: raw, stderr: "", overflow: false, failed: true},
 		{

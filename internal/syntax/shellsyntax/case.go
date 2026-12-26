@@ -134,7 +134,7 @@ func (p *parser) keyword(t token, text string) bool {
 
 func caseHeaderHasSubstitution(word *Word) bool {
 	for _, part := range word.Parts {
-		if part.Kind == PartSubstitution {
+		if part.Kind == PartSubstitution || part.Kind == PartProcessSubstitution {
 			return true
 		}
 	}

@@ -16,11 +16,14 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/skarm/scout/internal/capture/rootfs"
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
 )
 
 const (
-	maxArtifactBytes int64 = 512 << 20
-	maxJSONBytes           = 16 << 20
+	maxArtifactBytes     int64 = 512 << 20
+	maxEvidenceTextBytes       = 16 << 20
 )
 
 type contextReader struct {
@@ -33,12 +36,7 @@ func projectRoot(root string) (string, error) {
 		return "", errors.New("explicit project root required")
 	}
 
-	absolute, err := filepath.Abs(root)
-	if err != nil {
-		return "", err
-	}
-
-	return filepath.EvalSymlinks(absolute)
+	return rootfs.Resolve(root)
 }
 
 func relativePath(root, path string) (string, error) {
@@ -234,6 +232,7 @@ func sourceHashes(ctx context.Context, root string, paths []string) ([]file, err
 func sourceState(ctx context.Context, root string) (string, bool, error) {
 	command := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
 	command.Dir = root
+	command.Env = projectEnvironment()
 
 	data, err := command.Output()
 	if err != nil {
@@ -247,6 +246,7 @@ func sourceState(ctx context.Context, root string) (string, bool, error) {
 
 	command = exec.CommandContext(ctx, "git", "status", "--porcelain", "--untracked-files=normal")
 	command.Dir = root
+	command.Env = projectEnvironment()
 
 	data, err = command.Output()
 	if err != nil {
@@ -256,43 +256,41 @@ func sourceState(ctx context.Context, root string) (string, bool, error) {
 	return commit, len(bytes.TrimSpace(data)) != 0, nil
 }
 
-func readJSONFile(root, path string) ([]byte, error) {
+func readTextFile(root, path string) ([]byte, error) {
 	file, err := openFile(root, path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }() // The input file is read-only; read failures are handled separately.
 
-	return readJSON(file)
+	return readEvidenceText(file)
 }
 
-func readJSON(reader io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(reader, maxJSONBytes+1))
+func readEvidenceText(reader io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, maxEvidenceTextBytes+1))
 	if err != nil {
 		return nil, err
 	}
 
-	if len(data) > maxJSONBytes || !utf8.Valid(data) {
-		return nil, errors.New("JSON evidence size/encoding limit")
+	if len(data) > maxEvidenceTextBytes || !utf8.Valid(data) {
+		return nil, errors.New("evidence text size/encoding limit")
 	}
 
 	return data, nil
 }
 
 func decodeStrict(data []byte, out any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(out); err != nil {
+	if err := jsonconfig.ValidateSavedJSON(data); err != nil {
 		return err
 	}
 
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return errors.New("trailing JSON evidence")
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	// Release evidence projects only the required fields of a larger schema.
+	if _, projection := out.(*releaseEvidence); !projection {
+		decoder.DisallowUnknownFields()
 	}
 
-	return nil
+	return decoder.Decode(out)
 }
 
 const (

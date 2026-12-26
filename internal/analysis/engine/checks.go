@@ -37,7 +37,7 @@ func (e *Engine) runCheck(ctx context.Context, a check.Analyzer, rule report.Rul
 
 	out.planFiles(a, rule, files, plan)
 
-	if out.check.FilesTotal == 0 {
+	if out.check.FilesTotal == 0 && out.check.Status == report.OutcomeCompleted {
 		out.check.Status = report.OutcomeNotApplicable
 		return out
 	}

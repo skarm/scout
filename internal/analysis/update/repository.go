@@ -253,7 +253,7 @@ func repoChangeKind(a, b Declaration) string {
 }
 
 func (b *builder) repository() {
-	if b.before.Repository == nil && b.after.Repository == nil {
+	if b.stopped || b.ctx.Err() != nil || b.before.Repository == nil && b.after.Repository == nil {
 		return
 	}
 

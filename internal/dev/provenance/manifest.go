@@ -4,7 +4,6 @@ package provenance
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -112,6 +111,10 @@ func Generate(ctx context.Context, options Options) (Manifest, error) {
 	}
 
 	m.Summary, m.ErrorCounts, m.InputIDsSHA256 = observed.summary, observed.errors, idsDigest(input.ids)
+	if err = validateIdentity(m, Verification{Version: options.Version}); err != nil {
+		return Manifest{}, err
+	}
+
 	if err = verifyArtifacts(ctx, root, m, observed, true); err != nil {
 		return Manifest{}, err
 	}
@@ -122,7 +125,7 @@ func Generate(ctx context.Context, options Options) (Manifest, error) {
 func Read(root, path string) (Manifest, error) {
 	var m Manifest
 
-	data, err := readJSONFile(root, path)
+	data, err := readTextFile(root, path)
 	if err != nil {
 		return m, err
 	}
@@ -246,17 +249,12 @@ func readArtifactJSON(ctx context.Context, root string, artifact artifact, out a
 	err := readVerifiedArtifact(ctx, root, artifact, func(input io.Reader) error {
 		var err error
 
-		data, err = readJSON(input)
+		data, err = readEvidenceText(input)
 
 		return err
 	})
 	if err != nil {
 		return err
-	}
-	// Release receipts have a larger independent schema; required fields above
-	// are an explicit projection rather than a false claim to validate all of it.
-	if _, ok := out.(*releaseEvidence); ok {
-		return json.Unmarshal(data, out)
 	}
 
 	if err = decodeStrict(data, out); err != nil {

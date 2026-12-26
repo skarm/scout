@@ -56,6 +56,10 @@ func uvSourcePolicy(ctx context.Context, uv *jsonconfig.Node) pyprojectSources {
 		}
 
 		for _, source := range sources.Members {
+			if !pythonDependencyName(source.Key) {
+				return pyprojectSources{}
+			}
+
 			name := normalizePyPIName(source.Key)
 			if _, duplicate := p.packages[name]; duplicate || ctx.Err() != nil {
 				return pyprojectSources{}

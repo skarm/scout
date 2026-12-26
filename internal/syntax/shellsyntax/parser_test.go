@@ -510,3 +510,21 @@ func TestBracedSpecialParameters(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedPendingHeredoc(t *testing.T) {
+	for _, text := range []string{"(cat <<END)", "echo $(cat <<END)", "cat <(cat <<END)"} {
+		_, err := shellsyntax.Parse(t.Context(), text)
+		if failure, ok := errors.AsType[*shellsyntax.Error](err); !ok || failure.Code != "missing_heredoc" {
+			t.Errorf("%s: expected missing heredoc, got %v", text, err)
+		}
+	}
+}
+
+func TestCaseRejectsProcessSubstitutionInHeader(t *testing.T) {
+	for _, text := range []string{"case <(printf x) in x) :;; esac", "case x in <(printf x)) :;; esac"} {
+		_, err := shellsyntax.Parse(t.Context(), text)
+		if failure, ok := errors.AsType[*shellsyntax.Error](err); !ok || failure.Code != "unsupported_case_header" {
+			t.Errorf("%s: expected unsupported case header, got %v", text, err)
+		}
+	}
+}

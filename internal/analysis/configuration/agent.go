@@ -503,21 +503,14 @@ func inspectSensitiveToolParameters(ctx context.Context, root *jsonconfig.Node, 
 }
 
 func (a agentConfigCheck) inspectServers(ctx context.Context, root *jsonconfig.Node, emit func(source.Span)) {
-	servers := root.Get("mcpServers")
-	if servers == nil {
-		servers = root.Get("mcp_servers")
-	}
+	for _, key := range []string{"mcpServers", "mcp_servers"} {
+		for _, member := range root.GetOrEmpty(key).Members {
+			if ctx.Err() != nil {
+				return
+			}
 
-	if servers == nil {
-		return
-	}
-
-	for _, member := range servers.Members {
-		if ctx.Err() != nil {
-			return
+			a.server(member.Value, emit)
 		}
-
-		a.server(member.Value, emit)
 	}
 }
 

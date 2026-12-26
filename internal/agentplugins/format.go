@@ -175,18 +175,27 @@ func (v Version) config(root *jsonconfig.Node, file, field string) *jsonconfig.N
 
 // ValidMCPServer checks the portable transport and its static declaration.
 // Connection and platform-dependent resolution are outside this check.
-func ValidMCPServer(n *jsonconfig.Node) bool {
+func (v Version) ValidMCPServer(n *jsonconfig.Node) bool {
+	if v != V1_1 && n.Get("extensions") != nil {
+		return false
+	}
+
 	transport, _ := n.Get("type").Text()
 	switch transport {
 	case "stdio":
 		return validCommand(n.Get("command")) && optionalStrings(n.Get("args"), jsonconfig.KindArray) &&
-			optionalStrings(n.Get("env"), jsonconfig.KindObject) && validWorkingDir(n.Get("cwd")) &&
+			validEnvironment(n.Get("env")) && validWorkingDir(n.Get("cwd")) &&
 			validFields(n, "type", "command", "args", "env", "cwd")
 	case "streamable-http", "sse":
 		return validRemoteURL(n.Get("url")) && optionalStrings(n.Get("headers"), jsonconfig.KindObject) && validFields(n, "type", "url", "headers")
 	default:
 		return false
 	}
+}
+
+func validEnvironment(env *jsonconfig.Node) bool {
+	// Both MCP schemas reserve these variables for the host.
+	return env.Get("PLUGIN_ROOT") == nil && env.Get("PLUGIN_DATA") == nil && optionalStrings(env, jsonconfig.KindObject)
 }
 
 func validRemoteURL(n *jsonconfig.Node) bool {
@@ -274,7 +283,7 @@ func validFields(n *jsonconfig.Node, fields ...string) bool {
 
 	for _, m := range n.Members {
 		if m.Key == "extensions" {
-			if m.Value.Kind != jsonconfig.KindObject {
+			if !validExtensions(m.Value) {
 				return false
 			}
 
@@ -282,6 +291,20 @@ func validFields(n *jsonconfig.Node, fields ...string) bool {
 		}
 
 		if !slices.Contains(fields, m.Key) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func validExtensions(n *jsonconfig.Node) bool {
+	if n.Kind != jsonconfig.KindObject {
+		return false
+	}
+
+	for _, namespace := range n.Members {
+		if namespace.Value.Kind != jsonconfig.KindObject {
 			return false
 		}
 	}

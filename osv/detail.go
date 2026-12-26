@@ -16,6 +16,7 @@ import (
 	cvss40 "github.com/pandatix/go-cvss/40"
 
 	"github.com/skarm/scout/fetch"
+	"github.com/skarm/scout/internal/syntax/jsonconfig"
 	"github.com/skarm/scout/report"
 )
 
@@ -225,7 +226,7 @@ func loadOnlineDetails(ctx context.Context, groups []*queryGroup, o Options, req
 				details[id.ID] = record
 			}
 
-			if record != nil {
+			if record != nil && compatibleRevisions(id.Modified, record.Modified) {
 				id.Detail = record.detailFor(group.q)
 			}
 		}
@@ -242,7 +243,7 @@ func fetchAdvisoryDetail(ctx context.Context, address url.URL, id string, option
 	}
 
 	var decoded advisoryRecord
-	if json.Unmarshal(body, &decoded) != nil || decoded.ID != id || decoded.Withdrawn != "" {
+	if jsonconfig.ValidateSavedJSON(body) != nil || json.Unmarshal(body, &decoded) != nil || decoded.ID != id || decoded.Withdrawn != "" {
 		return nil
 	}
 

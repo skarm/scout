@@ -35,16 +35,35 @@ func TestScanProducesBoundDocument(t *testing.T) {
 
 func TestConcurrentScansOwnIndependentResultsAndClose(t *testing.T) {
 	s := testScanner(t, basicOptions())
+
+	var runs [8]report.Run
 	var wg sync.WaitGroup
-	for range 8 {
+	for i := range runs {
 		wg.Go(func() {
 			r, err := s.Scan(context.Background(), scout.Reader("README.txt", strings.NewReader("plain text")))
 			if err != nil || r.State != report.RunComplete {
 				t.Errorf("scan failed: %+v %v", r, err)
 			}
+			runs[i] = r
 		})
 	}
 	wg.Wait()
+
+	// Mutate only after all scans finish. Aliased results would then expose
+	// the changed path in a subsequent iteration.
+	for i := range runs {
+		run := &runs[i]
+		if len(run.Targets) != 1 || len(run.Targets[0].Analysis.Artifact.Files) != 1 {
+			t.Fatalf("scan %d: expected one target with one file", i)
+		}
+
+		files := run.Targets[0].Analysis.Artifact.Files
+		if files[0].Path != "README.txt" {
+			t.Fatalf("scan %d: unexpected path %q", i, files[0].Path)
+		}
+		files[0].Path = "changed"
+	}
+
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}

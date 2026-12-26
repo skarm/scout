@@ -109,12 +109,26 @@ func quoteSnapshotPath(value string, format report.Format) string {
 		return escaped
 	}
 
-	delimiter := "`"
-	for strings.Contains(escaped, delimiter) {
-		delimiter += "`"
-	}
+	delimiter := markdownDelimiter(escaped, 1)
 
 	return delimiter + escaped + delimiter
+}
+
+// Find the longest run once. Repeatedly growing a candidate fence costs
+// quadratic space in the number of consecutive backticks in a source line.
+func markdownDelimiter(text string, minimum int) string {
+	run, width := 0, minimum
+
+	for i := range len(text) {
+		if text[i] == '`' {
+			run++
+			width = max(width, run+1)
+		} else {
+			run = 0
+		}
+	}
+
+	return strings.Repeat("`", width)
 }
 
 func evidenceRoot(doc *report.Document, id string, roots []environmentRootChange, previous bool) string {

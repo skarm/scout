@@ -73,3 +73,17 @@ func TestSingleLegacySuppressionResolvesItsTarget(t *testing.T) {
 		t.Fatal("single legacy approval was left unscoped or mutated caller ownership")
 	}
 }
+
+func TestSuppressionRequiresUniqueOccurrenceWithinTarget(t *testing.T) {
+	d := documentFixture(t, false)
+	a := &d.Run.Targets[0].Analysis
+	duplicate := a.Findings[0]
+	duplicate.Location.Path = "other.bin"
+	a.Findings = append(a.Findings, duplicate)
+	d.Run = resealHumanRun(t, d.Run)
+	d.Evaluation.RunDigest = d.Run.Digest
+	d.Evaluation.Suppressed[0].TargetID = d.Run.Targets[0].ID
+	if _, err := report.Prepare(d); err == nil {
+		t.Error("one approval would mark both occurrences")
+	}
+}

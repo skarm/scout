@@ -225,6 +225,8 @@ func TestRepositoryHistoryRejectsInvalidReceipts(t *testing.T) {
 		strings.Replace(valid, id, strings.Repeat("b", 32), 1),
 		strings.Replace(valid, "complete", "incomplete", 1),
 		strings.Replace(valid, "allow", "unknown", 1),
+		strings.Replace(valid, "00Z", "00+24:00", 1),
+		strings.Replace(valid, "00Z", "00+00:60", 1),
 	} {
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			t.Fatal(err)

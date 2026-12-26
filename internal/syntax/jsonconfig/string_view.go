@@ -10,7 +10,7 @@ import (
 // StringView decodes a parsed string and maps each escape to the original token.
 func StringView(parent source.View, node *Node, maxEscapes int) (source.View, bool) {
 	value, ok := node.Text()
-	if !ok || node.Span.End-node.Span.Start < 2 {
+	if !ok || node.Span.Start < 0 || node.Span.End > len(parent.Text()) || node.Span.End-node.Span.Start < 2 {
 		return source.View{}, false
 	}
 

@@ -43,7 +43,8 @@ func QwenExtensionOperand(value string) (string, bool) {
 		return "", false
 	}
 
-	raw = strings.NewReplacer("${/}", "/", "${pathSeparator}", "/").Replace(raw)
+	raw = strings.ReplaceAll(raw, "${/}", "/")
+	raw = strings.ReplaceAll(raw, "${pathSeparator}", "/")
 	rel, ok := strings.CutPrefix(raw, "/")
 
 	return rel, ok && !strings.Contains(rel, "$")

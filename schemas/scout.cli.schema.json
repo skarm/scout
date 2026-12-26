@@ -255,7 +255,7 @@
       "items": {
         "type": "string"
       },
-      "maxItems": 64,
+      "maxItems": 32,
       "minItems": 1,
       "type": "array"
     },
@@ -264,7 +264,7 @@
       "items": {
         "type": "string"
       },
-      "maxItems": 64,
+      "maxItems": 32,
       "minItems": 1,
       "type": "array"
     },
@@ -304,7 +304,7 @@
       "items": {
         "type": "string"
       },
-      "maxItems": 64,
+      "maxItems": 32,
       "minItems": 1,
       "type": "array"
     },
@@ -625,7 +625,7 @@
       "items": {
         "type": "string"
       },
-      "maxItems": 64,
+      "maxItems": 32,
       "minItems": 1,
       "type": "array"
     },
@@ -651,7 +651,7 @@
         ],
         "type": "string"
       },
-      "maxItems": 64,
+      "maxItems": 32,
       "minItems": 1,
       "type": "array",
       "x-short": "-k"
@@ -1128,7 +1128,7 @@
       "items": {
         "type": "string"
       },
-      "maxItems": 64,
+      "maxItems": 32,
       "minItems": 1,
       "type": "array"
     },
@@ -1187,7 +1187,7 @@
       "items": {
         "type": "string"
       },
-      "maxItems": 64,
+      "maxItems": 32,
       "minItems": 1,
       "type": "array"
     },

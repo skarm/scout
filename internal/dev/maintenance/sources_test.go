@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -81,5 +82,36 @@ func TestSourceDownloadRejectsRedirectsStatusAndCancellation(t *testing.T) {
 	cancel()
 	if _, err := downloadSource(ctx, server.URL); err == nil {
 		t.Fatal("cancelled source download ran")
+	}
+}
+
+func TestSourceVerificationRequiresMeasurements(t *testing.T) {
+	root, cache := t.TempDir(), t.TempDir()
+	source, _, _ := sourceFixture()
+	source.Artifacts = nil
+	for _, sources := range [][]pinnedSource{{}, {source}} {
+		maintenanceJSON(t, root, "knowledge/data/review_sources.json", sources)
+		if err := Run(t.Context(), []string{commandVerifySources, "--root", root, "--cache", cache}, io.Discard, io.Discard); err == nil {
+			t.Fatal("verified an empty source inventory")
+		}
+	}
+}
+
+func TestSourceCacheRejectsLinks(t *testing.T) {
+	source, item, data := sourceFixture()
+	cache := t.TempDir()
+	outside := maintenanceFile(t, t.TempDir(), "outside", data)
+	if err := os.Symlink(outside, filepath.Join(cache, item.SHA256)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	if _, err := verifySource(t.Context(), source, cache, false); err == nil {
+		t.Fatal("source cache followed an external link")
+	}
+	if err := os.Remove(outside); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifySource(t.Context(), source, cache, false); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatal("dangling link treated as an available download destination")
 	}
 }

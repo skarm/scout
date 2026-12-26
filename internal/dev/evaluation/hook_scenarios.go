@@ -20,7 +20,7 @@ type HookScenarioReport struct {
 }
 
 func (r HookScenarioReport) Complete() bool {
-	return !slices.ContainsFunc(r.Scenarios, func(item hookscenario.Result) bool {
+	return len(r.Scenarios) > 0 && !slices.ContainsFunc(r.Scenarios, func(item hookscenario.Result) bool {
 		return item.Coverage.Completeness != report.Complete
 	})
 }

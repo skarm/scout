@@ -4,6 +4,16 @@ import (
 	"strings"
 )
 
+// Whitespace between components belongs to the source span, not the
+// module identity. Keep leading dots for relative import levels.
+func (b *pythonNormalizer) importName(n *pythonSyntax) string {
+	name := b.textOf(n)
+	name = strings.ReplaceAll(name, "\\\r\n", "")
+	name = strings.ReplaceAll(name, "\\\n", "")
+
+	return strings.Join(strings.Fields(name), "")
+}
+
 func (b *pythonNormalizer) importNode(n *pythonSyntax, _ int, typ NodeKind) *Node {
 	out := b.make(n, typ)
 	names := make([]*Node, 0)
@@ -21,7 +31,7 @@ func (b *pythonNormalizer) importNode(n *pythonSyntax, _ int, typ NodeKind) *Nod
 	b.set(out, Names, nodesValue(names))
 
 	if typ == ImportFrom {
-		module := b.textOf(n.field(pyFieldModuleName))
+		module := b.importName(n.field(pyFieldModuleName))
 		if n.Kind == pyKindFutureImportStatement {
 			module = "__future__"
 		}
